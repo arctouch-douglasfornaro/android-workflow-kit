@@ -12,6 +12,7 @@ os.environ.setdefault("ANDROID_WORKFLOW_STATE_HOME", __import__("tempfile").mkdt
 os.environ["ANDROID_WORKFLOW_CONFIG"] = "/nonexistent/android-workflow-config.json"
 
 import json
+import subprocess
 import tempfile
 import threading
 import time
@@ -131,6 +132,47 @@ class DeviceLeaseTests(unittest.TestCase):
             self.assertIsNone(locks.acquire("emu-1", b))
             locks.release(a, serial="emu-1", pid=os.getpid())  # the install exits
             self.assertIsNotNone(locks.acquire("emu-1", b))
+
+    def test_a_lease_goes_when_the_session_that_took_it_exits(self) -> None:
+        dead = subprocess.Popen(["true"])
+        dead.wait()  # a pid that no longer runs
+        with StateHome() as home:
+            a, b = self.run_folder(home, "A-1", True), self.run_folder(home, "B-1", True)
+            with mock.patch.object(locks, "host_process", return_value={"pid": os.getpid(), "name": "python-host"}), \
+                    mock.patch.object(locks, "_process", return_value=(1, "python-host")):
+                locks.acquire("emu-1", a)
+                self.assertEqual(locks.free_serials(["emu-1"], b), [])  # its session still runs
+            with mock.patch.object(locks, "host_process", return_value={"pid": dead.pid, "name": "claude"}):
+                locks.acquire("emu-1", a)  # the run resumed in another session, which then exited
+            self.assertEqual(locks.free_serials(["emu-1"], b), ["emu-1"])
+
+    def test_a_lease_stays_when_its_session_pid_is_reused_by_nothing_it_can_tell(self) -> None:
+        with StateHome() as home:
+            a, b = self.run_folder(home, "A-1", True), self.run_folder(home, "B-1", True)
+            with mock.patch.object(locks, "host_process", return_value={"pid": os.getpid(), "name": "claude"}):
+                locks.acquire("emu-1", a)
+            with mock.patch.object(locks, "_process", return_value=None):  # `ps` cannot say: keep it
+                self.assertEqual(locks.free_serials(["emu-1"], b), [])
+            with mock.patch.object(locks, "_process", return_value=(1, "zsh")):  # the pid runs something else now
+                self.assertEqual(locks.free_serials(["emu-1"], b), ["emu-1"])
+
+    def test_a_lease_without_a_session_keeps_the_idle_rule(self) -> None:
+        with StateHome() as home:
+            a, b = self.run_folder(home, "A-1", True), self.run_folder(home, "B-1", True)
+            with mock.patch.object(locks, "host_process", return_value=None):
+                locks.acquire("emu-1", a)
+            with locks._leases() as live:
+                self.assertNotIn("host", live["emu-1"])
+            self.assertEqual(locks.free_serials(["emu-1"], b), [])
+
+    def test_the_host_is_the_nearest_agent_ancestor(self) -> None:
+        tree = {100: (90, "python3"), 90: (80, "zsh"), 80: (1, "claude")}
+        with mock.patch.object(locks.os, "getppid", return_value=100), \
+                mock.patch.object(locks, "_process", side_effect=lambda pid: tree.get(pid)):
+            self.assertEqual(locks.host_process(), {"pid": 80, "name": "claude"})
+        with mock.patch.object(locks.os, "getppid", return_value=100), \
+                mock.patch.object(locks, "_process", side_effect=lambda pid: {**tree, 80: (1, "launchd")}.get(pid)):
+            self.assertIsNone(locks.host_process())
 
     def test_a_command_lease_dies_with_its_process(self) -> None:
         with StateHome() as home:

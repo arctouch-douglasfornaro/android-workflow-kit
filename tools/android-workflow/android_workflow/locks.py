@@ -13,8 +13,8 @@ Two things on a developer's machine are shared by every run of every app:
   waits. A command (an install, a replay) adds its pid to the lease while it runs, so a lease never
   ends under a command that is still writing to the device.
 
-Everything lives under `state_home()`; a lease whose holder is gone (its run ended or went idle, and
-no command of it still runs) is dropped by the next reader.
+Everything lives under `state_home()`; a lease whose holder is gone (its run ended or went idle, or
+the agent session that took it exited, and no command of it still runs) is dropped by the next reader.
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ import contextlib
 import fcntl
 import json
 import os
+import subprocess
 import time
 from pathlib import Path
 from typing import Any, Callable, Iterator
@@ -32,6 +33,9 @@ from android_workflow.paths import state_home
 SLOTS_ENV = "ANDROID_WORKFLOW_BUILD_SLOTS"
 DEFAULT_SLOTS = 2
 LEASE_IDLE_SECONDS = 3 * 60 * 60  # a run untouched this long (a session closed mid-run) lets its device go
+# The agent hosts whose session takes a run's lease: when that process is gone, so is the lease.
+HOST_NAMES = frozenset({"claude", "codex", "cursor-agent", "gemini"})
+HOST_DEPTH = 12
 
 
 def _locks_dir() -> Path:
@@ -50,6 +54,45 @@ def _pid_alive(pid: Any) -> bool:
     except PermissionError:
         return True
     return True
+
+
+def _process(pid: int) -> tuple[int, str] | None:
+    """(parent pid, executable name) of `pid`, or None when `ps` cannot say."""
+    try:
+        out = subprocess.run(["ps", "-o", "ppid=,comm=", "-p", str(pid)], capture_output=True, text=True,
+                             check=False, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    parent, _, command = out.stdout.strip().partition(" ")
+    if out.returncode != 0 or not parent.isdigit() or not command.strip():
+        return None
+    return int(parent), Path(command.strip()).name
+
+
+def host_process() -> dict[str, Any] | None:
+    """The agent session this command runs under (the nearest `claude`, `codex`, … ancestor), or None."""
+    pid = os.getppid()
+    for _ in range(HOST_DEPTH):
+        if pid <= 1:
+            return None
+        found = _process(pid)
+        if found is None:
+            return None
+        parent, name = found
+        if name in HOST_NAMES:
+            return {"pid": pid, "name": name}
+        pid = parent
+    return None
+
+
+def _host_gone(host: Any) -> bool:
+    """True only when the recorded session process is surely gone (dead, or its pid now runs something else)."""
+    if not isinstance(host, dict) or not isinstance(host.get("pid"), int) or not host.get("name"):
+        return False
+    if not _pid_alive(host["pid"]):
+        return True
+    found = _process(host["pid"])
+    return found is not None and found[1] != host["name"]
 
 
 @contextlib.contextmanager
@@ -198,6 +241,8 @@ def _stale(lease: dict[str, Any]) -> bool:
         return False  # a command of the run still writes to the device
     if lease.get("mode") == "command":
         return True
+    if _host_gone(lease.get("host")):
+        return True  # the session that took it exited mid-run: nobody will give it back
     return not _run_holds_device(str(lease.get("run") or ""), float(lease.get("since") or 0))
 
 
@@ -236,6 +281,11 @@ def acquire(serial: str, run: Path | str, mode: str = "run", pid: int | None = N
             pids = list(dict.fromkeys([*pids, pid]))
         else:
             lease.update({"mode": "run", "since": time.time()})
+            host = host_process()
+            if host:
+                lease["host"] = host  # the session that took it; a resumed session takes it over
+            else:
+                lease.pop("host", None)
         if pids:
             lease["pids"] = pids
         else:

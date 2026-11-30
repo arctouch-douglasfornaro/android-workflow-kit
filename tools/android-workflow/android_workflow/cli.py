@@ -3701,15 +3701,50 @@ def media_files(agent_dir: Path, phase: str) -> list[Path]:
 
 def pr_round_device_changes(agent_dir: Path, state: dict[str, Any]) -> list[str] | None:
     """In a PR feedback round (the run finished once), the ids of this round's `changes` marked
-    `device: true`; None outside a PR round or when the round has no `changes`."""
+    `device: true`; None outside a PR round or when the round has no `changes`. A pr-feedback.json
+    older than the last delivery belongs to a round already pushed: a later round (the developer's own
+    request) is not described by it."""
     if not state.get("finished_fingerprint"):
         return None
     path = agent_dir / "pr-feedback.json"
+    delivered = agent_dir / "delivery.json"
+    try:
+        if path.is_file() and delivered.is_file() and delivered.stat().st_mtime > path.stat().st_mtime:
+            return None
+    except OSError:
+        return None
     feedback = read_json(path) if path.is_file() else {}
     changes = [change for change in feedback.get("changes") or [] if isinstance(change, dict)]
     if not changes:
         return None
     return [str(change.get("id")) for change in changes if change.get("device") is True]
+
+
+TEST_SOURCE = re.compile(r"(^|/)src/(test|androidTest|testFixtures)\w*/")
+APP_BUILD_FILE = re.compile(r"(\.gradle(\.kts)?|\.toml|\.properties|\.pro)$")
+
+
+def round_only_tests(target: Path, agent_dir: Path, state: dict[str, Any]) -> list[str] | None:
+    """A round after the PR opened whose every app change is a test source: those files, else None.
+
+    Only when HEAD is still the commit the last delivery pushed (its source passed or kept the device
+    check), so the round's changes are exactly the working tree against HEAD. A file under any other
+    `src/` folder or a build file counts as an app change; files outside both (docs, `.ai/`) do not."""
+    if not state.get("finished_fingerprint"):
+        return None
+    delivery = read_json(agent_dir / "delivery.json") if (agent_dir / "delivery.json").is_file() else {}
+    sha = str(delivery.get("sha") or "") if delivery.get("committed") else ""
+    head = git_lines(target, "rev-parse", "HEAD")
+    if not sha or not head or head[0] != sha:
+        return None
+    changed = git_lines(target, "diff", "--name-only", "--no-renames", "--relative", "HEAD", "--")
+    untracked = git_lines(target, "ls-files", "--others", "--exclude-standard")
+    if changed is None or untracked is None:
+        return None
+    files = [path for path in dict.fromkeys([*changed, *untracked]) if not path.startswith(".ai/")]
+    tests = [path for path in files if TEST_SOURCE.search(path)]
+    app = [path for path in files if path not in tests and ("src/" in path or APP_BUILD_FILE.search(path))]
+    return tests if tests and not app else None
 
 
 def verification_errors(
@@ -3838,6 +3873,8 @@ def finish_run(
     gate = read_json(agent_dir / "gate-report.json")
     if keep_device and "T7" in spec["route"] and not skip_device and recorded_verdict(agent_dir, "T7") not in {"pass", "partial"}:
         visible = pr_round_device_changes(agent_dir, state)
+        if visible is None and round_only_tests(target, agent_dir, state):
+            visible = []  # a round that changes only tests: nothing on the device changed either
         if visible is None and not state.get("no_device"):
             raise ValueError("--keep-device needs an earlier device PASS in this run, or a PR round whose "
                              "pr-feedback.json changes have no `device: true`; run the Device stage")

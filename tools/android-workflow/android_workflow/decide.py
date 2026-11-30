@@ -60,6 +60,8 @@ DECISIONS_FILE = "decisions.jsonl"
 BOOTING = "booting"  # how a `wait_device` for a device starting for this run begins its `why`
 REDECIDE = "redecide"  # internal: the state changed under `next`; decide again on it
 DEVICE_WAIT_MAX_SECONDS = 900  # `device.wait_max_seconds`: past this, `wait_device` becomes `ask_user`
+DELTA_STRONG_LINES = 40  # a fix round adding this many lines of app code gets a strong-tier delta review
+APP_CODE_SUFFIXES = (".kt", ".java")
 
 
 # --- level -------------------------------------------------------------------------------------
@@ -152,6 +154,38 @@ def apply_level(spec: dict[str, Any], change_set: dict[str, Any] | None = None, 
 
 
 # --- run state helpers -----------------------------------------------------------------------
+
+def _only_tests(target: Path, agent_dir: Path, state: dict[str, Any]) -> bool:
+    from android_workflow.cli import round_only_tests
+
+    return bool(round_only_tests(target, agent_dir, state))
+
+
+def _is_app_code(path: str) -> bool:
+    return path.endswith(APP_CODE_SUFFIXES) and not re.search(r"(^|/)src/(test|androidTest|testFixtures)\w*/", path)
+
+
+def _new_app_code(target: Path, reviewed: Any, current: Any) -> str | None:
+    """Why the delta since the last review needs a strong reviewer: a new app source file, or at least
+    `DELTA_STRONG_LINES` added lines of app code. None for a small fix, or when git cannot say."""
+    if not isinstance(reviewed, str) or not isinstance(current, str) or not reviewed or not current:
+        return None
+    from android_workflow.cli import git_lines
+
+    added_files = git_lines(target, "diff", "--name-only", "--no-renames", "--diff-filter=A", reviewed, current)
+    numstat = git_lines(target, "diff", "--numstat", "--no-renames", reviewed, current)
+    if added_files is None or numstat is None:
+        return None
+    new_files = [path for path in added_files if _is_app_code(path)]
+    if new_files:
+        return "the fix adds " + ", ".join(Path(path).name for path in new_files[:3]) + (" and more" if len(new_files) > 3 else "")
+    lines = 0
+    for row in numstat:
+        parts = row.split("\t", 2)
+        if len(parts) == 3 and parts[0].isdigit() and _is_app_code(parts[2]):
+            lines += int(parts[0])
+    return f"the fix adds {lines} lines of app code" if lines >= DELTA_STRONG_LINES else None
+
 
 def _read(path: Path) -> dict[str, Any]:
     try:
@@ -489,19 +523,23 @@ def _decide(target: Path, agent_dir: Path, no_device: bool, no_watch: bool = Fal
                 tree = snapshot_tree(target)  # the Reviewer writes it into review.json as `reviewed_tree`
             except Exception:  # noqa: BLE001 - no git: the round's `started` tree is checked instead
                 tree = None
+        # New app code in a fix round is code no strong review has read yet: a standard-tier delta missed it.
+        new_code = _new_app_code(target, review_state.get("reviewed_tree"), tree) if delta and "reviewer" in todo else None
         return _answer(
             "checks", "the change has no gate and review for its current source yet", run=todo,
             command="CLI gate --target TARGET" if "gate" in todo else None,
             agent="aw-reviewer" if "reviewer" in todo else None,
             mode=("delta" if delta else "full") if "reviewer" in todo else None,
-            tier="standard" if (delta or level == "express") and "reviewer" in todo else None,
+            tier=("strong" if new_code else "standard" if delta or level == "express" else None)
+            if "reviewer" in todo else None,
             fixed=[item.get("id") for item in review_blocking(review)] if delta and "reviewer" in todo else None,
             stage="Reviewer" if "reviewer" in todo else None,
             tree=tree,
-            note=("delta review of the fix" if delta else "independent review of the diff") if "reviewer" in todo else None,
+            note=(("delta review of the fix" + (f" (strong tier: {new_code})" if new_code else "")) if delta
+                  else "independent review of the diff") if "reviewer" in todo else None,
             also=["CLI device build --target TARGET (background: the APK the Device installs, built before it "
                   "takes a device)"] if "gate" in todo and "T7" in (spec.get("route") or []) and not no_device
-            and not rendered_only else None,
+            and not rendered_only and not _only_tests(target, agent_dir, state) else None,
         )
 
     findings: list[str] = []
@@ -555,12 +593,18 @@ def _decide(target: Path, agent_dir: Path, no_device: bool, no_watch: bool = Fal
         device_verdict = recorded_verdict(agent_dir, "T7")
         device_now = device_state.get("fingerprint") == fingerprint and device_verdict in {"pass", "fail", "blocked", "partial"}
         if not device_now and device_state.get("status") != "started":
-            from android_workflow.cli import pr_round_device_changes
+            from android_workflow.cli import pr_round_device_changes, round_only_tests
 
             if pr_round_device_changes(agent_dir, state) == []:
                 # A PR round whose changes alter nothing on screen: no Device agent, no question.
                 return _answer("finish", "PR round: no change has `device: true`, nothing to verify on the device",
                                command='CLI finish --target TARGET --keep-device "<why nothing visible changed>"')
+            tests = round_only_tests(target, agent_dir, state)
+            if tests:
+                # Test sources are not in the APK: the device would replay the build it already checked.
+                kept = f"the round changes only tests ({len(tests)} file(s))"
+                return _answer("finish", kept + ": nothing new to verify on the device",
+                               command=f'CLI finish --target TARGET --keep-device "{kept}"')
         if device_now and device_verdict in {"pass", "partial"}:
             late = _late_before(target, agent_dir, spec, state, record)
             if late:

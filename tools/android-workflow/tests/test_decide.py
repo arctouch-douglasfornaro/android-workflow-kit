@@ -16,6 +16,7 @@ import contextlib
 import io
 import json
 import subprocess
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -427,6 +428,42 @@ class RunTests(unittest.TestCase):
         self.review("changes_requested", [{"id": "R1"}])
         self.assertIn("--draft", self.next()["command"])
 
+    def test_a_fix_that_adds_app_code_gets_a_strong_delta_review(self) -> None:
+        self.checked()
+        self.gate("passed")
+        self.review("changes_requested", [{"id": "R1"}])
+        self.assertEqual(self.next()["ids"], ["R1"])
+        helper = self.root / SCREEN.replace("ProfileScreen.kt", "ProfileModal.kt")
+        helper.write_text("package com.example\nobject ProfileModal\n", encoding="utf-8")
+        test = self.root / "app/src/test/java/com/example/ProfileModalTest.kt"
+        test.parent.mkdir(parents=True, exist_ok=True)
+        test.write_text("package com.example\nclass ProfileModalTest\n", encoding="utf-8")
+        self.implement("val a = 2")
+        answer = self.next()
+        self.assertEqual((answer["mode"], answer["tier"]), ("delta", "strong"))
+        self.assertIn("ProfileModal.kt", answer["note"])
+        self.assertNotIn("ProfileModalTest.kt", answer["note"])
+
+    def test_a_fix_that_only_adds_a_test_keeps_the_standard_delta_review(self) -> None:
+        self.checked()
+        self.gate("passed")
+        self.review("changes_requested", [{"id": "R1"}])
+        self.next()
+        test = self.root / "app/src/test/java/com/example/ProfileScreenTest.kt"
+        test.parent.mkdir(parents=True, exist_ok=True)
+        test.write_text("package com.example\nclass ProfileScreenTest\n" + "// line\n" * 60, encoding="utf-8")
+        self.implement("val a = 2")
+        answer = self.next()
+        self.assertEqual((answer["mode"], answer["tier"]), ("delta", "standard"))
+
+    def test_app_code_paths(self) -> None:
+        self.assertTrue(decide._is_app_code("features/x/src/main/java/A.kt"))
+        self.assertTrue(decide._is_app_code("app/src/debug/java/A.java"))
+        self.assertFalse(decide._is_app_code("features/x/src/test/java/ATest.kt"))
+        self.assertFalse(decide._is_app_code("features/x/src/androidTest/java/ATest.kt"))
+        self.assertFalse(decide._is_app_code("features/x/src/testDebug/java/ATest.kt"))
+        self.assertFalse(decide._is_app_code("features/x/src/main/res/values/strings.xml"))
+
     def test_a_new_blocker_found_by_the_delta_review_gets_one_more_round(self) -> None:
         self.checked()
         self.gate("passed")
@@ -777,6 +814,79 @@ class RunTests(unittest.TestCase):
         self.assertEqual(answer["next"], "finish")
         self.assertIn("--keep-device", answer["command"])
         self.assertEqual(visible.get("agent"), "aw-device")
+
+    def deliver(self) -> None:
+        git = ["git", "-C", self.target]
+        subprocess.run([*git, "add", "-A"], check=True, capture_output=True)
+        subprocess.run([*git, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "round"], check=True,
+                       capture_output=True)
+        sha = subprocess.run([*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+        (self.rundir / "delivery.json").write_text(json.dumps({"committed": True, "sha": sha, "pr": {"url": "u"}}),
+                                                   encoding="utf-8")
+
+    def test_a_round_that_changes_only_tests_keeps_the_device(self) -> None:
+        self.visual_run()
+        with mock.patch("android_workflow.emulator.status", return_value={"status": "connected", "serial": "emu-1"}):
+            self.next()
+            self.device_report("PASS")
+            (self.rundir / "media/after").mkdir(parents=True, exist_ok=True)
+            (self.rundir / "media/after/screen.png").write_bytes(b"png")
+            cli("finish", "--target", self.target)
+            self.deliver()
+            test = self.root / "app/src/test/java/com/example/ProfileScreenTest.kt"
+            test.write_text("package com.example\nclass ProfileScreenTest { val b = 2 }\n", encoding="utf-8")
+            (self.root / "NOTES.md").write_text("a doc outside the app\n", encoding="utf-8")
+            cli("log", "--target", self.target, "--stage", "Implementer", "--status", "completed", "--tokens", "1")
+            checks = self.next("--dry-run")
+            self.gate("passed")
+            self.review("approved")
+            answer = self.next()
+            cli("finish", "--target", self.target, "--keep-device", "the round changes only tests (1 file(s))")
+            kept = read_json(self.rundir / "run-state.json")["stages"]["T7"]
+            self.deliver()
+            self.implement("val a = 9")  # app code again: the device checks it
+            self.gate("passed")
+            self.review("approved")
+            again = self.next("--dry-run")
+        self.assertIsNone(checks.get("also"))  # no background device build for a test-only round
+        self.assertEqual(answer["next"], "finish")
+        self.assertIn('--keep-device "the round changes only tests (1 file(s))"', answer["command"])
+        self.assertEqual(kept["kept"], "the round changes only tests (1 file(s))")
+        self.assertEqual(again.get("agent"), "aw-device")
+
+    def test_a_round_on_an_undelivered_head_still_runs_the_device(self) -> None:
+        self.visual_run()
+        with mock.patch("android_workflow.emulator.status", return_value={"status": "connected", "serial": "emu-1"}):
+            self.next()
+            self.device_report("PASS")
+            (self.rundir / "media/after").mkdir(parents=True, exist_ok=True)
+            (self.rundir / "media/after/screen.png").write_bytes(b"png")
+            cli("finish", "--target", self.target)  # not delivered: HEAD is still the base
+            test = self.root / "app/src/test/java/com/example/ProfileScreenTest.kt"
+            test.write_text("package com.example\nclass ProfileScreenTest { val b = 2 }\n", encoding="utf-8")
+            cli("log", "--target", self.target, "--stage", "Implementer", "--status", "completed", "--tokens", "1")
+            self.gate("passed")
+            self.review("approved")
+            answer = self.next("--dry-run")
+        self.assertEqual(answer.get("agent"), "aw-device")
+
+    def test_an_older_pr_feedback_does_not_describe_a_later_round(self) -> None:
+        self.visual_run()
+        with mock.patch("android_workflow.emulator.status", return_value={"status": "connected", "serial": "emu-1"}):
+            cli("finish", "--target", self.target, "--draft", "no device PASS yet")
+            self.implement("val a = 8")
+            self.gate("passed")
+            self.review("approved")
+            feedback = self.rundir / "pr-feedback.json"
+            feedback.write_text(json.dumps(
+                {"changes": [{"id": "PR-1", "what": "rename", "items": ["t1"], "device": False}]}), encoding="utf-8")
+            during = self.next("--dry-run")
+            (self.rundir / "delivery.json").write_text(json.dumps({"pr": {"url": "u"}}), encoding="utf-8")
+            past = time.time() - 60
+            os.utime(feedback, (past, past))  # the PR round was pushed; this is the developer's next round
+            after = self.next("--dry-run")
+        self.assertIn("--keep-device", during["command"])
+        self.assertEqual(after.get("agent"), "aw-device")
 
     def test_a_dry_run_records_and_logs_nothing(self) -> None:
         self.start("--level", "express")
