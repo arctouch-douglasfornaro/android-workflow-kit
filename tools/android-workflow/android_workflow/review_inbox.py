@@ -552,6 +552,10 @@ def finish(target: Path, number: int, kind: str = "PR") -> dict[str, Any]:
                 else "GitHub did not answer: nothing removed, try again later"}
     pid = session_pid(home, number, kind)  # read before the cleanup deletes the PID file with the worktree
     config = inbox_config(main)
+    if kind == "WATCH":  # the run may live in the main checkout, which the cleanup keeps: record it here
+        from android_workflow.retro import auto_capture
+
+        auto_capture(target, outcome=state.lower(), workflow="development")
     removed = cleanup(main, pr=number, force=True)
     for name in (f"{kind}-{number}.sh", f"{kind}-{number}.pid"):
         (launch_dir(home) / name).unlink(missing_ok=True)

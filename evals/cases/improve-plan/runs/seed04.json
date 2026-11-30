@@ -1,0 +1,56 @@
+{
+  "acceptance_criteria": 3,
+  "app": "f6e5d4c3b2a1",
+  "captured_at": 1795000000,
+  "decisions": {
+    "ask.business_question": 1
+  },
+  "draft": false,
+  "key": "seed04",
+  "kit": "unknown",
+  "level": "standard",
+  "notes": [],
+  "outcome": "merged",
+  "pr": {
+    "change_items": 2,
+    "changes": 1,
+    "comments_replied": 2,
+    "feedback_rounds": 1
+  },
+  "risk": "low",
+  "schema_version": 1,
+  "signals": [
+    "ask.business_question",
+    "review.escape"
+  ],
+  "stages": {
+    "implementer": {
+      "attempts": 2,
+      "seconds": 1200,
+      "status": "completed",
+      "tokens": 250000
+    },
+    "planner": {
+      "attempts": 1,
+      "seconds": 300,
+      "status": "completed",
+      "tokens": 60000
+    },
+    "reviewer": {
+      "attempts": 1,
+      "seconds": 400,
+      "status": "completed",
+      "tokens": 90000
+    }
+  },
+  "started_at": 1794990000,
+  "surfaces": [
+    "ui"
+  ],
+  "ticket_type": "feature",
+  "verdicts": {
+    "gate": "passed",
+    "review": "approved"
+  },
+  "workflow": "development"
+}

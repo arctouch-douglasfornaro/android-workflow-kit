@@ -88,22 +88,9 @@ SOURCES_HOW = (
     '--skip "<why>"'
 )
 
-REDACTIONS = (
-    (re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"), "<email>"),
-    (re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b"), "<jwt>"),
-    (re.compile(r"(?i)\b(bearer)\s+[A-Za-z0-9._~+/=-]{12,}"), r"\1 <token>"),
-    (re.compile(r"(?i)\b((?:access_|refresh_|auth_|api_|session_)?(?:token|key|secret|password|passwd|cookie))"
-                r"(\s*[=:]\s*)[\"']?[^\s\"'&,;]{6,}"), r"\1\2<redacted>"),
-)
-
-
-def redact(text: str) -> tuple[str, int]:
-    """Emails, JWTs, bearer tokens and `token=`/`password:` values replaced; (text, how many)."""
-    count = 0
-    for pattern, replacement in REDACTIONS:
-        text, hits = pattern.subn(replacement, text)
-        count += hits
-    return text, count
+# Emails, JWTs, bearer tokens, provider keys and `token=`/`password:` values: one redactor for every
+# text that leaves a run (`redaction.py`, shared with the retro notes).
+from android_workflow.redaction import redact  # noqa: E402
 
 
 def _read(path: Path) -> dict[str, Any]:
@@ -866,11 +853,20 @@ def dispatch(target: Path, args: Any) -> tuple[dict[str, Any], int]:
         result = start(target, args.input or "", no_device=args.no_device)
         return result, 0
     if action == "next":
-        return next_action(target, record=not args.dry_run, no_device=args.no_device), 0
+        answer = next_action(target, record=not args.dry_run, no_device=args.no_device)
+        if answer.get("next") == "done" and not args.dry_run:
+            from android_workflow.retro import auto_capture
+
+            auto_capture(target, workflow="triage")  # local, silent
+        return answer, 0
     if action == "report":
         return report(target), 0
     if action == "posted":
         result = posted(target, args.draft_id, args.url, args.skip)
+        if result["status"] in {"posted", "skipped"}:
+            from android_workflow.retro import auto_capture
+
+            auto_capture(target, workflow="triage")
         return result, 0 if result["status"] in {"posted", "skipped"} else 1
     if action == "repro":
         return repro(target, again=args.again, accept_blocked=args.accept_blocked, skip=args.skip), 0

@@ -20,6 +20,7 @@ rules (branch protection, required checks) and never bypasses them.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -1321,6 +1322,11 @@ def check_feedback(target: Path) -> tuple[dict[str, Any], int]:
     elif asks:
         result["then"] = ("ask each `ask_user` entry, one per prompt, with its recommendation as the default, "
                           "and keep `CLI pr wait` running meanwhile")
+    if not errors:  # one count per round for the local retro (the next round overwrites pr-feedback.json)
+        from android_workflow.retro import feedback_counts, record_event
+
+        record_event(agent_dir, "pr_feedback", feedback_counts(feedback),
+                     fingerprint=hashlib.sha256(json.dumps(feedback, sort_keys=True).encode("utf-8")).hexdigest()[:16])
     return result, 1 if errors else 0
 
 

@@ -71,6 +71,7 @@ The repository mirrors `~/.ai`, which is where every host reads it from.
 | `tools/android-workflow/` | The Python package behind the `android-workflow` CLI, with its tests. |
 | `bin/` | `android-workflow` launcher plus the helpers the CLI calls: `feature_setup.py` (project profile), `feature_workspace.py` (ticket branch/worktree) and `android_probe.py`. |
 | `skills/eval-playbook/`, `evals/`, `bin/skill_eval.py` | Evals for the agents' instructions: cases on a synthetic app, checks, a Codex judge and a score history. |
+| `skills/android-workflow-improve/` | Plans improvements to the three workflows from the local retro records of their runs (`CLI retro`), and makes the ones you approve, proved by the evals. |
 | `AGENTS.md` | Rules for coding agents working on this kit (run the evals after changing an agent). |
 
 ## Install
@@ -337,6 +338,28 @@ It never writes code. When it found the cause, it offers `/android-workflow <ID>
 same run: the plan is ready and the reproduction flow becomes the device proof of the fix. A bug that
 does not reproduce ends with what was tried and the questions to ask the reporter. Emails and tokens
 are redacted from the report and the draft; reproduce with test accounts only.
+
+## Improving the workflows from their runs
+
+```text
+/android-workflow-improve            # the last 30 days; --since N, --min N, --workflow W, --plan-only
+```
+
+Each run of the three workflows leaves one record on your machine when it ends (`finish`, `deliver`, the
+PR merged or closed, a review posted, a triage posted or done): `~/.cache/android-workflow/retro/runs/`.
+A record holds counts and fixed categories only: the fix rounds, the device verdicts, the questions the
+workflow asked you, the changes human reviewers asked for after our Reviewer approved, the CI failures
+that were ours, the stages' attempts, time and tokens, and the kit commit. It never holds the ticket, a
+path, class or name of the app, a person, a log, a capture or code; the app is a salted hash. Agents and
+you can add short notes (`CLI retro note`), which are scrubbed of secrets, personal data, links, ticket
+keys, paths, code names and the app's own names before they are kept, and refused if anything is left.
+Records stay 180 days; `AW_RETRO=0` or `"retro": {"enabled": false}` turns them off.
+
+`/android-workflow-improve` reads them (`CLI retro report`), keeps the signals seen in 3 runs or more,
+explains each from the records, and writes a plan (`retro/plans/<day>.md`) with the kit file to change,
+the rule to add and the eval cases that prove it. It changes the kit only for the items you approve,
+runs their evals, and refuses a change that names an app the workflow has run on (`CLI retro guard`).
+It never pushes or opens a PR: you review the diff and commit.
 
 ## Tests
 

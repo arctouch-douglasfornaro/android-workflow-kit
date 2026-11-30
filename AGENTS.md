@@ -3,6 +3,7 @@
 ## Rule: run the evals after changing an agent's instructions
 
 A change to `skills/android-workflow/SKILL.md`, `skills/android-review/SKILL.md`, `skills/android-bug-triage/SKILL.md`,
+`skills/android-workflow-improve/SKILL.md`,
 `skills/android-workflow/agents/aw-*.md` or `skills/device-driving/SKILL.md` changes how the workflow
 agents behave, and the unit tests do not see it. Before you commit such a change:
 
@@ -19,7 +20,8 @@ behavior a case could check. Today every `aw-*` agent has a case (`aw-setup` and
 contrasting `tasks-app`; `aw-planner` in `triage` mode for android-bug-triage; `aw-reviewer` in workflow and
 `pr` mode; `aw-media` in `pr` mode; `aw-device` in `after` mode on a leased emulator, which also exercises
 `device-driving`; `aw-pr-watcher` in `triage` mode), and `workflow-e2e` / `review-e2e` run the android-workflow
-and android-review `SKILL.md` end to end. Not covered yet: `aw-media` mode `render`, `aw-tech-lead` mode
+and android-review `SKILL.md` end to end. `improve-plan` runs `skills/android-workflow-improve/SKILL.md` in `--plan-only` mode (an edit to that
+skill runs only this case). Not covered yet: `aw-media` mode `render`, `aw-tech-lead` mode
 `integrate`, `aw-pr-watcher` modes `reply`/`review`, `aw-device` modes `before`/`repro` (`skills/eval-playbook/SKILL.md` → Add a case).
 
 Edits to the Python CLI (`tools/android-workflow/`, `bin/*.py`) need their unit tests instead

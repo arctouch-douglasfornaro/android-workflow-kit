@@ -206,6 +206,10 @@ def cleanup(target: Path, scope: str = "merged", base: bool = False, dry_run: bo
         if dry_run:
             removed.append({**entry, "dry_run": True})
             continue
+        if path.is_dir():
+            from android_workflow.retro import capture_worktree
+
+            capture_worktree(path, str(state.get("state")).lower() if done else None)
         if not done and path.is_dir():
             saved = archive_runs(main, path)
             if saved:

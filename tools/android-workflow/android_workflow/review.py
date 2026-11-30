@@ -3028,6 +3028,10 @@ def dispatch(target: Path, args: Any) -> tuple[dict[str, Any], int]:
         return result, 0 if result["status"] == "shown" else 1
     if action == "post":
         result = post(target, args.draft_id)
+        if result["status"] == "posted":
+            from android_workflow.retro import auto_capture
+
+            auto_capture(target, workflow="review")  # local, silent
         return result, 0 if result["status"] in {"posted", "already_posted"} else 1
     if action == "answer":
         return answer(target, args.question, args.answer), 0

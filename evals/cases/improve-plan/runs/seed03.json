@@ -1,0 +1,57 @@
+{
+  "acceptance_criteria": 3,
+  "app": "f6e5d4c3b2a1",
+  "captured_at": 1795000000,
+  "decisions": {
+    "ask.business_question": 1
+  },
+  "draft": false,
+  "key": "seed03",
+  "kit": "unknown",
+  "level": "standard",
+  "notes": [
+    {
+      "at": 1795000000,
+      "cause": "developer_correction",
+      "stage": "planner",
+      "text": "Developer answered the Planner's question by pointing at the second acceptance criterion."
+    }
+  ],
+  "outcome": "merged",
+  "risk": "low",
+  "schema_version": 1,
+  "signals": [
+    "ask.business_question",
+    "note.planner.developer_correction"
+  ],
+  "stages": {
+    "implementer": {
+      "attempts": 2,
+      "seconds": 1200,
+      "status": "completed",
+      "tokens": 250000
+    },
+    "planner": {
+      "attempts": 1,
+      "seconds": 300,
+      "status": "completed",
+      "tokens": 60000
+    },
+    "reviewer": {
+      "attempts": 1,
+      "seconds": 400,
+      "status": "completed",
+      "tokens": 90000
+    }
+  },
+  "started_at": 1794990000,
+  "surfaces": [
+    "ui"
+  ],
+  "ticket_type": "feature",
+  "verdicts": {
+    "gate": "passed",
+    "review": "approved"
+  },
+  "workflow": "development"
+}

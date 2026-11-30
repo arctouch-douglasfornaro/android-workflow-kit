@@ -4626,6 +4626,24 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     triage_parser.add_argument("--again", action="store_true", help="repro: reproduce again")
     triage_parser.add_argument("--accept-blocked", action="store_true", dest="accept_blocked",
                                help="repro: go on to the cause from the code alone")
+    retro_parser = subparsers.add_parser("retro", help="what each run says about the workflow, kept on this machine: "
+                                                       "capture, note, report, plan, guard")
+    retro_parser.add_argument("retro_action", choices=("capture", "note", "report", "plan", "guard"))
+    retro_parser.add_argument("--target", type=Path, help="capture / note: the app (its current run)")
+    retro_parser.add_argument("--store", type=Path, help="where the records live (default ~/.cache/android-workflow/retro)")
+    retro_parser.add_argument("--outcome", help="capture: merged | closed | posted | … (default: read from the run)")
+    retro_parser.add_argument("--stage", help="note: setup | planner | implementer | reviewer | device | … | orchestrator")
+    retro_parser.add_argument("--cause", help="note: instructions_unclear | instructions_missing | tool_gap | … | other")
+    retro_parser.add_argument("--text", help="note: one or two sentences about the workflow, never the app")
+    retro_parser.add_argument("--since", type=int, default=30, help="report / plan: days to read (0: all)")
+    retro_parser.add_argument("--min", type=int, default=3, dest="minimum", help="report / plan: runs a signal must appear in")
+    retro_parser.add_argument("--workflow", choices=("development", "review", "triage"), help="report: only this workflow")
+    retro_parser.add_argument("--signal", help="report: the records behind one signal")
+    retro_parser.add_argument("--limit", type=int, default=3, help="plan: how many candidates the plan takes")
+    retro_parser.add_argument("--kit", type=Path, help="guard: the kit checkout to check (default this kit)")
+    retro_parser.add_argument("--app", action="append", default=[], help="guard: an app checkout (repeatable; default "
+                                                                          "every app the office knows)")
+    retro_parser.add_argument("--all", action="store_true", help="guard: every tracked file, not only the change")
     evidence_parser = subparsers.add_parser("evidence")
     evidence_parser.add_argument("action", choices=("capture", "ingest", "compare", "list"))
     evidence_parser.add_argument("--target", required=True, type=Path)
@@ -4678,6 +4696,10 @@ def _office(args: argparse.Namespace) -> tuple[Any, int]:
 def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
     if args.command == "office" and not args.target:
         return _office(args)
+    if args.command == "retro":  # report / plan / guard read no app; capture / note take --target
+        from android_workflow.retro import dispatch as dispatch_retro
+
+        return dispatch_retro(args)
     target = args.target.resolve()
     toolkit = lambda folder: (folder / "tools" / "android-workflow" / "android_workflow" / "cli.py").is_file()
     if (target / ".ai").resolve() == KIT_ROOT.resolve() or target == KIT_ROOT.resolve() or toolkit(target / ".ai") or toolkit(target):
@@ -4770,10 +4792,14 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
         return status_payload(target), 0
     if args.command == "finish":
         with run_lock(target):
-            return finish_run(
+            finished = finish_run(
                 target, skip_device=args.skip_device, draft=args.draft, no_device=args.no_device,
                 keep_device=args.keep_device, accept_partial=args.accept_partial, developer_said=args.developer_said,
-            ), 0
+            )
+        from android_workflow.retro import auto_capture
+
+        auto_capture(target, workflow="development")  # local, silent: never changes what finish answers
+        return finished, 0
     if args.command == "prebuild":
         from android_workflow.prebuild import current_status, start_prebuild, wait_prebuild
 
@@ -4789,10 +4815,14 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
     if args.command == "deliver":
         from android_workflow.delivery import deliver
 
-        return deliver(
+        delivered = deliver(
             target, subject=args.subject, body=args.body, base=args.base,
             no_commit=args.no_commit, no_push=args.no_push, no_pr=args.no_pr, keep_body=args.keep_body,
-        ), 0
+        )
+        from android_workflow.retro import auto_capture
+
+        auto_capture(target, workflow="development")
+        return delivered, 0
     if args.command == "setup":
         result = run_setup(target, force=args.force, accept=args.accept, source_repo=args.source_repo)
         return result, 0
