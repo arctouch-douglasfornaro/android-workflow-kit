@@ -612,6 +612,46 @@ def _device_to_carry(agent_dir: Path, state: dict[str, Any], previous_head: str)
     return carry if isinstance(carry, dict) and (agent_dir / CARRIED_DEVICE_REPORT).is_file() else None
 
 
+CARRIED_PROOFS = {"device", "render", "carried"}
+
+
+def _proofs_to_carry(agent_dir: Path, state: dict[str, Any], previous_head: str) -> dict[str, Any]:
+    """AC the previous round proved on screen (device or JVM render), with the text they proved and the
+    head they were proved on: from the previous draft's rows, else the round's recorded render `met`, plus
+    older carried proofs that round reused."""
+    rows: dict[str, Any] = {}
+    previous = _read(agent_dir / DRAFT_FILE)
+    spec = {str(a.get("id")): a for a in _read(agent_dir / SPEC_FILE).get("acceptance") or [] if isinstance(a, dict)}
+    if previous.get("head") == previous_head:
+        for row in previous.get("acceptance") or []:
+            if not isinstance(row, dict) or row.get("status") != "met" or row.get("proved_by") not in CARRIED_PROOFS:
+                continue
+            carried = row.get("proved_by") == "carried"
+            key = str(row.get("id"))
+            rows[key] = {"text": (spec.get(key) or {}).get("text") or row.get("text") or "",
+                                        "by": row.get("carried_by") if carried else row.get("proved_by"),
+                                        "head": row.get("carried_from") if carried else previous_head}
+    render_state = _read(agent_dir / "run-state.json").get("render") or {}
+    if render_state.get("verdict") in {"pass", "partial"}:
+        for key in render_state.get("met") or []:
+            rows.setdefault(str(key), {"text": (spec.get(str(key)) or {}).get("text") or "", "by": "render",
+                                       "head": previous_head})
+    for key, row in (state.get("proof_carry") or {}).items():
+        rows.setdefault(key, row)
+    return {key: row for key, row in rows.items() if row.get("by") and row.get("head")}
+
+
+def _valid_proofs(target: Path, proofs: dict[str, Any], head: str, files: list[str], ui_pr: bool) -> dict[str, Any]:
+    """The carried proofs whose head is still reachable, with no UI change in the PR's files since. On a PR
+    with no UI change the device proved behavior, which any changed file can move: nothing carries then."""
+    still: dict[str, bool] = {}
+    for proved_on in {str(row.get("head")) for row in proofs.values()}:
+        changed = ui_since_device(target, {"head": proved_on}, head, files)
+        still[proved_on] = (changed is not None and not changed.get("ui")
+                            and (ui_pr or not changed.get("files", True)))
+    return {key: row for key, row in proofs.items() if still.get(str(row.get("head")))}
+
+
 def ui_since_device(target: Path, carry: dict[str, Any], head: str, files: list[str]) -> dict[str, Any] | None:
     """`ui_change` of what changed since the head the device last passed, limited to the PR's own files (a
     merge of the base brings other people's screens, which the device never had to check), plus those
@@ -704,6 +744,11 @@ def start(main_target: Path, pr_ref: str, worktree: Path | None = None, download
             archive = agent_dir / f"{name}.{previous_head}"
             if source.is_file() and not archive.exists():
                 archive.write_bytes(source.read_bytes())
+        proofs = _proofs_to_carry(agent_dir, state, previous_head)
+        if proofs:
+            state["proof_carry"] = proofs
+        else:
+            state.pop("proof_carry", None)
         # A new round: the earlier round's verdicts and draft describe the old head.
         carry = _device_to_carry(agent_dir, state, previous_head)
         if carry:
@@ -780,9 +825,12 @@ def start(main_target: Path, pr_ref: str, worktree: Path | None = None, download
         else:
             previous_media.unlink()
     context["ui_change"] = ui_change(path, base, head, files)
+    old_files = list(_read(agent_dir / CONTEXT_FILE).get("files") or [])
     if state.get("device_carry"):
-        old_files = list(_read(agent_dir / CONTEXT_FILE).get("files") or [])
         context["ui_since_device"] = ui_since_device(path, state["device_carry"], head, files + old_files)
+    if state.get("proof_carry"):
+        context["proof_carry"] = _valid_proofs(path, state["proof_carry"], head, files + old_files,
+                                                bool(context["ui_change"].get("ui")))
     context["copies"] = copied_code(path, agent_dir, base, head)
     context["reviewer"] = reviewer_tier(path, base, head, files, int(config.get("small_diff_lines") or 0))
     _write(agent_dir / CONTEXT_FILE, context)
@@ -1705,17 +1753,29 @@ def device_line(agent_dir: Path, status: str, report: str) -> str:
     not_covered = " Not covered: " + "; ".join(g.rstrip(".") for g in gaps) + "." if gaps and word != "PASS" else ""
     if word == "BLOCKED":
         return "BLOCKED — the device could not reach the changed screen; not verified." + not_covered
-    before, after = _captured(agent_dir / "media" / "before"), _captured(agent_dir / "media" / "after")
+    return f"{word} — {_captured_what(agent_dir)}{not_covered}"
+
+
+def _captured_what(agent_dir: Path) -> str:
+    """Which builds the device captured; a flow missing on the base is named, never counted as checked."""
+    before_dir, after_dir = agent_dir / "media" / "before", agent_dir / "media" / "after"
+    before, after = _captured(before_dir), _captured(after_dir)
     if before and after:
-        what = "before (base) and after (this PR) checked on a device."
-    elif after:
+        missing = sorted(_stems(after_dir) - _stems(before_dir))
+        if missing:
+            return ("after (this PR) checked on a device; the base was captured only in part (no before for "
+                    + ", ".join(missing) + ").")
+        return "before (base) and after (this PR) checked on a device."
+    if after:
         why = _before_missing(agent_dir)
-        what = "after (this PR) only, on a device; base replay missing" + (f" ({why})" if why else "") + "."
-    elif before:
-        what = "only the base was captured; nothing on this PR's head."
-    else:
-        what = "no before or after capture was saved: not verified on screen."
-    return f"{word} — {what}{not_covered}"
+        return "after (this PR) only, on a device; base replay missing" + (f" ({why})" if why else "") + "."
+    if before:
+        return "only the base was captured; nothing on this PR's head."
+    return "no before or after capture was saved: not verified on screen."
+
+
+def _stems(folder: Path) -> set[str]:
+    return {path.stem for path in folder.iterdir() if path.is_file() and not path.name.startswith(".")} if folder.is_dir() else set()
 
 
 def _acceptance(agent_dir: Path, context: dict[str, Any] | None = None,
@@ -1735,6 +1795,7 @@ def _acceptance(agent_dir: Path, context: dict[str, Any] | None = None,
     render_met = set(rendered_met(target)) if target else set()
     media_failed = any(item.get("status") == "not_downloaded" for item in (context or {}).get("media") or [])
     base_fails = device_on_base(device_report) if device_report else set()
+    carried_proofs = (context or {}).get("proof_carry") or {}
     checklist = {_norm(item.get("text")) for item in (context or {}).get("template_items") or []
                  if isinstance(item, dict) and item.get("checked")}
     rows = []
@@ -1748,6 +1809,9 @@ def _acceptance(agent_dir: Path, context: dict[str, Any] | None = None,
         if question and status in {"unmet", "unverified"}:
             status = "open"  # waiting for a product or design answer: a concern, never a blocker
         by = None
+        carried = carried_proofs.get(key) or {}
+        if carried and _norm(carried.get("text")) not in {_norm(planned.get("text")), _norm(item.get("text"))}:
+            carried = {}  # the criterion itself changed: the old proof says nothing about it
         if scenarios.get(key) == "fail" and status != "open":
             status, by = "unmet", proved
         elif status == "unverified" and scenarios.get(key) == "pass":
@@ -1756,6 +1820,8 @@ def _acceptance(agent_dir: Path, context: dict[str, Any] | None = None,
             status, by = "met", "render"
         elif status == "unverified" and shown.get(key):
             status, by = "met", "media"
+        elif status == "unverified" and carried:
+            status, by = "met", "carried"
         elif status == "unverified" and planned.get("evidence") == "media" and media_failed:
             status = "unchecked"
         follow_up = str(planned.get("follow_up") or item.get("follow_up") or "").strip()
@@ -1765,6 +1831,7 @@ def _acceptance(agent_dir: Path, context: dict[str, Any] | None = None,
         source = item.get("source") or planned.get("source") or ("template" if _norm(text) in checklist else None)
         rows.append({"id": key, "text": text, "status": status,
                      "evidence": planned.get("evidence"), "proved_by": by, "source": source,
+                     **({"carried_from": carried.get("head"), "carried_by": carried.get("by")} if by == "carried" else {}),
                      **({"on_base": True} if status == "unmet" and (item.get("on_base") or key in base_fails) else {}),
                      **({"question": question} if status == "open" and question else {}),
                      **({"follow_up": follow_up} if status == "follow_up" else {})})
@@ -1785,11 +1852,15 @@ def _acceptance_regressions(agent_dir: Path, state: dict[str, Any]) -> list[str]
                 if isinstance(row, dict) and row.get("text")}
     old_met = {str(row.get("id")) for row in previous.get("acceptance", [])
                if isinstance(row, dict) and row.get("status") == "met"}
+    carried = _read(agent_dir / CONTEXT_FILE).get("proof_carry") or {}
     regressions = []
     for row in _review_json(agent_dir).get("acceptance", []):
         if not isinstance(row, dict):
             continue
         key = str(row.get("id"))
+        if (key in carried and row.get("status") == "unverified"
+                and _norm(carried[key].get("text")) == _norm(new_text.get(key))):
+            continue  # the screen proof still holds: the draft carries it
         if (key in old_met and old_text.get(key) and old_text.get(key) == new_text.get(key)
                 and row.get("status") in {"unmet", "unverified"}
                 and not str(row.get("regression_reason") or "").strip()):
@@ -1912,7 +1983,7 @@ def draft(target: Path, allow_quiet: bool = True) -> dict[str, Any]:
         lines.append(f"**Device:** not run: {waived}.")
     elif carried:
         gaps = device_not_verified(report)
-        lines.append(f"**Device:** {carried} (before and after checked on a device then)."
+        lines.append(f"**Device:** {carried} ({_captured_what(agent_dir).rstrip('.')} then)."
                      + (" Not covered: " + "; ".join(g.rstrip(".") for g in gaps) + "." if gaps and device != "pass" else ""))
     elif not device_needed:
         lines.append("**Device:** not verified on a device: no UI change.")
@@ -1941,8 +2012,11 @@ def draft(target: Path, allow_quiet: bool = True) -> dict[str, Any]:
                 "follow_up": "⏭️ follow-up:"}
         for row in shown_rows:
             source = " _(PR template)_" if row.get("source") == "template" else ""
-            by = {"device": " _(on device)_", "render": " _(in a JVM render)_",
-                  "media": " _(in the attached media)_"}.get(str(row.get("proved_by")), "")
+            proofs = {"device": "on device", "render": "in a JVM render", "media": "in the attached media"}
+            by = f" _({proofs[str(row.get('proved_by'))]})_" if str(row.get("proved_by")) in proofs else ""
+            if row.get("proved_by") == "carried":
+                by = (f" _({proofs.get(str(row.get('carried_by')), str(row.get('carried_by')))} on "
+                      f"{str(row.get('carried_from'))[:7]}; no UI change since)_")
             base = " _(fails on the base too: not introduced by this PR)_" if row.get("on_base") else ""
             question = f" — {row['question']}" if row.get("question") else (
                 f" — {row['follow_up']}" if row.get("follow_up") else "")
@@ -1986,6 +2060,7 @@ def draft(target: Path, allow_quiet: bool = True) -> dict[str, Any]:
     result = _save_draft(agent_dir, {"schema_version": 1, "pr": context["number"], "url": context.get("url"),
                                      "head": context["head"], "event": event, "reasons": reasons, "body": body,
                                      "headline": first, "counts": counts, "gaps": gaps,
+                                     "acceptance": acceptance,
                                      **({"touched": True} if touched else {}),
                                      "comments": comments, "resolve": resolve, "overflow": len(overflow),
                                      "thread_replies": thread_replies,

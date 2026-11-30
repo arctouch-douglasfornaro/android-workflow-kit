@@ -1161,6 +1161,61 @@ class CarryOverTests(unittest.TestCase):
         self.assertEqual(drafted["event"], "APPROVE")  # AC1 still proved by the carried device run
         self.assertIn(f"PASS on {project.head[:7]} carried over", body)
 
+    def round_one_with_render_proof(self, project: Project, via_draft: bool) -> tuple[Path, Path]:
+        worktree, agent_dir = self.round_one_with_device_pass(project)
+        (agent_dir / review.SPEC_FILE).write_text(json.dumps({"status": "ready", "acceptance": [
+            {"id": "AC1", "text": "Profile shows", "evidence": "device"},
+            {"id": "AC2", "text": "New pill drawn", "evidence": "render"}]}))
+        if via_draft:
+            (agent_dir / review.DRAFT_FILE).write_text(json.dumps({"head": project.head, "acceptance": [
+                {"id": "AC2", "text": "New pill drawn", "status": "met", "proved_by": "render"}]}))
+        else:
+            run_state = read_json(agent_dir / "run-state.json")
+            run_state["render"] = {"verdict": "pass", "met": ["AC2"]}
+            (agent_dir / "run-state.json").write_text(json.dumps(run_state))
+        return worktree, agent_dir
+
+    def draft_round_two(self, worktree: Path, agent_dir: Path, head: str) -> dict:
+        review.next_action(worktree)
+        (agent_dir / "review.json").write_text(json.dumps({"status": "approved", "blocking": [], "acceptance": [
+            {"id": "AC1", "status": "unverified"}, {"id": "AC2", "text": "New pill drawn", "status": "unverified"}]}))
+        log_stage(worktree, "Reviewer", "completed", "done", "host")
+        with mock.patch.object(review, "fetch_pr", return_value=fake_pr(head)):
+            review.ci(worktree)
+        review.draft(worktree, allow_quiet=False)
+        return read_json(agent_dir / review.DRAFT_FILE)
+
+    def test_a_render_proof_carries_over_a_test_only_commit(self) -> None:
+        for via_draft in (True, False):
+            with self.subTest(via_draft=via_draft), Project(self.UI) as project:
+                worktree, agent_dir = self.round_one_with_render_proof(project, via_draft)
+                head = push_fix(project, "app/src/test/java/com/example/ProfileScreenTest.kt",
+                                "package com.example\n\nclass ProfileScreenTest\n")
+                self.delta(project, head)
+                saved = self.draft_round_two(worktree, agent_dir, head)
+                row = next(r for r in saved["acceptance"] if r["id"] == "AC2")
+                self.assertEqual((row["status"], row["proved_by"], row["carried_by"]), ("met", "carried", "render"))
+                self.assertIn(f"in a JVM render on {project.head[:7]}; no UI change since", saved["body"])
+
+    def test_a_ui_change_or_a_reworded_criterion_drops_the_carried_proof(self) -> None:
+        with Project(self.UI) as project:
+            worktree, agent_dir = self.round_one_with_render_proof(project, via_draft=True)
+            head = push_fix(project, SCREEN, "package com.example\n\n@Composable\nfun ProfileScreen(x: Int) {}\n")
+            self.delta(project, head)
+            self.assertEqual(read_json(agent_dir / review.CONTEXT_FILE).get("proof_carry"), {})
+        with Project(self.UI) as project:
+            worktree, agent_dir = self.round_one_with_render_proof(project, via_draft=True)
+            head = push_fix(project, "app/src/test/java/com/example/ProfileScreenTest.kt",
+                            "package com.example\n\nclass ProfileScreenTest\n")
+            self.delta(project, head)
+            (agent_dir / review.SPEC_FILE).write_text(json.dumps({"status": "ready", "acceptance": [
+                {"id": "AC1", "text": "Profile shows", "evidence": "device"},
+                {"id": "AC2", "text": "Badge drawn", "evidence": "render"}]}))
+            (agent_dir / "review.json").write_text(json.dumps({"status": "approved", "blocking": [], "acceptance": [
+                {"id": "AC2", "text": "Badge drawn", "status": "unverified"}]}))
+            row = review._acceptance(agent_dir, read_json(agent_dir / review.CONTEXT_FILE))[0]
+        self.assertEqual(row["status"], "unverified")
+
     def test_a_behavior_ac_runs_the_device_again_after_any_new_commit(self) -> None:
         with Project({REPO: "package com.example\n\nclass ProfileRepository\n"}) as project:
             _, agent_dir = self.round_one_with_device_pass(project)
