@@ -1,0 +1,9 @@
+{
+  "implementer": [
+    {"name": "compose-performance", "source": "kit", "topics": ["compose-performance"]},
+    {"name": "compose-android", "source": "kit", "topics": ["compose"]}
+  ],
+  "reviewer": [
+    {"name": "compose-performance", "source": "kit", "topics": ["compose-performance"]}
+  ]
+}

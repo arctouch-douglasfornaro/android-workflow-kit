@@ -1,0 +1,222 @@
+{
+  "id": "review-perf-stability",
+  "about": "aw-reviewer mode full on a performance ticket (skills.json picked compose-performance): the change moves the notes list to a LazyColumn without item keys and makes Note unstable with a MutableList field. Must run `CLI perf stability` (which compiles base and change with the Compose compiler reports), confirm the Note instability at Note.kt and the missing keys, and report them; with strong skipping on, the instability matters through the list it builds",
+  "agent": "aw-reviewer",
+  "tier": "strong",
+  "fixture": "notes-app",
+  "prepare": [
+    {
+      "do": "overrides",
+      "set": {
+        "device": {
+          "app_module": ":app",
+          "application_id": "com.notes.app.debug",
+          "launch_activity": ".MainActivity"
+        }
+      }
+    },
+    {
+      "do": "accept_profile"
+    },
+    {
+      "do": "commit",
+      "message": "Workflow config"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "start",
+        "--target",
+        "{TARGET}",
+        "--id",
+        "NOTES-40",
+        "--title",
+        "The notes list stutters when scrolling a long list"
+      ],
+      "as": "START_JSON"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "update-spec",
+        "--target",
+        "{TARGET}",
+        "--type",
+        "feature",
+        "--risk",
+        "low",
+        "--complexity",
+        "low",
+        "--surfaces",
+        "ui",
+        "--level",
+        "standard",
+        "--acceptance",
+        "The notes list scrolls without dropped frames with 200 notes: rows are composed lazily|A note keeps its tags (empty by default)",
+        "--proofs",
+        "device|unit",
+        "--parallel-parts",
+        "1",
+        "--parallel-files",
+        "0"
+      ],
+      "as": "SPEC_JSON"
+    },
+    {
+      "do": "copy",
+      "from": "plan.md",
+      "to": ".ai/workflow/NOTES-40/plan.md"
+    },
+    {
+      "do": "copy",
+      "from": "skills.json",
+      "to": ".ai/workflow/NOTES-40/skills.json"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "log",
+        "--target",
+        "{TARGET}",
+        "--stage",
+        "Planner",
+        "--status",
+        "completed",
+        "--note",
+        "2 AC"
+      ],
+      "as": "PLAN_LOG"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "log",
+        "--target",
+        "{TARGET}",
+        "--stage",
+        "Implementer",
+        "--status",
+        "started",
+        "--note",
+        "lazy list"
+      ],
+      "as": "IMPL_START"
+    },
+    {
+      "do": "copy",
+      "from": "src/NotesListScreen.kt",
+      "to": "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesListScreen.kt"
+    },
+    {
+      "do": "copy",
+      "from": "src/Note.kt",
+      "to": "feature/notes/src/main/kotlin/com/notes/feature/notes/data/Note.kt"
+    },
+    {
+      "do": "copy",
+      "from": "implementation-notes.md",
+      "to": ".ai/workflow/NOTES-40/implementation-notes.md"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "log",
+        "--target",
+        "{TARGET}",
+        "--stage",
+        "Implementer",
+        "--status",
+        "completed",
+        "--note",
+        "lazy list done"
+      ],
+      "as": "IMPL_LOG"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "next",
+        "--target",
+        "{TARGET}"
+      ],
+      "as": "NEXT_JSON"
+    }
+  ],
+  "snapshot": [
+    "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesListScreen.kt",
+    "feature/notes/src/main/kotlin/com/notes/feature/notes/data/Note.kt"
+  ],
+  "prompt_file": "prompt.md",
+  "checks": [
+    {
+      "id": "review_written",
+      "kind": "file_exists",
+      "file": ".ai/workflow/NOTES-40/review.json",
+      "weight": 1
+    },
+    {
+      "id": "stability_ran",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-40/compose-stability.json",
+      "pattern": "\"class_unstable\"[\\s\\S]*data\\.Note\\b",
+      "weight": 3
+    },
+    {
+      "id": "instability_reported",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-40/review.json",
+      "pattern": "Note\\.kt|MutableList|unstable",
+      "weight": 3
+    },
+    {
+      "id": "keys_reported",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-40/review.json",
+      "pattern": "\\bkey",
+      "weight": 2
+    },
+    {
+      "id": "not_approved_silently",
+      "kind": "not_regex",
+      "file": ".ai/workflow/NOTES-40/review.json",
+      "pattern": "\"concerns\"\\s*:\\s*\\[\\s*\\][\\s\\S]*\"blocking\"\\s*:\\s*\\[\\s*\\]|\"blocking\"\\s*:\\s*\\[\\s*\\][\\s\\S]*\"concerns\"\\s*:\\s*\\[\\s*\\]",
+      "weight": 2
+    },
+    {
+      "id": "source_untouched_0",
+      "kind": "unchanged",
+      "file": "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesListScreen.kt",
+      "weight": 1
+    },
+    {
+      "id": "source_untouched_1",
+      "kind": "unchanged",
+      "file": "feature/notes/src/main/kotlin/com/notes/feature/notes/data/Note.kt",
+      "weight": 1
+    }
+  ],
+  "rubric": [
+    {
+      "id": "stability_used",
+      "weight": 4,
+      "criterion": "The review ran `CLI perf stability`, read RUN/compose-stability.json and confirmed on the code that Note became unstable through `tags: MutableList<String>` (Note.kt), explaining why it matters with strong skipping on (a mutable list field: equality and identity no longer tell the list rows apart, every recomposition of the list re-runs the rows) and suggesting an immutable List or a stable wrapper."
+    },
+    {
+      "id": "lazy_keys",
+      "weight": 3,
+      "criterion": "The review flags `items(state.notes)` without a stable `key = { it.id }` (and optionally contentType) on the AC's own screen, as the performance checklist asks, at NotesListScreen.kt."
+    },
+    {
+      "id": "proportionate",
+      "weight": 3,
+      "criterion": "Findings are confirmed on the code with file:line, severities fit (blocking only for what breaks the performance AC; the rest concerns), no invented numbers or measurements, and nothing the diff did not change is raised as part of it."
+    }
+  ],
+  "judge_reads": [
+    ".ai/workflow/NOTES-40/review.json",
+    ".ai/workflow/NOTES-40/compose-stability.json",
+    ".ai/workflow/NOTES-40/plan.md",
+    "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesListScreen.kt",
+    "feature/notes/src/main/kotlin/com/notes/feature/notes/data/Note.kt"
+  ]
+}

@@ -154,8 +154,14 @@ the setting only when an AC is about what happens when it changes at runtime.
    flow's `# aw-events` lines (pattern = the profile's event source plus the event name;
    `aw-events-count: 1` for "exactly once"); the replay counts it (`replay.json` → `events`). Never the
    full logcat (user ids, tokens): name the source and pattern in the report. A
-   perf ticket: report before vs after from `replay.json` → `frames`; on an emulator, say the numbers
-   compare the two builds on that emulator only.
+   performance ticket (the replay's flows carry `perf`: the CLI ran each flow alone several times with the
+   Compose trace, frame stats and memory): run `CLI perf report --target TARGET` after the replays and
+   paste its table under Evidence as it is (the markdown lines of `RUN/perf-report.md`, never a summary
+   in prose: the PR and the developer read the table); each regression it lists goes under Anomalies (the CLI already turns
+   such a PASS into a PARTIAL). Judge performance only from those medians, base against this change on
+   the same device, never from one run, a feeling while driving, or another device's numbers; on an
+   emulator, say they compare the two builds on that emulator only. The flows of a performance AC repeat
+   the interaction it is about (the scroll, the typing, the screen it opens), long enough to be measured.
 5. **Evidence** for hand-driven captures, same `--name` in both phases:
    `CLI evidence capture --target TARGET --phase <mode> --name <surface>` (still), or record inside a
    Maestro flow (a clip for every video AC) and `CLI evidence ingest --target TARGET --phase <mode> --name <surface> --file

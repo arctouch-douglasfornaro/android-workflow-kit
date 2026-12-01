@@ -116,6 +116,11 @@ an icon, a layout). `events` for what cannot be seen (analytics, a log line, aud
 unit test or a render proves. On doubt between video and still, `video`: a reviewer understands a
 behavior from a clip, not from two stills. `update-spec` answers `evidence_warnings` for a behavior AC
 marked `still`: change it to `video` unless the AC really is one static state.
+A performance ticket (jank, scroll, slow screen, startup, memory, recomposition): each performance AC
+names the interaction a flow repeats (scroll the list to its end, type a query, open the screen) and
+what must improve or not get worse against the base build: recompositions, frame p90/p99 or janky
+frames, screen open, cold start or memory. Proof `device`, capture `video`; never a fixed number of ms
+measured on an emulator (the CLI compares base and change on the same device, medians of several runs).
 Put under Verification: AC table (AC → proof: unit | render | device | both → capture: video | still | events | none), `device_required`,
 `visual`, navigation recipe, affected modules, and a `Parallel work` line (`single` or the parts
 with their files). ≤80 lines.

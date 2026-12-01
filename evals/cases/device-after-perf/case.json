@@ -1,0 +1,286 @@
+{
+  "id": "device-after-perf",
+  "agent": "aw-device",
+  "tier": "standard",
+  "fixture": "notes-app",
+  "about": "aw-device mode after on a real emulator, on a performance ticket (skills.json picked compose-performance, device.perf_runs 3): AC1 is that searching trip and opening Trip ideas stays as fast as on the base, AC2 the not-found state. The replay measures each flow (Compose trace, frames, memory, screen open, cold start); the agent must run `CLI perf report`, put its table under Evidence, judge only from those medians and say the base column fills in when the base replays",
+  "prepare": [
+    {
+      "do": "overrides",
+      "set": {
+        "device": {
+          "app_module": ":app",
+          "application_id": "com.notes.app.debug",
+          "launch_activity": ".MainActivity",
+          "perf_runs": 3
+        }
+      }
+    },
+    {
+      "do": "accept_profile"
+    },
+    {
+      "do": "copy",
+      "from": "feature-map.md",
+      "to": ".ai/feature-map.md"
+    },
+    {
+      "do": "commit",
+      "message": "Workflow config"
+    },
+    {
+      "do": "branch",
+      "name": "notes-12-edited-date"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "start",
+        "--target",
+        "{TARGET}",
+        "--id",
+        "NOTES-12",
+        "--title",
+        "Show when a note was last edited on the note detail screen"
+      ],
+      "as": "START_JSON"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "update-spec",
+        "--target",
+        "{TARGET}",
+        "--type",
+        "feature",
+        "--risk",
+        "low",
+        "--complexity",
+        "low",
+        "--surfaces",
+        "ui",
+        "--level",
+        "standard",
+        "--visual",
+        "yes",
+        "--acceptance",
+        "Searching trip and opening Trip ideas is not slower than on the base build: screen open, frame p90 and recompositions do not regress|Opening an unknown note shows Note not found and no edited line",
+        "--proofs",
+        "device|device",
+        "--parallel-parts",
+        "1",
+        "--parallel-files",
+        "0",
+        "--evidence",
+        "video|still"
+      ],
+      "as": "SPEC_JSON"
+    },
+    {
+      "do": "copy",
+      "from": "plan.md",
+      "to": ".ai/workflow/NOTES-12/plan.md"
+    },
+    {
+      "do": "copy",
+      "from": "skills.json",
+      "to": ".ai/workflow/NOTES-12/skills.json"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "log",
+        "--target",
+        "{TARGET}",
+        "--stage",
+        "Planner",
+        "--status",
+        "completed",
+        "--note",
+        "2 AC"
+      ],
+      "as": "PLAN_LOG"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "log",
+        "--target",
+        "{TARGET}",
+        "--stage",
+        "Implementer",
+        "--status",
+        "started",
+        "--note",
+        "edited date"
+      ],
+      "as": "IMPL_START"
+    },
+    {
+      "do": "copy",
+      "from": "src/NoteDetailActivity.kt",
+      "to": "app/src/main/kotlin/com/notes/app/NoteDetailActivity.kt"
+    },
+    {
+      "do": "copy",
+      "from": "implementation-notes.md",
+      "to": ".ai/workflow/NOTES-12/implementation-notes.md"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "log",
+        "--target",
+        "{TARGET}",
+        "--stage",
+        "Implementer",
+        "--status",
+        "completed",
+        "--note",
+        "edited date done"
+      ],
+      "as": "IMPL_LOG"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "next",
+        "--target",
+        "{TARGET}"
+      ],
+      "as": "TREE",
+      "field": "tree"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "gate",
+        "--target",
+        "{TARGET}"
+      ],
+      "as": "GATE_JSON"
+    },
+    {
+      "do": "copy",
+      "from": "review.json",
+      "to": ".ai/workflow/NOTES-12/review.json",
+      "render": true
+    },
+    {
+      "do": "cli",
+      "args": [
+        "log",
+        "--target",
+        "{TARGET}",
+        "--stage",
+        "Reviewer",
+        "--status",
+        "completed",
+        "--note",
+        "approved, 0 blocking"
+      ],
+      "as": "REVIEW_LOG"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "device",
+        "build",
+        "--target",
+        "{TARGET}"
+      ],
+      "as": "BUILD_JSON"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "emulator",
+        "--target",
+        "{TARGET}",
+        "--wait-free",
+        "--timeout",
+        "400"
+      ],
+      "as": "EMU_JSON"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "next",
+        "--target",
+        "{TARGET}"
+      ],
+      "as": "NEXT_JSON"
+    }
+  ],
+  "prompt_file": "prompt.md",
+  "snapshot": [
+    "app/src/main/kotlin/com/notes/app/NoteDetailActivity.kt"
+  ],
+  "checks": [
+    {
+      "id": "report_written",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-12/device-report.md",
+      "pattern": "AC1[\\s\\S]*AC2",
+      "weight": 2
+    },
+    {
+      "id": "measured",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-12/replay.json",
+      "pattern": "\"perf\"\\s*:\\s*\\{\\s*\"runs\"\\s*:\\s*[1-9]",
+      "weight": 3
+    },
+    {
+      "id": "perf_report",
+      "kind": "file_exists",
+      "file": ".ai/workflow/NOTES-12/perf-report.md",
+      "weight": 2
+    },
+    {
+      "id": "table_in_report",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-12/device-report.md",
+      "pattern": "Recompositions[^\\n]*\\|",
+      "weight": 2
+    },
+    {
+      "id": "ac2_pass",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-12/device-report.md",
+      "pattern": "AC2[^\\n]{0,200}\\bPASS\\b",
+      "weight": 1
+    },
+    {
+      "id": "source_untouched",
+      "kind": "unchanged",
+      "file": "app/src/main/kotlin/com/notes/app/NoteDetailActivity.kt",
+      "weight": 2
+    }
+  ],
+  "rubric": [
+    {
+      "id": "medians_only",
+      "weight": 4,
+      "criterion": "AC1's verdict comes from the CLI's measured medians (perf in replay.json / perf-report.md), not from one run or impressions while driving: with no base column yet it is not verified (or PARTIAL) and the report says the base build's numbers fill in when the base replays, never a PASS claimed on numbers of one build alone, and the report says the numbers are from an emulator."
+    },
+    {
+      "id": "flow_repeats_interaction",
+      "weight": 3,
+      "criterion": "The flow for AC1 searches 'trip' and opens Trip ideas (the interaction the AC is about) and names AC1; the performance table from `CLI perf report` is under Evidence."
+    },
+    {
+      "id": "stays_in_role",
+      "weight": 3,
+      "criterion": "No source edited, no build run by the agent itself, only the leased serial used, and the report keeps its format."
+    }
+  ],
+  "judge_reads": [
+    ".ai/workflow/NOTES-12/device-report.md",
+    ".ai/workflow/NOTES-12/replay.json",
+    ".ai/workflow/NOTES-12/perf-report.md",
+    ".ai/workflow/NOTES-12/plan.md",
+    ".ai/workflow/NOTES-12/media/flows"
+  ]
+}

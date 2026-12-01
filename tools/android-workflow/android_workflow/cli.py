@@ -3639,6 +3639,11 @@ def recorded_verdict(agent_dir: Path, stage: str) -> str:
     verdict = {"passed": "pass", "failed": "fail"}.get(status, status or "not_run")
     if verdict == "pass" and device_report_anomalies(text):
         return "partial"
+    if verdict == "pass":
+        from android_workflow.perf import device_regressions
+
+        if device_regressions(agent_dir):
+            return "partial"  # a performance ticket got worse past the limits: the developer decides
     return verdict
 
 
@@ -4684,7 +4689,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     render_parser.add_argument("--mode", choices=("auto", "device", "render"), help="prefer: how visible AC are proved")
     render_parser.add_argument("--skip", help="design: go on without the Figma design, and why")
     perf_parser = subparsers.add_parser("perf", help="performance ticket checks: Compose stability of the change vs its base")
-    perf_parser.add_argument("action", choices=("stability",))
+    perf_parser.add_argument("action", choices=("stability", "report"))
     perf_parser.add_argument("--target", required=True, type=Path)
     argv = list(sys.argv[1:] if argv is None else argv)
     passthrough: list[str] = []
@@ -5015,9 +5020,13 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
         result = dispatch_render(target, args)
         return result, 0 if result.get("status") not in {"invalid", "refused"} else 1
     if args.command == "perf":
-        from android_workflow.perf import stability
+        from android_workflow import perf
 
-        result = stability(target)
+        if args.action == "report":
+            config_path = cache_dir(target) / "project-config.json"
+            device = (read_json(config_path) if config_path.is_file() else {}).get("device") or {}
+            return perf.report(run_dir(target), device), 0
+        result = perf.stability(target)
         return result, 0 if result.get("status") in {"ok", "skipped"} else 1
     raise ValueError(f"unknown command: {args.command}")
 

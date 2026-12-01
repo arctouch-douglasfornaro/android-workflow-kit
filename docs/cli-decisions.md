@@ -296,6 +296,15 @@ written and the source fingerprint never moves. It is never proof of behavior.
   frame; the tap and the system's part are left out). The first screen of a run is the flow's own
   `launchApp`, warm or cold as Maestro left the process (74 vs 610 ms seen on the same app), so it never
   counts. A Compose destination inside one Activity has no such mark: not measured.
+- **Report and verdict.** `perf report` turns `perf_vs_before` into `RUN/perf-report.md` and the PR's
+  `### Performance` section (`deliver`). A metric regresses only when its median is worse by both a
+  percent and an absolute amount (`device.perf_thresholds`) **and** the change's best run is worse than the
+  base's worst: on a scratch run, janky frames went 18.4 → 38.5% in the medians with ranges 5–42% and
+  34–42%, which is noise. Frame metrics of a flow that drew fewer than 20 frames are never a regression
+  (a deep link that draws one screen: 6 frames gave p99 193 ms). A regression makes `recorded_verdict` return `partial` for a device PASS, so the
+  developer decides (the developer's rule: performance reports, never blocks). The Device copies the table
+  under Evidence and lists the regressions under Anomalies; the Reviewer gets a performance checklist on a
+  performance ticket; the Planner writes performance AC as an interaction plus what must not get worse.
 - **Device.** `perf_device` says emulator or physical; emulator numbers compare base and new build on that
   emulator only. A physical device is used only as the run's lease allows (`device.dedicated: false`).
 

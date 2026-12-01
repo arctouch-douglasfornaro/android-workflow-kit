@@ -33,9 +33,13 @@ compiling, tests and lint are the gate's job, so never wait for it.
    Compose compiler reports and writes `RUN/compose-stability.json`; elsewhere it answers `skipped` at
    once. Each `changes` entry is a candidate: confirm it on the code at its `location` (a class that
    became unstable, a composable that stopped being skippable or restartable, a parameter that became
-   unstable) and report the real ones as concerns, `blocking` only when an AC is about that screen's
-   performance. With `strong_skipping` true an unstable parameter alone no longer stops a skip: raise
-   it only when a new instance reaches it on each composition (a list or lambda built in the caller).
+   unstable) and report the real ones as concerns, never `blocking`: the developer's rule is that
+   performance reports and never blocks (a measured regression already makes the device check PARTIAL). With `strong_skipping` true an unstable parameter alone no longer stops a skip, because it
+   is compared by identity (`===`): raise it when a new instance reaches it on each composition or each
+   state emission (a list or lambda built in the caller, a `copy()` of the state), and say that mechanism.
+   A plain Kotlin `List` is read-only but still unstable to the compiler: the fix is an immutable
+   collection the project already uses (`kotlinx.collections.immutable`), `@Immutable`/`@Stable` on the
+   class when it really never changes, or the project's stability configuration file.
    `failed` is not a finding: say under `verified` that stability was not compared and why.
 3. Then read `ticket-spec.json`, `plan.md` AC table and, only if the gate already finished
    (`status` `passed` or `failed`; `not_run` means it is still running: skip it), `gate-report.json` (status, steps and
@@ -66,6 +70,17 @@ compiling, tests and lint are the gate's job, so never wait for it.
 - A rule is the repo's only when it is written in the repo (AGENTS.md, CLAUDE.md, docs, the
   profile's Blocking conventions): cite it. Otherwise phrase it as a preference, never "the repo
   requires".
+- A performance ticket (`RUN/skills.json` lists a performance skill): also check the change against
+  these, each a finding only when the diff does it: state read in composition that only layout or draw
+  needs (scroll offsets, animated values: `Modifier.offset { }`, `graphicsLayer { }`, `drawBehind`); a new
+  list, lambda or object built on every composition and passed to a child; `LazyColumn`/`LazyRow` items
+  without stable `key`s or with a missing `contentType`; `remember` without the keys it reads, or
+  `derivedStateOf` missing where a frequently changing state feeds a rarely changing result; allocation
+  or heavy work in `draw`/`onDraw`/`Modifier.drawWithContent`; disk, network, JSON or database work on the
+  main thread; images decoded at full size where the view shows them small; new work in
+  `Application.onCreate` or the first screen's start. Use `RUN/compose-stability.json` (step 2) and, when
+  the Device has run, the medians in `RUN/perf-report.md`; a number you did not measure is never a finding,
+  and a performance finding is a concern, never `blocking`.
 - Severity: data loss, a crash or a security hole (missing migration, renamed key, swallowed
   cancellation, unsafe `!!`, a committed secret) is `blocking`; hygiene items are `concerns`.
 - Skip style nits the formatter owns.

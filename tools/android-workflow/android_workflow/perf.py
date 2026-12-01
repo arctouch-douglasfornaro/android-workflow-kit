@@ -544,6 +544,9 @@ def compare_medians(before: dict[str, Any] | None, after: dict[str, Any] | None)
             continue
         out[key] = {"before": a, "after": b,
                     "change_percent": round((b - a) * 100.0 / a, 1) if a else (0.0 if a == b else None)}
+        if isinstance(before[key], dict) and isinstance(after[key], dict):
+            out[key]["before_range"] = [before[key].get("min"), before[key].get("max")]
+            out[key]["after_range"] = [after[key].get("min"), after[key].get("max")]
     return out or None
 
 
@@ -584,3 +587,174 @@ def cold_starts(serial: str, app: str, runs: int, adb: str | None = None) -> dic
 
 def device_kind(serial: str) -> str:
     return "emulator" if serial.startswith("emulator-") else "physical"
+
+
+# --- regressions and the report ----------------------------------------------------------------------
+
+# A metric regresses when the new build's median is worse by BOTH the percent and the absolute amount:
+# conservative on purpose, an emulator moves 10-20% between single runs. `points`: an absolute rise in a
+# percentage metric. Override per metric in `device.perf_thresholds`.
+THRESHOLDS: dict[str, dict[str, float]] = {
+    "recompositions": {"percent": 20, "absolute": 5},
+    "recompose_ms": {"percent": 30, "absolute": 20},
+    "apply_ms": {"percent": 30, "absolute": 10},
+    "frame_janky_percent": {"points": 5},
+    "frame_p90_ms": {"percent": 25, "absolute": 4},
+    "frame_p99_ms": {"percent": 30, "absolute": 8},
+    "frame_ui_thread_ms": {"percent": 30, "absolute": 2},
+    "screen_open_ms": {"percent": 25, "absolute": 30},
+    "cold_start_ms": {"percent": 15, "absolute": 50},
+    "memory_pss_kb": {"percent": 15, "absolute": 8192},
+}
+LABELS = {
+    "recompositions": "Recompositions", "recompose_ms": "Recompose (ms)", "apply_ms": "Apply changes (ms)",
+    "frame_janky_percent": "Janky frames (%)", "frame_p50_ms": "Frame p50 (ms)", "frame_p90_ms": "Frame p90 (ms)",
+    "frame_p99_ms": "Frame p99 (ms)", "frame_ui_thread_ms": "UI thread per frame (ms)",
+    "frame_render_thread_ms": "RenderThread per frame (ms)", "screen_open_ms": "Screen open (ms)",
+    "cold_start_ms": "Cold start (ms)", "memory_pss_kb": "Memory PSS (MB)",
+}
+REPORT_FILE = "perf-report.md"
+
+
+def thresholds(device_config: dict[str, Any] | None = None) -> dict[str, dict[str, float]]:
+    custom = (device_config or {}).get("perf_thresholds") or {}
+    return {key: {**value, **(custom.get(key) or {})} for key, value in THRESHOLDS.items()}
+
+
+MIN_FRAMES = 20  # fewer frames than this: frame percentiles say nothing (a deep link that draws a screen once)
+
+
+def regressions(comparison: dict[str, Any] | None, limits: dict[str, dict[str, float]]) -> list[dict[str, Any]]:
+    """Each metric of `perf_vs_before` (per flow, plus `_cold_start`) that got worse past its limit."""
+    found = []
+    for flow, metrics in (comparison or {}).items():
+        frames = (metrics or {}).get("frame_frames") or {}
+        few = any(isinstance(frames.get(side), (int, float)) and frames[side] < MIN_FRAMES for side in ("before", "after"))
+        for key, value in (metrics or {}).items():
+            if few and key.startswith("frame_"):
+                continue
+            limit = limits.get(key)
+            before, after = value.get("before"), value.get("after")
+            if not limit or not isinstance(before, (int, float)) or not isinstance(after, (int, float)):
+                continue
+            rise = after - before
+            if "points" in limit:
+                worse = rise > limit["points"]
+            else:
+                worse = rise > limit.get("absolute", 0) and before > 0 and rise * 100.0 / before > limit.get("percent", 0)
+            # Repeated runs: the new build's best run must still be worse than the base's worst one, else the
+            # medians moved inside the noise (an emulator sharing the machine with other runs).
+            low, high = (value.get("after_range") or [None])[0], (value.get("before_range") or [None, None])[1]
+            if worse and isinstance(low, (int, float)) and isinstance(high, (int, float)) and low <= high:
+                worse = False
+            if worse:
+                found.append({"flow": "app" if flow == "_cold_start" else flow, "metric": key, "before": before,
+                              "after": after, "change_percent": value.get("change_percent"), "limit": limit})
+    return found
+
+
+def _shown(key: str, value: Any) -> str:
+    if not isinstance(value, (int, float)):
+        return "—"
+    if key == "memory_pss_kb":
+        return f"{value / 1024:.1f}"
+    return f"{value:g}"
+
+
+def _flow_name(flow: str) -> str:
+    """`scroll.sh` / `scroll.yaml` → `scroll`: one flow whatever drives it."""
+    return re.sub(r"\.(ya?ml|sh)$", "", flow)
+
+
+def report(agent_dir: Path, device_config: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The performance table (base → this change, medians) and the regressions past the limits, written to
+    RUN/perf-report.md and returned. Nothing to say on a ticket that measured nothing."""
+    try:
+        after = json.loads((agent_dir / "replay.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        after = {}
+    try:
+        stability = json.loads((agent_dir / STABILITY_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        stability = {}
+    comparison = after.get("perf_vs_before") or {}
+    measured = {item.get("flow"): (item.get("perf") or {}) for item in after.get("flows") or []
+                if isinstance(item, dict) and item.get("perf")}
+    if not comparison and not measured and stability.get("status") != "ok":
+        return {"status": "none", "reason": "nothing measured: not a performance ticket, or no replay yet"}
+    found = regressions(comparison, thresholds(device_config))
+    lines = ["### Performance", ""]
+    device = after.get("perf_device") or {}
+    runs = max((int(item.get("runs") or 0) for item in measured.values()), default=0)
+    lines.append(f"Medians of {runs} run(s) per build on {device.get('serial') or 'the device'}"
+                 + (" (an emulator: compare base and this change on it only)" if device.get("kind") == "emulator" else "")
+                 + ".")
+    rows = []
+    for flow in sorted(set(comparison) | set(measured)):
+        if flow == "_cold_start":
+            continue
+        values = comparison.get(flow) or {key: {"after": value.get("median")}
+                                          for key, value in ((measured.get(flow) or {}).get("metrics") or {}).items()}
+        for key in LABELS:
+            if key in values:
+                value = values[key]
+                flag = " ⚠️" if any(r["flow"] == flow and r["metric"] == key for r in found) else ""
+                change = value.get("change_percent")
+                rows.append(f"| {_flow_name(flow)} | {LABELS[key]} | {_shown(key, value.get('before'))} | "
+                            f"{_shown(key, value.get('after'))}{flag} | "
+                            + (f"{change:+g}%" if isinstance(change, (int, float)) else "—") + " |")
+    for key, value in (comparison.get("_cold_start") or {}).items():
+        flag = " ⚠️" if any(r["flow"] == "app" and r["metric"] == key for r in found) else ""
+        change = value.get("change_percent")
+        rows.append(f"| app | {LABELS.get(key, key)} | {_shown(key, value.get('before'))} | {_shown(key, value.get('after'))}{flag} | "
+                    + (f"{change:+g}%" if isinstance(change, (int, float)) else "—") + " |")
+    if rows:
+        lines += ["", "| Flow | Metric | Base | This change | Change |", "|---|---|---|---|---|", *rows]
+    if not comparison and measured:
+        lines += ["", "_No base run yet: the base build's column fills in once its replay ran._"]
+    changes = stability.get("changes") or [] if stability.get("status") == "ok" else []
+    if stability.get("status") == "ok":
+        lines += ["", f"Compose stability vs base: {len(changes)} change(s) got worse"
+                  + (" (strong skipping on)" if stability.get("strong_skipping") else "") + "."]
+        lines += [f"- {c['kind'].replace('_', ' ')}: `{c['name']}`" + (f" `{c['param']}`" if c.get("param") else "")
+                  + (f" ({c['location']})" if c.get("location") else "") for c in changes[:10]]
+    if found:
+        lines += ["", "Regressions past the limits (the device check is PARTIAL until the developer decides):"]
+        lines += [f"- {_flow_name(r['flow'])}: {LABELS.get(r['metric'], r['metric'])} {_shown(r['metric'], r['before'])} → "
+                  f"{_shown(r['metric'], r['after'])}" for r in found]
+    text = "\n".join(lines).rstrip() + "\n"
+    (agent_dir / REPORT_FILE).write_text(text, encoding="utf-8")
+    return {"status": "regressions" if found else "ok", "regressions": found, "file": str(agent_dir / REPORT_FILE),
+            "markdown": text}
+
+
+SECTION = re.compile(r"^###\s+Performance\s*$")
+
+
+def pr_section(body: str, agent_dir: Path) -> str:
+    """`body` with its `### Performance` section replaced by RUN/perf-report.md (added before a trailing
+    notes/checklist section when missing); unchanged when there is no report."""
+    path = agent_dir / REPORT_FILE
+    if not path.is_file():
+        return body
+    table = path.read_text(encoding="utf-8").rstrip("\n")
+    lines = body.rstrip("\n").split("\n")
+    start = next((i for i, line in enumerate(lines) if SECTION.match(line)), None)
+    if start is None:
+        return body.rstrip("\n") + "\n\n" + table + "\n"
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("#")), len(lines))
+    return "\n".join(lines[:start] + table.split("\n") + ([""] if end < len(lines) else []) + lines[end:]) + "\n"
+
+
+def device_regressions(agent_dir: Path) -> list[dict[str, Any]]:
+    """The regressions past the limits on the current replay (what makes a device PASS a PARTIAL)."""
+    from android_workflow.cli import read_json
+    from android_workflow.paths import CACHE_NAME
+
+    config_path = agent_dir.parent / CACHE_NAME / "project-config.json"
+    config = read_json(config_path) if config_path.is_file() else {}
+    try:
+        after = json.loads((agent_dir / "replay.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return regressions(after.get("perf_vs_before"), thresholds(config.get("device") or {}))

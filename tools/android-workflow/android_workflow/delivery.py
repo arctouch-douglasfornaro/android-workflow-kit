@@ -526,6 +526,16 @@ def deliver(
     upload = (not no_push and not no_pr and not keep_body and host == "github" and shutil.which("gh") is not None
               and upload_media_enabled(target) and gh_can_attach())
     text, media = pr_media.apply(agent_dir, strip_agent_attribution(text), spec, upload=upload)
+    from android_workflow import perf
+
+    # A performance ticket: its table (base → this change) goes in the PR as `### Performance`.
+    perf_config = agent_dir.parent / "_cache" / "project-config.json"
+    try:
+        device = (json.loads(perf_config.read_text(encoding="utf-8")).get("device") or {}) if perf_config.is_file() else {}
+    except ValueError:
+        device = {}
+    if perf.report(agent_dir, device).get("status") in {"ok", "regressions"}:
+        text = perf.pr_section(text, agent_dir)
     if media:
         result["media"] = media
         if media["unpaired"]:

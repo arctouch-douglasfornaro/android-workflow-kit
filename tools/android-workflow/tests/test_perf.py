@@ -245,9 +245,70 @@ class ComparisonTests(unittest.TestCase):
         (agent_dir / "replay-before.json").write_text(json.dumps(item(40, 400)))
         (agent_dir / "replay.json").write_text(json.dumps(item(10, 300)))
         found = replay._compose_comparison(agent_dir)
-        self.assertEqual(found["scroll.yaml"]["recompositions"], {"before": 40, "after": 10, "change_percent": -75.0})
+        self.assertEqual(found["scroll.yaml"]["recompositions"], {"before": 40, "after": 10, "change_percent": -75.0,
+                                                                  "before_range": [1, 2], "after_range": [1, 2]})
         self.assertEqual(found["_cold_start"]["cold_start_ms"]["change_percent"], -25.0)
 
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReportTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.dir = Path(tempfile.mkdtemp(prefix="aw-report-")) / "run"
+        self.dir.mkdir()
+
+    def write(self, comparison: dict, measured: bool = True) -> None:
+        flows = [{"flow": "scroll.yaml", "perf": {"runs": 5, "metrics": {"recompositions": {"median": 40}}}}] if measured else []
+        (self.dir / "replay.json").write_text(json.dumps({"flows": flows, "perf_vs_before": comparison,
+                                                           "perf_device": {"serial": "emulator-5554", "kind": "emulator"}}))
+
+    def test_a_regression_needs_the_limit_and_separate_ranges(self) -> None:
+        limits = perf.thresholds({})
+        clear = {"scroll.yaml": {"recompositions": {"before": 10, "after": 40, "change_percent": 300.0,
+                                                    "before_range": [9, 11], "after_range": [38, 41]}}}
+        self.assertEqual([r["metric"] for r in perf.regressions(clear, limits)], ["recompositions"])
+        noisy = {"scroll.yaml": {"recompositions": {**clear["scroll.yaml"]["recompositions"], "before_range": [9, 45]}}}
+        self.assertEqual(perf.regressions(noisy, limits), [])
+        small = {"scroll.yaml": {"recompositions": {"before": 10, "after": 14, "change_percent": 40.0}}}  # under +5
+        self.assertEqual(perf.regressions(small, limits), [])
+        janky = {"_cold_start": {"cold_start_ms": {"before": 500, "after": 700, "change_percent": 40.0}}}
+        self.assertEqual(perf.regressions(janky, limits)[0]["flow"], "app")
+        frames = {"scroll.sh": {"frame_frames": {"before": 6, "after": 6},
+                                "frame_p99_ms": {"before": 20.0, "after": 190.0, "change_percent": 850.0}}}
+        self.assertEqual(perf.regressions(frames, limits), [])  # 6 frames: percentiles say nothing
+        custom = perf.thresholds({"perf_thresholds": {"cold_start_ms": {"percent": 50}}})
+        self.assertEqual(perf.regressions(janky, custom), [])
+
+    def test_report_table_flags_and_pr_section(self) -> None:
+        self.write({"scroll.yaml": {"recompositions": {"before": 10, "after": 40, "change_percent": 300.0},
+                                    "memory_pss_kb": {"before": 60000, "after": 61000, "change_percent": 1.7}}})
+        result = perf.report(self.dir, {})
+        self.assertEqual(result["status"], "regressions")
+        self.assertIn("| scroll | Recompositions | 10 | 40 ⚠️ | +300% |", result["markdown"])
+        self.assertIn("| scroll | Memory PSS (MB) | 58.6 | 59.6 | +1.7% |", result["markdown"])
+        self.assertIn("an emulator", result["markdown"])
+        body = "## What\nText\n\n### Performance\nold table\n\n### Notes\nKeep me.\n"
+        filled = perf.pr_section(body, self.dir)
+        self.assertNotIn("old table", filled)
+        self.assertIn("| scroll | Recompositions |", filled)
+        self.assertTrue(filled.rstrip().endswith("Keep me."))
+        self.assertEqual(perf.pr_section(filled, self.dir), filled)
+        self.assertIn("### Performance", perf.pr_section("## What\nText\n", self.dir))
+
+    def test_nothing_measured_says_so(self) -> None:
+        self.assertEqual(perf.report(self.dir, {})["status"], "none")
+        self.assertFalse((self.dir / perf.REPORT_FILE).exists())
+        self.write({}, measured=True)
+        self.assertIn("No base run yet", perf.report(self.dir, {})["markdown"])
+
+    def test_a_regression_makes_a_device_pass_partial(self) -> None:
+        from android_workflow.cli import recorded_verdict
+
+        (self.dir / "device-report.md").write_text("## Status: PASS\n\n## Device\nx\n\n## Scenarios\n- AC1: PASS\n\n"
+                                                   "## Evidence\nx\n\n## Not verified\nNone.\n\n## Anomalies\nNone.\n")
+        self.write({"scroll.yaml": {"recompositions": {"before": 10, "after": 12, "change_percent": 20.0}}})
+        self.assertEqual(recorded_verdict(self.dir, "T7"), "pass")
+        self.write({"scroll.yaml": {"recompositions": {"before": 10, "after": 40, "change_percent": 300.0}}})
+        self.assertEqual(recorded_verdict(self.dir, "T7"), "partial")
