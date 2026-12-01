@@ -664,7 +664,7 @@ def _restore_network(serial: str) -> None:
 
 
 def _run_flow(flow: Path, maestro: str, serial: str, folder: Path, target: Path, phase: str,
-              timeout: int, record: bool = False) -> tuple[int, str]:
+              timeout: int, record: bool = False, trace: str | None = None) -> tuple[int, str]:
     """One attempt: a Maestro flow, or the `.sh` that drives it. Returns (exit code, log path).
     `record`: the emulator records the screen and the flow's clips are cut from it (`video.py`)."""
     from android_workflow import video
@@ -677,6 +677,12 @@ def _run_flow(flow: Path, maestro: str, serial: str, folder: Path, target: Path,
     if recorder is not None and not recorder.start():
         prepared.unlink(missing_ok=True)  # the console cannot record here: Maestro records, as before
         prepared, recorder = None, None
+    from android_workflow.perf import ComposeTrace
+
+    # A performance ticket: the app's Compose trace sections while this flow runs (`perf.py`).
+    tracer = ComposeTrace(serial, trace) if trace else None
+    if tracer is not None and not tracer.start():
+        tracer = None
     if flow.suffix == ".sh":
         env = {**os.environ, "ANDROID_SERIAL": serial, "AW_SERIAL": serial, "AW_MAESTRO": maestro, "AW_OUT": str(folder),
                "AW_FLOW": str(prepared or sibling or ""), "AW_PHASE": phase, "AW_TARGET": str(target),
@@ -697,6 +703,8 @@ def _run_flow(flow: Path, maestro: str, serial: str, folder: Path, target: Path,
         log.write_text(f"could not run the flow: {error}\n", encoding="utf-8")
         code = 126
     finally:
+        if tracer is not None:
+            tracer.stop(folder)
         if recorder is not None:
             recorder.stop()
         if prepared is not None:
@@ -710,13 +718,13 @@ def _run_flow(flow: Path, maestro: str, serial: str, folder: Path, target: Path,
 
 
 def _run_alone(flow: Path, maestro: str, serial: str, folder: Path, target: Path, phase: str,
-               timeout: int, record: bool = False) -> tuple[int, str, dict[str, Any] | None, bool]:
+               timeout: int, record: bool = False, trace: str | None = None) -> tuple[int, str, dict[str, Any] | None, bool]:
     """One attempt of one flow; a yaml with `aw-events` has logcat read for the whole attempt.
     Returns (exit code, log, events, whether the event count failed it)."""
     check = event_check(flow)
     tap = LogcatTap(serial, [check]).start() if check is not None and "regex" in check else None
     try:
-        code, log = _run_flow(flow, maestro, serial, folder, target, phase, timeout, record)
+        code, log = _run_flow(flow, maestro, serial, folder, target, phase, timeout, record, trace)
     finally:
         if tap is not None:
             tap.stop()
@@ -1007,6 +1015,10 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
     from android_workflow.video import clean_prepared, host_recording
 
     record = host_recording(serial, device_config)
+    from android_workflow.flows import _perf_ticket
+
+    # A performance ticket traces Compose in every flow, each run alone so one flow's numbers are its own.
+    trace = app if app and _perf_ticket(agent_dir) and device_config.get("perf_trace", True) is not False else None
     clean_prepared(media_dir(target) / "flows")  # a copy an interrupted replay left behind
     for folder in out.iterdir():  # a flow that runs again starts from an empty folder
         if folder.is_dir() and folder.name not in {Path(name).stem for name in kept}:
@@ -1031,7 +1043,7 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
     batch: dict[str, tuple[int, str, float, dict[str, Any] | None, bool]] = {}
     batch_info: dict[str, Any] = {}
     batch_since = time.time()
-    if not subset:
+    if not subset and not trace:
         todo = [flow for flow in order if flow.suffix != ".sh" and flow.name not in kept and not launch_then_link(flow)
                 and not (phase == "after" and flakes_of(flow, flow_digest(flow)) >= UNSTABLE_FLAKES)
                 and streak_of(flow, flow_digest(flow)) < STALE_FAILS]
@@ -1083,7 +1095,8 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
         else:
             flow_started = time.monotonic()
             attempt_started = time.time()
-            code, log, events, events_off = _run_alone(flow, maestro, serial, folder, target, phase, flow_timeout, record)
+            code, log, events, events_off = _run_alone(flow, maestro, serial, folder, target, phase, flow_timeout, record,
+                                                       trace)
         attempts = 1
         first_failure: dict[str, Any] | None = None
         # A real failure on the new build is rerun once, from a clean app and Maestro driver. On the base
@@ -1094,7 +1107,8 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
                              "log_tail": _tail(Path(log), 8)}
             _reset_device(serial, app)
             attempt_started = time.time()
-            code, log, events, events_off = _run_alone(flow, maestro, serial, folder, target, phase, flow_timeout, record)
+            code, log, events, events_off = _run_alone(flow, maestro, serial, folder, target, phase, flow_timeout, record,
+                                                       trace)
             attempts = 2
         allowed = set(declared[flow.name]) | (set(known) if phase == "after" else set())
         captured = []
@@ -1109,8 +1123,11 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
                 item = ingest(target, phase, media.stem, media)
                 captured.append(item["name"])
         metrics = _frame_stats(folder, flow.stem, target, phase)
+        from android_workflow.perf import read_compose
+
+        compose = read_compose(folder) if trace else None
         events = events or _event_count(folder, flow.stem)
-        status = "passed" if code == 0 and (captured or metrics or events or phase == "before" and not allowed) else \
+        status = "passed" if code == 0 and (captured or metrics or events or compose or phase == "before" and not allowed) else \
             "partial" if phase == "before" and captured else "failed"
         hints = flow_hints(flow, _tail(Path(log), 200)) if status == "failed" else []
         failure_clips = sorted(str(path.relative_to(agent_dir)) for path in folder.glob("failure-*.mp4")) \
@@ -1132,6 +1149,7 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
                         "attempts": attempts, "seconds": round(time.monotonic() - flow_started, 1),
                         **({"batched": True} if flow.name in batch else {}),
                         **({"frames": metrics} if metrics else {}),
+                        **({"compose": compose} if compose else {}),
                         **({"events": events} if events else {}),
                         **({"log_tail": _tail(Path(log))} if code else {}),
                         **({"reason": "the flow captured nothing it declares"} if code == 0 and not captured and status == "failed" else {})})
@@ -1209,6 +1227,8 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
 
         result["library"] = remember(target)  # the next ticket on this screen copies these flows
     result_file.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    if trace:
+        _compose_comparison(agent_dir)
     labels = {"failed": "failed", "device_errors": "device error", "flaky": "flaky", "unstable": "unstable",
               "not_run": "not run after a failure"}
     counts = [f"{len(named[key])} {label}" for key, label in labels.items() if named[key]]
@@ -1221,6 +1241,26 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
            + (f" (build {build_seconds}s before the device, install {install_seconds}s)" if phase == "after" else "")
     append_stage_log(agent_dir, "T7", "replayed" if phase == "after" else "flows_ready", "cli", note)
     return result
+
+
+def _compose_comparison(agent_dir: Path) -> dict[str, Any] | None:
+    """Base vs new build per flow (`compose_vs_before` in replay.json), once both phases traced it."""
+    from android_workflow.perf import compare
+
+    after_path, before_path = agent_dir / REPLAY_FILE, agent_dir / "replay-before.json"
+    try:
+        after = json.loads(after_path.read_text(encoding="utf-8"))
+        before = json.loads(before_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    base = {item.get("flow"): item.get("compose") for item in before.get("flows") or [] if isinstance(item, dict)}
+    found = {item["flow"]: compared for item in after.get("flows") or []
+             if isinstance(item, dict) and (compared := compare(base.get(item.get("flow")), item.get("compose")))}
+    if not found:
+        return None
+    after["compose_vs_before"] = found
+    after_path.write_text(json.dumps(after, indent=2) + "\n", encoding="utf-8")
+    return found
 
 
 def _video_coverage(agent_dir: Path, saved: list[Path], declared: dict[str, list[str]], after: Path) -> dict[str, Any]:

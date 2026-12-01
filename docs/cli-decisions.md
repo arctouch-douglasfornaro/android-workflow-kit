@@ -264,6 +264,27 @@ written and the source fingerprint never moves. It is never proof of behavior.
   bare URL, from the row's cell; one more `pr edit` then writes `<video src=… controls></video>`, and later
   deliveries write the tag directly.
 
+## android-workflow: Performance tickets
+
+- A performance ticket is one whose `skills.json` picked a performance skill (`flows._perf_ticket`, the
+  same signal that already adds the gfxinfo `.sh`). Only it pays for these checks; nothing is added to
+  the app (no dependency, no build file edit).
+- **Runtime.** `atrace --async_start -a <application id> view gfx am` around each flow, `--async_stop -z`
+  after; the text is parsed in Python (no trace_processor on the host). Compose's own sections
+  (`Compose:recompose`, `Compose:applyChanges`, `Recomposer:recompose`…) are paired begin/end per thread.
+  They count recomposition passes per frame, not per composable: per-composable sections need
+  `compose-runtime-tracing`, which the workflow never adds. In a performance ticket the replay does not
+  batch flows, so each flow's numbers are its own. Counts were identical across base and new build on
+  the same flow; times moved about 20% in a single run, so a lone run is a hint, not a verdict.
+- **Compile time.** `perf stability` compiles the changed modules with `--init-script
+  compose-reports.gradle -Daw.composeReports=<dir>` and `--rerun` on each `compile<Variant>Kotlin` (a cached
+  task writes no report), on the change and on the base checkout (under its lock and a build slot), and
+  diffs `*-classes.txt`, `*-composables.txt` and `*-module.json`. Kotlin 2.x only so far (the Compose
+  Gradle plugin); a Kotlin 1.x project fails the compile step and the Reviewer says stability was not
+  compared. The Reviewer runs it (the host passes no new spawn field, so no SKILL.md change) and turns
+  confirmed changes into findings; with strong skipping an unstable parameter matters only when a new
+  instance reaches it each composition.
+
 ## android-workflow: Android skills
 
 Nobody asks for them: `start`, `update-spec` and every Implementer `started` refresh

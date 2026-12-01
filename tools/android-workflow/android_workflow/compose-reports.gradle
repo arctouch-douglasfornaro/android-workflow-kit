@@ -1,0 +1,14 @@
+// Compose compiler reports and metrics for every module that applies the Compose compiler plugin,
+// written outside the project's files: ./gradlew --init-script compose-reports.gradle -Daw.composeReports=<dir>.
+// Used by `CLI perf stability` (perf.py); the project's own build files are never edited.
+def out = System.getProperty("aw.composeReports")
+if (out) {
+    allprojects {
+        pluginManager.withPlugin("org.jetbrains.kotlin.plugin.compose") {
+            def dir = new File(out, project.path == ":" ? "root" : project.path.substring(1).replace(':', '_'))
+            def ext = extensions.getByName("composeCompiler")
+            ext.reportsDestination.set(dir)
+            ext.metricsDestination.set(dir)
+        }
+    }
+}

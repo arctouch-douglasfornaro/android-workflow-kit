@@ -4683,6 +4683,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     render_parser.add_argument("--module", help="probe: the Gradle module, e.g. :features:profile")
     render_parser.add_argument("--mode", choices=("auto", "device", "render"), help="prefer: how visible AC are proved")
     render_parser.add_argument("--skip", help="design: go on without the Figma design, and why")
+    perf_parser = subparsers.add_parser("perf", help="performance ticket checks: Compose stability of the change vs its base")
+    perf_parser.add_argument("action", choices=("stability",))
+    perf_parser.add_argument("--target", required=True, type=Path)
     argv = list(sys.argv[1:] if argv is None else argv)
     passthrough: list[str] = []
     if argv[:2] == ["pr", "gh"] and "--" in argv:
@@ -5011,6 +5014,11 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
 
         result = dispatch_render(target, args)
         return result, 0 if result.get("status") not in {"invalid", "refused"} else 1
+    if args.command == "perf":
+        from android_workflow.perf import stability
+
+        result = stability(target)
+        return result, 0 if result.get("status") in {"ok", "skipped"} else 1
     raise ValueError(f"unknown command: {args.command}")
 
 

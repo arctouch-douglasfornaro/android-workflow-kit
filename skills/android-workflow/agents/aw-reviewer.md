@@ -28,6 +28,15 @@ compiling, tests and lint are the gate's job, so never wait for it.
    lines; `skipped` is fine). Each finding is a candidate: confirm it on the code and report it with
    the rule id, `block` as `blocking`, `warn` as a concern; one that is wrong here is a concern
    saying the rule misfires, so the developer can fix the rule.
+   Also run `CLI perf stability --target TARGET` (full mode; a delta round when the delta touches
+   Compose): on a performance ticket it compiles the changed modules on the PR and on the base with the
+   Compose compiler reports and writes `RUN/compose-stability.json`; elsewhere it answers `skipped` at
+   once. Each `changes` entry is a candidate: confirm it on the code at its `location` (a class that
+   became unstable, a composable that stopped being skippable or restartable, a parameter that became
+   unstable) and report the real ones as concerns, `blocking` only when an AC is about that screen's
+   performance. With `strong_skipping` true an unstable parameter alone no longer stops a skip: raise
+   it only when a new instance reaches it on each composition (a list or lambda built in the caller).
+   `failed` is not a finding: say under `verified` that stability was not compared and why.
 3. Then read `ticket-spec.json`, `plan.md` AC table and, only if the gate already finished
    (`status` `passed` or `failed`; `not_run` means it is still running: skip it), `gate-report.json` (status, steps and
    `warnings` — an `unverified` lint step means that module's lint gave no verdict and should not
