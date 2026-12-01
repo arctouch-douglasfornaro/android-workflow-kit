@@ -382,3 +382,205 @@ def stability(target: Path) -> dict[str, Any]:
 def _save(agent_dir: Path, value: dict[str, Any]) -> dict[str, Any]:
     (agent_dir / STABILITY_FILE).write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
     return {**value, "file": str(agent_dir / STABILITY_FILE)}
+
+
+# --- frames, launches, memory and repeated runs ----------------------------------------------------
+
+ASYNC = re.compile(r"\s([\d.]+):\s+tracing_mark_write:\s+([SF])\|\d+\|(launching: [^|]+)\|(\d+)")
+FRAME_BUDGET_MS = 1000.0 / 60
+
+
+def launches(text: str) -> list[dict[str, Any]]:
+    """Each activity launch the system traced (`launching: <package>` async slice): how long it took."""
+    opened: dict[tuple[str, str], float] = {}
+    found = []
+    for match in ASYNC.finditer(text):
+        stamp, kind, name, cookie = float(match.group(1)), match.group(2), match.group(3), match.group(4)
+        if kind == "S":
+            opened[(name, cookie)] = stamp
+        elif (name, cookie) in opened:
+            found.append({"name": name.split(": ", 1)[1], "ms": round((stamp - opened.pop((name, cookie))) * 1000, 1)})
+    return found
+
+
+def sections(text: str) -> list[tuple[str, str, float, float]]:
+    """Every completed begin/end section as (thread, name, start, end), paired per thread."""
+    stacks: dict[str, list[tuple[str, float]]] = defaultdict(list)
+    done = []
+    for line in text.splitlines():
+        found = MARK.search(line)
+        if not found:
+            continue
+        tid, stamp, kind, name = found.group(1), float(found.group(2)), found.group(3), found.group(4)
+        if kind == "B":
+            stacks[tid].append(((name or "").strip(), stamp))
+        elif stacks[tid]:
+            section, began = stacks[tid].pop()
+            done.append((tid, section, began, stamp))
+    return sorted(done, key=lambda item: item[2])
+
+
+def screen_opens(text: str) -> list[float]:
+    """Each Activity the app opened, in ms: from `activityStart` to the end of the first frame its main thread
+    drew after `activityResume` (create to first frame, app side; the tap and the system's part are left out)."""
+    done = sections(text)
+    opened = []
+    for tid, name, began, _ in done:
+        if name != "activityStart":
+            continue
+        resume = next((item for item in done if item[0] == tid and item[1] == "activityResume" and item[2] >= began), None)
+        frame = next((item for item in done if item[0] == tid and item[1] == "Choreographer#doFrame"
+                      and resume and item[2] >= resume[2]), None)
+        if frame:
+            opened.append(round((frame[3] - began) * 1000, 1))
+    return opened
+
+
+def _percentile(values: list[float], fraction: float) -> float:
+    ordered = sorted(values)
+    return round(ordered[min(len(ordered) - 1, int(round(fraction * (len(ordered) - 1))))], 1)
+
+
+def framestats(text: str) -> dict[str, Any] | None:
+    """`dumpsys gfxinfo <pkg> framestats`: every normal frame (Flags 0) of every window, with its total time
+    (intended vsync to completed), the UI thread's share (input to sync queued) and the RenderThread's
+    (sync start to completed). Returns frames, janky (over one 60 Hz frame), p50/p90/p99 and medians."""
+    totals: list[float] = []
+    ui: list[float] = []
+    render: list[float] = []
+    header: list[str] | None = None
+    for line in text.splitlines():
+        line = line.strip().rstrip(",")
+        if line.startswith("Flags,"):
+            header = line.split(",")
+            continue
+        if header is None or not line or not line[0].isdigit():
+            continue
+        values = line.split(",")
+        if len(values) < len(header):
+            continue
+        row = dict(zip(header, values))
+        try:
+            if int(row["Flags"]) != 0:
+                continue
+            ns = {key: int(row[key]) for key in ("IntendedVsync", "HandleInputStart", "SyncQueued", "SyncStart",
+                                                   "FrameCompleted")}
+        except (KeyError, ValueError):
+            continue
+        total = (ns["FrameCompleted"] - ns["IntendedVsync"]) / 1e6
+        if total <= 0 or total > 10_000:
+            continue
+        totals.append(total)
+        ui.append(max(ns["SyncQueued"] - ns["HandleInputStart"], 0) / 1e6)
+        render.append(max(ns["FrameCompleted"] - ns["SyncStart"], 0) / 1e6)
+    if not totals:
+        return None
+    return {"frames": len(totals), "janky": sum(1 for value in totals if value > FRAME_BUDGET_MS),
+            "janky_percent": round(100.0 * sum(1 for value in totals if value > FRAME_BUDGET_MS) / len(totals), 1),
+            "p50_ms": _percentile(totals, 0.5), "p90_ms": _percentile(totals, 0.9), "p99_ms": _percentile(totals, 0.99),
+            "ui_thread_ms": _percentile(ui, 0.5), "render_thread_ms": _percentile(render, 0.5)}
+
+
+MEMORY = (re.compile(r"TOTAL PSS:\s+(\d+)"), re.compile(r"^\s+TOTAL:\s+(\d+)", re.M),
+          re.compile(r"^\s+TOTAL\s+(\d+)", re.M))
+
+
+def memory_pss_kb(text: str) -> int | None:
+    """The app's total PSS in KB from `dumpsys meminfo <pkg>` (the summary line of any Android version)."""
+    for pattern in MEMORY:
+        found = pattern.search(text)
+        if found:
+            return int(found.group(1))
+    return None
+
+
+def run_metrics(compose: dict[str, Any] | None, trace_text: str | None, frames_text: str | None,
+                memory_text: str | None) -> dict[str, float]:
+    """One measured run as flat numbers (the keys `aggregate` takes medians of)."""
+    out: dict[str, float] = {}
+    for key in ("recompositions", "recompose_ms", "apply_ms", "recomposer_passes"):
+        if compose and isinstance(compose.get(key), (int, float)):
+            out[key] = compose[key]
+    # The first screen is the flow's own `launchApp`: warm or cold as Maestro left the process, so it says
+    # nothing about the change (`cold_starts` measures a controlled cold start). Later ones are the screens
+    # the flow opened by navigation: the time to open the ticket's screen.
+    opened = screen_opens(trace_text or "")[1:]
+    if opened:
+        out["screen_open_ms"] = round(sum(opened), 1)
+        out["screens_opened"] = len(opened)
+    frames = framestats(frames_text or "")
+    for key, value in (frames or {}).items():
+        out[f"frame_{key}"] = value
+    pss = memory_pss_kb(memory_text or "")
+    if pss is not None:
+        out["memory_pss_kb"] = pss
+    return out
+
+
+def aggregate(runs: list[dict[str, float]]) -> dict[str, dict[str, float]]:
+    """Median, min and max of each metric over the runs that measured it."""
+    keys = sorted({key for run in runs for key in run})
+    out = {}
+    for key in keys:
+        values = [run[key] for run in runs if isinstance(run.get(key), (int, float))]
+        if values:
+            ordered = sorted(values)
+            middle = len(ordered) // 2
+            median = ordered[middle] if len(ordered) % 2 else (ordered[middle - 1] + ordered[middle]) / 2
+            out[key] = {"median": round(median, 1), "min": round(ordered[0], 1), "max": round(ordered[-1], 1),
+                        "runs": len(values)}
+    return out
+
+
+def compare_medians(before: dict[str, Any] | None, after: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Base vs new build per metric, on the medians (`aggregate` shape) or on single numbers."""
+    if not before or not after:
+        return None
+    out = {}
+    for key in sorted(set(before) & set(after)):
+        a = before[key]["median"] if isinstance(before[key], dict) else before[key]
+        b = after[key]["median"] if isinstance(after[key], dict) else after[key]
+        if not isinstance(a, (int, float)) or not isinstance(b, (int, float)):
+            continue
+        out[key] = {"before": a, "after": b,
+                    "change_percent": round((b - a) * 100.0 / a, 1) if a else (0.0 if a == b else None)}
+    return out or None
+
+
+def launcher_activity(serial: str, app: str, adb: str | None = None) -> str | None:
+    """The app's launcher component (`pkg/class`), as the package manager resolves it."""
+    try:
+        out = subprocess.run([adb or _adb(), "-s", serial, "shell", "cmd", "package", "resolve-activity", "--brief",
+                              "-c", "android.intent.category.LAUNCHER", app], capture_output=True, text=True,
+                             timeout=30, check=False).stdout.strip().splitlines()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return out[-1].strip() if out and "/" in out[-1] else None
+
+
+TOTAL_TIME = re.compile(r"TotalTime:\s+(\d+)")
+
+
+def cold_starts(serial: str, app: str, runs: int, adb: str | None = None) -> dict[str, Any] | None:
+    """`am start -W -S` of the launcher activity `runs` times: the median cold start (TotalTime, ms)."""
+    adb = adb or _adb()
+    component = launcher_activity(serial, app, adb)
+    if not component:
+        return None
+    times = []
+    for _ in range(runs):
+        try:
+            out = subprocess.run([adb, "-s", serial, "shell", "am", "start", "-W", "-S", "-n", component],
+                                 capture_output=True, text=True, timeout=60, check=False).stdout
+        except (OSError, subprocess.SubprocessError):
+            continue
+        found = TOTAL_TIME.search(out)
+        if found:
+            times.append({"cold_start_ms": float(found.group(1))})
+        subprocess.run([adb, "-s", serial, "shell", "input", "keyevent", "KEYCODE_HOME"], capture_output=True,
+                       timeout=15, check=False)
+    return {"component": component, **aggregate(times)} if times else None
+
+
+def device_kind(serial: str) -> str:
+    return "emulator" if serial.startswith("emulator-") else "physical"

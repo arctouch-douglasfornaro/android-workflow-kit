@@ -160,6 +160,66 @@ class StabilityTests(unittest.TestCase):
         self.assertFalse((self.dir / perf.STABILITY_FILE).exists())
 
 
+DATA = Path(__file__).resolve().parent / "data"
+
+
+class MeasureTests(unittest.TestCase):
+    def test_framestats_splits_ui_and_render_thread_and_skips_flagged_frames(self) -> None:
+        stats = perf.framestats((DATA / "framestats.txt").read_text())
+        self.assertEqual(stats["frames"], 3)  # 5 rows, 2 with Flags 1 (first draw)
+        self.assertEqual(stats["janky"], 1)  # one frame took 322 ms from its intended vsync
+        self.assertGreater(stats["p99_ms"], stats["p50_ms"])
+        self.assertGreater(stats["ui_thread_ms"], 0)
+        self.assertGreater(stats["render_thread_ms"], 0)
+        self.assertIsNone(perf.framestats("no frames"))
+
+    def test_memory_from_any_meminfo_shape(self) -> None:
+        self.assertEqual(perf.memory_pss_kb("App Summary\n               TOTAL:    57081      TOTAL SWAP (KB):        0\n"), 57081)
+        self.assertEqual(perf.memory_pss_kb("           TOTAL PSS:    61234            TOTAL RSS:   90000\n"), 61234)
+        self.assertIsNone(perf.memory_pss_kb("nothing"))
+
+    def test_activity_launches_from_async_slices(self) -> None:
+        text = ("    Binder:387_4-640   (  387) [003] .... 107563.249712: tracing_mark_write: S|387|launching: com.notes.app.debug|0\n"
+                "           <...>-437   (  387) [000] .... 107563.585927: tracing_mark_write: F|387|launching: com.notes.app.debug|0\n")
+        self.assertEqual(perf.launches(text), [{"name": "com.notes.app.debug", "ms": 336.2}])
+
+    def test_screen_open_is_create_to_first_frame_and_skips_the_flows_own_launch(self) -> None:
+        def mark(t: str, kind: str, name: str = "") -> str:
+            return f" notes.app.debug-18764 (18764) [003] ...1  {t}: tracing_mark_write: {kind}|18764|{name}\n" if kind == "B" \
+                else f" notes.app.debug-18764 (18764) [003] ...1  {t}: tracing_mark_write: E|18764\n"
+        launch = (mark("10.000000", "B", "activityStart") + mark("10.050000", "E") + mark("10.060000", "B", "activityResume")
+                  + mark("10.070000", "E") + mark("10.100000", "B", "Choreographer#doFrame") + mark("10.300000", "E"))
+        detail = (mark("20.000000", "B", "activityStart") + mark("20.020000", "E") + mark("20.030000", "B", "activityResume")
+                  + mark("20.040000", "E") + mark("20.050000", "B", "Choreographer#doFrame") + mark("20.120000", "E"))
+        self.assertEqual(perf.screen_opens(launch + detail), [300.0, 120.0])
+        metrics = perf.run_metrics(None, launch + detail, None, None)
+        self.assertEqual((metrics["screen_open_ms"], metrics["screens_opened"]), (120.0, 1))
+        self.assertNotIn("screen_open_ms", perf.run_metrics(None, launch, None, None))
+
+    def test_aggregate_takes_the_median(self) -> None:
+        runs = [{"recompositions": 10, "frame_p90_ms": 20.0}, {"recompositions": 12}, {"recompositions": 30, "frame_p90_ms": 40.0}]
+        result = perf.aggregate(runs)
+        self.assertEqual(result["recompositions"], {"median": 12, "min": 10, "max": 30, "runs": 3})
+        self.assertEqual(result["frame_p90_ms"]["median"], 30.0)
+
+    def test_run_metrics_flattens_one_run(self) -> None:
+        metrics = perf.run_metrics({"recompositions": 3, "recompose_ms": 4.0}, "", (DATA / "framestats.txt").read_text(),
+                                   "       TOTAL:    50000\n")
+        self.assertEqual((metrics["recompositions"], metrics["memory_pss_kb"], metrics["frame_frames"]), (3, 50000, 3))
+
+    def test_cold_starts(self) -> None:
+        outputs = iter(["com.notes.app.debug/com.notes.app.MainActivity\n", "TotalTime: 300\n", "", "TotalTime: 200\n", "",
+                        "TotalTime: 250\n", ""])
+
+        def run(command, **_):
+            return mock.Mock(returncode=0, stdout=next(outputs))
+
+        with mock.patch("subprocess.run", side_effect=run):
+            result = perf.cold_starts("emulator-5554", "com.notes.app.debug", 3, adb="adb")
+        self.assertEqual(result["component"], "com.notes.app.debug/com.notes.app.MainActivity")
+        self.assertEqual(result["cold_start_ms"]["median"], 250.0)
+
+
 class ComparisonTests(unittest.TestCase):
     def test_replay_writes_base_vs_new_once_both_phases_traced(self) -> None:
         from android_workflow import replay
@@ -172,7 +232,21 @@ class ComparisonTests(unittest.TestCase):
         (agent_dir / "replay-before.json").write_text(json.dumps({"flows": [{"flow": "scroll.sh", "compose": base}]}))
         found = replay._compose_comparison(agent_dir)
         self.assertEqual(found["scroll.sh"]["recompositions"]["change_percent"], -75.0)
-        self.assertIn("compose_vs_before", json.loads((agent_dir / "replay.json").read_text()))
+        self.assertIn("perf_vs_before", json.loads((agent_dir / "replay.json").read_text()))
+
+    def test_measured_medians_win_over_the_evidence_run_and_cold_start_compares(self) -> None:
+        from android_workflow import replay
+
+        agent_dir = Path(tempfile.mkdtemp(prefix="aw-cmp-"))
+        def item(median: float, start: float) -> dict:
+            return {"flows": [{"flow": "scroll.yaml", "compose": {"recompositions": 999},
+                               "perf": {"runs": 5, "metrics": {"recompositions": {"median": median, "min": 1, "max": 2, "runs": 5}}}}],
+                    "cold_start": {"component": "x/y", "cold_start_ms": {"median": start, "min": 1, "max": 2, "runs": 5}}}
+        (agent_dir / "replay-before.json").write_text(json.dumps(item(40, 400)))
+        (agent_dir / "replay.json").write_text(json.dumps(item(10, 300)))
+        found = replay._compose_comparison(agent_dir)
+        self.assertEqual(found["scroll.yaml"]["recompositions"], {"before": 40, "after": 10, "change_percent": -75.0})
+        self.assertEqual(found["_cold_start"]["cold_start_ms"]["change_percent"], -25.0)
 
 
 if __name__ == "__main__":

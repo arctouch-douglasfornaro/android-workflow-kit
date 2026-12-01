@@ -284,6 +284,20 @@ written and the source fingerprint never moves. It is never proof of behavior.
   compared. The Reviewer runs it (the host passes no new spawn field, so no SKILL.md change) and turns
   confirmed changes into findings; with strong skipping an unstable parameter matters only when a new
   instance reaches it each composition.
+- **Repeated runs.** After the evidence run (which warms the app up), `device.perf_runs` (5) more runs of each
+  flow, never recorded (their recording steps still become markers, so Maestro's encoder never fails them),
+  each traced, with `gfxinfo framestats` (Flags 0 frames only: total from intended vsync, UI thread from
+  input to sync queued, RenderThread from sync start) and `meminfo` (total PSS) read right after; medians,
+  min and max go to `perf`, and `perf_vs_before` compares medians. A cold start is measured apart, the
+  same number of times (`am start -W -S` of the launcher activity the package manager resolves).
+- **Screen open.** The system's `launching:` slice exists only when a process starts, and `Displayed` was
+  missing for an in-app Activity on API 29, so the time to open a screen is taken on the app's main thread:
+  `activityStart` to the end of the first `Choreographer#doFrame` after `activityResume` (create to first
+  frame; the tap and the system's part are left out). The first screen of a run is the flow's own
+  `launchApp`, warm or cold as Maestro left the process (74 vs 610 ms seen on the same app), so it never
+  counts. A Compose destination inside one Activity has no such mark: not measured.
+- **Device.** `perf_device` says emulator or physical; emulator numbers compare base and new build on that
+  emulator only. A physical device is used only as the run's lease allows (`device.dedicated: false`).
 
 ## android-workflow: Android skills
 

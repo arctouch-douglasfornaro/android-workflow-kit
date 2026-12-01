@@ -664,7 +664,7 @@ def _restore_network(serial: str) -> None:
 
 
 def _run_flow(flow: Path, maestro: str, serial: str, folder: Path, target: Path, phase: str,
-              timeout: int, record: bool = False, trace: str | None = None) -> tuple[int, str]:
+              timeout: int, record: bool = False, trace: str | None = None, markers: bool = False) -> tuple[int, str]:
     """One attempt: a Maestro flow, or the `.sh` that drives it. Returns (exit code, log path).
     `record`: the emulator records the screen and the flow's clips are cut from it (`video.py`)."""
     from android_workflow import video
@@ -672,8 +672,10 @@ def _run_flow(flow: Path, maestro: str, serial: str, folder: Path, target: Path,
     log = folder / "maestro.out"
     sibling = next((flow.with_suffix(ext) for ext in (".yaml", ".yml") if flow.with_suffix(ext).is_file()), None) \
         if flow.suffix == ".sh" else flow
-    prepared = video.prepare(sibling) if record and sibling is not None else None
-    recorder = video.HostRecorder(serial, folder / "_recording") if prepared is not None else None
+    # `markers`: a measured run, never recorded: its recording steps still become markers, so Maestro's own
+    # recording (no encoder on many emulators) cannot fail it.
+    prepared = video.prepare(sibling) if (record or markers) and sibling is not None else None
+    recorder = video.HostRecorder(serial, folder / "_recording") if prepared is not None and record else None
     if recorder is not None and not recorder.start():
         prepared.unlink(missing_ok=True)  # the console cannot record here: Maestro records, as before
         prepared, recorder = None, None
@@ -1019,6 +1021,7 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
 
     # A performance ticket traces Compose in every flow, each run alone so one flow's numbers are its own.
     trace = app if app and _perf_ticket(agent_dir) and device_config.get("perf_trace", True) is not False else None
+    perf_runs = max(int(device_config.get("perf_runs", 5) or 0), 0) if trace else 0
     clean_prepared(media_dir(target) / "flows")  # a copy an interrupted replay left behind
     for folder in out.iterdir():  # a flow that runs again starts from an empty folder
         if folder.is_dir() and folder.name not in {Path(name).stem for name in kept}:
@@ -1126,6 +1129,8 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
         from android_workflow.perf import read_compose
 
         compose = read_compose(folder) if trace else None
+        measured = _measure_runs(flow, maestro, serial, folder, target, phase, flow_timeout, trace, perf_runs) \
+            if trace and perf_runs and code == 0 else None
         events = events or _event_count(folder, flow.stem)
         status = "passed" if code == 0 and (captured or metrics or events or compose or phase == "before" and not allowed) else \
             "partial" if phase == "before" and captured else "failed"
@@ -1150,6 +1155,7 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
                         **({"batched": True} if flow.name in batch else {}),
                         **({"frames": metrics} if metrics else {}),
                         **({"compose": compose} if compose else {}),
+                        **({"perf": measured} if measured else {}),
                         **({"events": events} if events else {}),
                         **({"log_tail": _tail(Path(log))} if code else {}),
                         **({"reason": "the flow captured nothing it declares"} if code == 0 and not captured and status == "failed" else {})})
@@ -1226,6 +1232,14 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
         from android_workflow.flows import remember
 
         result["library"] = remember(target)  # the next ticket on this screen copies these flows
+    if trace and perf_runs:
+        from android_workflow.perf import cold_starts, device_kind
+
+        result["cold_start"] = cold_starts(serial, app, perf_runs)
+        result["perf_device"] = {"serial": serial, "kind": device_kind(serial),
+                                 "note": "an emulator renders in software: compare base and new build on it, "
+                                         "never with numbers from another device"
+                                 if device_kind(serial) == "emulator" else "physical device"}
     result_file.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     if trace:
         _compose_comparison(agent_dir)
@@ -1244,8 +1258,9 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
 
 
 def _compose_comparison(agent_dir: Path) -> dict[str, Any] | None:
-    """Base vs new build per flow (`compose_vs_before` in replay.json), once both phases traced it."""
-    from android_workflow.perf import compare
+    """Base vs new build per flow (`perf_vs_before` in replay.json, on the medians of the measured runs, else
+    the evidence run's Compose numbers), once both phases ran; plus the cold start."""
+    from android_workflow.perf import compare_medians
 
     after_path, before_path = agent_dir / REPLAY_FILE, agent_dir / "replay-before.json"
     try:
@@ -1253,14 +1268,66 @@ def _compose_comparison(agent_dir: Path) -> dict[str, Any] | None:
         before = json.loads(before_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    base = {item.get("flow"): item.get("compose") for item in before.get("flows") or [] if isinstance(item, dict)}
-    found = {item["flow"]: compared for item in after.get("flows") or []
-             if isinstance(item, dict) and (compared := compare(base.get(item.get("flow")), item.get("compose")))}
+    def numbers(item: dict[str, Any]) -> dict[str, Any] | None:
+        measured = (item.get("perf") or {}).get("metrics")
+        if measured:
+            return measured
+        compose = item.get("compose") or {}
+        return {key: compose[key] for key in ("recompositions", "recompose_ms", "apply_ms", "recomposer_passes")
+                if isinstance(compose.get(key), (int, float))} or None
+
+    base = {item.get("flow"): numbers(item) for item in before.get("flows") or [] if isinstance(item, dict)}
+    found: dict[str, Any] = {item["flow"]: compared for item in after.get("flows") or []
+                             if isinstance(item, dict)
+                             and (compared := compare_medians(base.get(item.get("flow")), numbers(item)))}
+    starts = compare_medians({k: v for k, v in (before.get("cold_start") or {}).items() if isinstance(v, dict)},
+                             {k: v for k, v in (after.get("cold_start") or {}).items() if isinstance(v, dict)})
+    if starts:
+        found["_cold_start"] = starts
     if not found:
         return None
-    after["compose_vs_before"] = found
+    after.pop("compose_vs_before", None)
+    after["perf_vs_before"] = found
     after_path.write_text(json.dumps(after, indent=2) + "\n", encoding="utf-8")
     return found
+
+
+def _measure_runs(flow: Path, maestro: str, serial: str, folder: Path, target: Path, phase: str, timeout: int,
+                  app: str, runs: int) -> dict[str, Any] | None:
+    """`runs` more runs of a performance ticket's flow after its evidence run (which warmed the app up):
+    each traced, with the frame stats and the memory read right after; the medians come back."""
+    from android_workflow.perf import aggregate, device_kind, read_compose, run_metrics, TRACE_FILE
+    import gzip
+
+    adb = _adb(target)
+
+    def dump(*args: str) -> str:
+        try:
+            return subprocess.run([adb, "-s", serial, "shell", "dumpsys", *args], capture_output=True, text=True,
+                                  timeout=60, check=False).stdout
+        except (OSError, subprocess.SubprocessError):
+            return ""
+
+    measured: list[dict[str, float]] = []
+    failed = 0
+    for index in range(runs):
+        sub = folder / f"perf-run-{index + 1}"
+        shutil.rmtree(sub, ignore_errors=True)
+        sub.mkdir(parents=True)
+        dump("gfxinfo", app, "reset")
+        code, _ = _run_flow(flow, maestro, serial, sub, target, phase, timeout, trace=app, markers=True)
+        if code != 0:
+            failed += 1
+            continue
+        frames, memory = dump("gfxinfo", app, "framestats"), dump("meminfo", app)
+        (sub / "framestats.txt").write_text(frames, encoding="utf-8")
+        trace_file = sub / TRACE_FILE
+        trace_text = gzip.open(trace_file, "rt", encoding="utf-8").read() if trace_file.is_file() else ""
+        measured.append(run_metrics(read_compose(sub), trace_text, frames, memory))
+    if not measured:
+        return {"runs": 0, "failed": failed} if failed else None
+    return {"runs": len(measured), **({"failed": failed} if failed else {}), "device": device_kind(serial),
+            "metrics": aggregate(measured)}
 
 
 def _video_coverage(agent_dir: Path, saved: list[Path], declared: dict[str, list[str]], after: Path) -> dict[str, Any]:
