@@ -322,6 +322,18 @@ class GuardTests(Base):
         self.assertEqual(retro.guard(self.kit, [self.app.root])["status"], "passed")  # committed: not the change
         self.assertEqual(retro.guard(self.kit, [self.app.root], whole=True)["status"], "failed")
 
+    def test_known_apps_skip_a_folder_left_by_a_removed_worktree(self) -> None:
+        from android_workflow import hub
+
+        office = Path(tempfile.mkdtemp(prefix="aw-office-"))
+        leftover = Path(tempfile.mkdtemp(prefix="aw-left-")) / "wt-review-PR-9"
+        leftover.mkdir()
+        (leftover / ".gitignore").write_text("*\n", encoding="utf-8")
+        write(office / hub.INDEX_JSON, {"apps": {"a": {"path": str(self.app.root)}, "b": {"path": str(leftover)}}})
+        with mock.patch.dict(os.environ, {hub.HOME_ENV: str(office)}):
+            apps = retro.known_apps()
+        self.assertEqual([path.name for path in apps], [self.app.root.name])
+
     def test_identifiers_skip_generic_words(self) -> None:
         names = retro.identifiers(self.app.root)
         for name in ("acmecorp", "zebra-notes", "zebra", "Zebrapp", "com.acmecorp.zebra.debug"):

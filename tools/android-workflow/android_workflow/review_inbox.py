@@ -533,6 +533,19 @@ def pr_state(target: Path, number: int) -> str | None:
         return None
 
 
+def _measure(main: Path, target: Path, number: int, kind: str) -> dict[str, Any] | None:
+    """Review precision of the finished PR, before the cleanup removes its run (`precision.py`)."""
+    try:
+        from android_workflow import precision
+        from android_workflow.paths import run_dir
+
+        if kind == "PR":
+            return precision.measure_safe(main, precision.review_run_dir(main, number), "pr", number)
+        return precision.measure_safe(target, run_dir(target), "workflow", number)
+    except Exception:  # noqa: BLE001 - bookkeeping only
+        return None
+
+
 def finish(target: Path, number: int, kind: str = "PR") -> dict[str, Any]:
     """The PR is merged or closed: remove its worktree and stop the session launched for it.
 
@@ -552,6 +565,7 @@ def finish(target: Path, number: int, kind: str = "PR") -> dict[str, Any]:
                 else "GitHub did not answer: nothing removed, try again later"}
     pid = session_pid(home, number, kind)  # read before the cleanup deletes the PID file with the worktree
     config = inbox_config(main)
+    measured = _measure(main, target, number, kind)
     if kind == "WATCH":  # the run may live in the main checkout, which the cleanup keeps: record it here
         from android_workflow.retro import auto_capture
 
@@ -561,6 +575,7 @@ def finish(target: Path, number: int, kind: str = "PR") -> dict[str, Any]:
         (launch_dir(home) / name).unlink(missing_ok=True)
     (launch_dir(main) / f"{kind}-{number}.sh").unlink(missing_ok=True)  # write_script keeps it in the main checkout
     result: dict[str, Any] = {"status": "finished", "pr": number, "state": state.lower(),
+                              **({"precision": measured} if measured else {}),
                               "removed": [item["path"] for item in removed["removed"]],
                               "kept": removed["kept"], "failed": removed["failed"]}
     if pid is None:

@@ -171,6 +171,14 @@ severity with their text, the event override (from, to and the computed reasons)
 the measure of which findings developers find useless. The watch also logs as `missed` each comment
 the developer writes on the PR by hand after our post (inline, review body or PR comment): what the
 review did not catch.
+Precision (`precision.py`): each round's findings go to the run's `review-findings.jsonl` (android-review
+on post, pinned to the head; the workflow's Reviewer when T6 is logged, with no head). When the PR is
+merged or closed, every human inline comment (no bot, reply, PR author, or review whose id we posted;
+never matched by signature) is matched by path and line ±3 against findings of rounds older than it:
+`caught` / `caught_other_head` / `missed`, plus `unreviewed_head` (android-review never saw that commit)
+and `before_review`, both outside the recall. Idempotent by comment URL in
+`~/.cache/android-workflow/review-precision/`; `CLI review stats` sums them per repo and mode. A run with
+no ledger (from before it existed) gets one round rebuilt from review.json and the first post.
 
 ## android-workflow: Concurrency and devices
 

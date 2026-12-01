@@ -312,7 +312,8 @@ def known_apps() -> list[Path]:
     scratch = state_home().resolve()  # eval workspaces and base checkouts: the kit's own, not an app
     for app in (index.get("apps") or {}).values():
         path = Path(str((app or {}).get("path") or ""))
-        if path.is_dir() and scratch not in path.resolve().parents:
+        # A folder left behind by a removed worktree is no checkout: its name would read as an app's.
+        if path.is_dir() and scratch not in path.resolve().parents and _git(path, "rev-parse", "--git-common-dir"):
             seen.setdefault(str(main_checkout(path)), main_checkout(path))
     return list(seen.values())
 

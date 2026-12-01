@@ -316,6 +316,21 @@ reviewing session is gone. For each thread you opened it reports `addressed`, `o
 or `resolved_without_change_or_reply` (flagged), plus the commits since your last reviewed head.
 With new commits it offers `/android-review 22307` for a delta round. It posts and resolves nothing.
 
+### How precise is the review?
+
+When a PR is merged or closed (`review finish`, the end of `review wait`, `pr finish`), the CLI reads
+every inline comment a person wrote on it (no bots, replies, the PR's author or our own reviews) and
+checks whether one of our findings from an earlier round sat on the same file within 3 lines:
+`caught` (same head), `caught_other_head` (another head, or the Reviewer of `/android-workflow`, which
+reviews before any commit), or `missed`. A comment on a commit android-review never reviewed
+(`unreviewed_head`) or written before our first review (`before_review`) is counted apart and stays
+out of the recall. `android-workflow review stats [--repo owner/name] [--mode pr|workflow] [--since-days N]`
+prints, per repository and mode, the findings by severity, how many comments you dropped (dismiss
+rate), how often you changed the event, caught vs missed with the recall, and tokens per run.
+`review measure --pr N` measures a closed PR by hand, also from an archived run. The store
+(`~/.cache/android-workflow/review-precision/`) keeps the comment URL and the verdict only, never its
+text, author or file.
+
 Details: [`skills/android-review/SKILL.md`](skills/android-review/SKILL.md) and the design in
 [`docs/android-review-design.md`](docs/android-review-design.md).
 

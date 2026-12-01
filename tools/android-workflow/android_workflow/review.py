@@ -2427,6 +2427,10 @@ def post(target: Path, draft_id: str) -> dict[str, Any]:
     _write(agent_dir / STATE_FILE, state)
     entry = {**entry, "resolved": resolved, "resolve_failed": failed or None,
              "thread_replies": replied or None, "thread_replies_failed": reply_failed or None}
+    from android_workflow.precision import record_round
+
+    record_round(agent_dir, "pr", value["head"], inline=[c.get("finding") for c in value["comments"]],
+                 at=float(entry["at"]))
     _log_posted(agent_dir, f"review posted: {value['event']}, {len(value['comments'])} comment(s)"
                 + (f", {len(replied)} reply(ies) in others' threads" if replied else ""))
     return {"status": "posted", **entry}
@@ -2708,6 +2712,9 @@ def wait(target: Path, timeout: float = 540, interval: float = 60) -> dict[str, 
         pr = fetch_pr(env, repo, int(context["number"]))
         _record_manual(agent_dir, pr, state)
         if pr.get("state") != "OPEN":
+            from android_workflow.precision import measure_safe
+
+            measure_safe(target, agent_dir, "pr", int(context["number"]))
             _finish_run(target, str(pr.get("state")).lower())
             return True, {"status": str(pr.get("state")).lower(),
                           "next": f"the PR is over: `CLI cleanup --target {state.get('main') or target} --pr "
@@ -3061,6 +3068,28 @@ def dispatch(target: Path, args: Any) -> tuple[dict[str, Any], int]:
 
         result = review_inbox.finish(target, parse_pr(args.pr), "PR")
         return result, 0 if result["status"] in {"finished", "open"} else 1
+    if action == "measure":
+        from android_workflow import precision
+
+        number = parse_pr(args.pr)
+        mode = getattr(args, "mode", None) or "pr"
+        if mode == "pr":
+            from android_workflow.cleanup import main_checkout
+
+            folder = precision.review_run_dir(main_checkout(target), number)
+        else:
+            from android_workflow.paths import run_dir
+
+            folder = run_dir(target)
+        if folder is None or not folder.is_dir():
+            return {"status": "no_run", "pr": number, "reason": "no run of this PR on this machine"}, 1
+        result = precision.measure(target, folder, mode, number)
+        return result, 0 if result["status"] in {"measured", "open"} else 1
+    if action == "stats":
+        from android_workflow.precision import stats
+
+        return stats(repo=getattr(args, "repo", None), mode=getattr(args, "mode", None),
+                     since_days=getattr(args, "since_days", None)), 0
     if action == "reply":
         result = reply(target, args.draft_id)
         return result, 0 if result["status"] == "posted" else 1

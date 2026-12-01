@@ -3401,6 +3401,10 @@ def _log_stage(
             if tree:
                 # What this review saw: a delta review reads only `git diff <reviewed_tree>`.
                 state["stages"]["T6"]["reviewed_tree"] = tree
+            if not (agent_dir / "review-state.json").is_file():  # android-review records its rounds when it posts
+                from android_workflow.precision import record_round
+
+                record_round(agent_dir, "workflow", None)
     save_state(target, state, metrics)
     warnings: list[str] = []
     if status == "completed" and tokens is None and role and role.lower() in AGENT_STAGES and stage != "T5":
@@ -4584,7 +4588,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     pr_parser.add_argument("--section", help='body: the heading whose section to replace, e.g. "## Analytics events"')
     pr_parser.add_argument("--file", type=Path, help="body: the markdown that becomes that section")
     review_parser = subparsers.add_parser("review", help="Android Review: review an open PR, post one review after the OK")
-    review_parser.add_argument("review_action", choices=("start", "next", "ci", "draft", "edit", "shown", "post", "answer", "device", "ticket", "wait", "replies", "reply", "status", "inbox", "launch", "finish"))
+    review_parser.add_argument("review_action", choices=("start", "next", "ci", "draft", "edit", "shown", "post", "answer", "device", "ticket", "wait", "replies", "reply", "status", "inbox", "launch", "finish", "measure", "stats"))
     review_parser.add_argument("--target", required=True, type=Path,
                                help="start / status / inbox / launch / finish: the app's main checkout; every other action: the review worktree")
     review_parser.add_argument("--pr", help="start / status / launch / finish: PR number, URL or branch name")
@@ -4609,6 +4613,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     review_parser.add_argument("--answer", help="answer: the developer's answer")
     review_parser.add_argument("--require", help="device: why the device must run although no UI file changed")
     review_parser.add_argument("--skip", help="ticket: go on without the Jira ticket, and why")
+    review_parser.add_argument("--mode", choices=("pr", "workflow"),
+                               help="measure: pr (android-review, default) or workflow (aw-reviewer on our own PR); stats: only this mode")
+    review_parser.add_argument("--repo", help="stats: only this repository (owner/name)")
+    review_parser.add_argument("--since-days", type=float, dest="since_days", help="stats: only PRs measured in the last N days")
     triage_parser = subparsers.add_parser("triage", help="android-bug-triage: reproduce a bug, find its cause, draft the ticket")
     triage_parser.add_argument("triage_action", choices=("start", "next", "report", "posted", "replied", "repro",
                                                           "ticket", "add"))
@@ -4962,7 +4970,7 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
         from android_workflow.review import dispatch as dispatch_review
 
         missing = {"start": "pr", "shown": "draft_id", "post": "draft_id", "reply": "draft_id", "answer": "answer", "device": "require",
-                   "status": "pr", "launch": "pr", "finish": "pr"}.get(args.review_action)
+                   "status": "pr", "launch": "pr", "finish": "pr", "measure": "pr"}.get(args.review_action)
         if missing and not getattr(args, missing):
             raise ValueError(f"review {args.review_action} needs --{missing.replace('_', '-')}")
         if args.review_action == "answer" and not args.question:
