@@ -407,10 +407,30 @@ def _replay(agent_dir: Path) -> dict[str, Any]:
             "flows": len(replay.get("flows") or []),
             "missing": len(replay.get("missing") or []),
             "identical_to_before": len(replay.get("identical_to_before") or []),
+            "video_missing": len(replay.get("video_missing") or []),
+            "video_unmapped": len(replay.get("video_unmapped") or []),
+            "failure_videos": sum(1 for item in replay.get("flows") or [] if isinstance(item, dict) and item.get("failure_video")),
             "over_budget": bool(replay.get("over_budget")),
             "seconds": round(replay["duration_seconds"]) if isinstance(replay.get("duration_seconds"), (int, float)) else None,
         }.items() if value not in (None, 0, False)}
     return out
+
+
+def _evidence_counts(agent_dir: Path, spec: dict[str, Any]) -> dict[str, int]:
+    """How the AC were to be captured (video, still, events, none) and how many clips and stills the new
+    build filed: counts only."""
+    try:
+        from android_workflow.video import evidence_plan
+
+        plan = Counter(evidence_plan(spec)["by_ac"].values()) if spec.get("acceptance_criteria") else Counter()
+    except Exception:  # noqa: BLE001
+        plan = Counter()
+    after = agent_dir / "media" / "after"
+    files = list(after.iterdir()) if after.is_dir() else []
+    out = {**{f"ac_{kind}": count for kind, count in plan.items()},
+           "clips": sum(1 for path in files if path.suffix.lower() in {".mp4", ".webm"}),
+           "stills": sum(1 for path in files if path.suffix.lower() == ".png")}
+    return {key: value for key, value in out.items() if value}
 
 
 def _pr(agent_dir: Path) -> dict[str, Any]:
@@ -483,6 +503,7 @@ def _development(agent_dir: Path, outcome: str | None) -> dict[str, Any]:
             "device_not_passed": _history_count(agent_dir, "T7", {"fail", "partial", "blocked"}),
         }.items() if value},
         "review": _review_counts(_read(agent_dir / "review.json")),
+        "evidence": _evidence_counts(agent_dir, spec),
         "replay": _replay(agent_dir),
         "pr": _pr(agent_dir),
     }
@@ -589,6 +610,8 @@ def signals(record: dict[str, Any]) -> list[str]:
             found.add(f"replay.{phase}.over_budget")
         if replay.get("missing"):
             found.add(f"replay.{phase}.missing_captures")
+        if replay.get("video_missing") or replay.get("video_unmapped"):
+            found.add("device.video_missing")  # a behavior AC proved by stills, or not at all
     for name, stage in (record.get("stages") or {}).items():
         if (stage.get("attempts") or 0) > 1 and name not in {"reviewer", "device", "implementer", "gate", "pr_watcher"}:
             found.add(f"stage.{name}.retried")

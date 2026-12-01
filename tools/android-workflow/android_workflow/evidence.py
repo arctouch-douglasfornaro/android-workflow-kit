@@ -7,6 +7,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -113,7 +114,23 @@ def try_android_capture(destination: Path) -> bool:
 
 
 def capture_still(target: Path, config: dict[str, Any] | None, phase: str, name: str) -> dict[str, Any]:
+    from android_workflow.video import DeviceLook
+
     destination = dest_path(target, phase, name, "screenshot")
+    serial = _serial(adb_cmd(config))
+    with DeviceLook(serial, (config or {}).get("device") or {}) if serial else _Nothing():
+        return _capture_still(target, config, phase, name, destination)
+
+
+class _Nothing:
+    def __enter__(self) -> None:
+        return None
+
+    def __exit__(self, *_: Any) -> None:
+        return None
+
+
+def _capture_still(target: Path, config: dict[str, Any] | None, phase: str, name: str, destination: Path) -> dict[str, Any]:
     tool = "android-cli"
     ok = try_android_capture(destination)
     if not ok:
@@ -138,29 +155,65 @@ def capture_still(target: Path, config: dict[str, Any] | None, phase: str, name:
     return {**item, "abs_path": str(destination)}
 
 
+def _serial(adb: list[str]) -> str | None:
+    return adb[adb.index("-s") + 1] if "-s" in adb[:-1] else None
+
+
 def capture_video(target: Path, config: dict[str, Any] | None, phase: str, name: str, seconds: int = 8) -> dict[str, Any]:
-    duration = max(2, min(int(seconds), 30))
+    """`seconds` of the screen as it is now. An emulator records through its console (no device encoder,
+    no 180 s limit); a phone through `screenrecord` (at most 180 s). Demo mode and touches as in a replay."""
+    from android_workflow import video
+
     destination = dest_path(target, phase, name, "video")
-    remote = f"/sdcard/aw-{evidence_name(name)}.mp4"
     adb = adb_cmd(config)
-    record = subprocess.run(
-        [*adb, "shell", "screenrecord", "--time-limit", str(duration), remote],
-        capture_output=True,
-        check=False,
-        timeout=duration + 20,
-    )
+    serial = _serial(adb)
+    device_config = (config or {}).get("device") or {}
+    if serial and video.host_recording(serial, device_config):
+        duration = max(2, min(int(seconds), 1800))
+        work = destination.parent / f".rec-{evidence_name(name)}"
+        with video.DeviceLook(serial, device_config):
+            recorder = video.HostRecorder(serial, work)
+            if recorder.start():
+                started = time.time()
+                time.sleep(duration)
+                recorder.stop()
+                made = video.cut(recorder.segments, started + video.LEAD_SECONDS, started + duration - video.TAIL_SECONDS,
+                                 destination)
+                shutil.rmtree(work, ignore_errors=True)
+                if made:
+                    return _video_item(target, phase, name, destination, "emulator-console", duration)
+            shutil.rmtree(work, ignore_errors=True)
+    duration = max(2, min(int(seconds), 180))
+    remote = f"/sdcard/aw-{evidence_name(name)}.mp4"
+    look = video.DeviceLook(serial, device_config) if serial else None
+    if look is not None:
+        look.apply()
+    try:
+        record = subprocess.run(
+            [*adb, "shell", "screenrecord", "--time-limit", str(duration), remote],
+            capture_output=True,
+            check=False,
+            timeout=duration + 20,
+        )
+    finally:
+        if look is not None:
+            look.restore()
     if record.returncode != 0:
         raise ValueError((record.stderr or record.stdout or b"screenrecord failed").decode("utf-8", "replace").strip())
     pull = subprocess.run([*adb, "pull", remote, str(destination)], capture_output=True, check=False, timeout=30)
     subprocess.run([*adb, "shell", "rm", "-f", remote], capture_output=True, check=False, timeout=15)
     if pull.returncode != 0 or not destination.is_file() or destination.stat().st_size < 64:
         raise ValueError("video capture failed; emulator may not support screenrecord")
+    return _video_item(target, phase, name, destination, "adb-screenrecord", duration)
+
+
+def _video_item(target: Path, phase: str, name: str, destination: Path, tool: str, duration: int) -> dict[str, Any]:
     item = {
         "name": evidence_name(name),
         "phase": phase,
         "kind": "video",
         "path": relative_to_run(target, destination),
-        "tool": "adb-screenrecord",
+        "tool": tool,
         "bytes": destination.stat().st_size,
         "seconds": duration,
         "captured_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -283,6 +336,26 @@ def evidence_summary(agent_dir: Path) -> str | None:
     return bullets
 
 
+def frames(target: Path, phase: str, name: str) -> dict[str, Any]:
+    """One image of a clip's frames in a grid (`<name>-frames.png` next to it): judge the clip by opening
+    this, never the video. Both phases when both exist, so before and after read side by side."""
+    from android_workflow.video import contact_sheet
+
+    out: dict[str, Any] = {"name": evidence_name(name), "sheets": {}}
+    for each in ([phase] if phase else []) + [p for p in PHASES if p != phase]:
+        clip = next((media_dir(target) / each / f"{evidence_name(name)}{suffix}" for suffix in (".mp4", ".webm")
+                     if (media_dir(target) / each / f"{evidence_name(name)}{suffix}").is_file()), None)
+        if clip is None:
+            continue
+        sheet = media_dir(target) / "frames" / each / f"{evidence_name(name)}-frames.png"
+        made = contact_sheet(clip, sheet)
+        if made:
+            out["sheets"][each] = {"path": str(sheet), **made}
+    if not out["sheets"]:
+        raise ValueError(f"no clip named {evidence_name(name)} under media/before or media/after (or no ffmpeg)")
+    return out
+
+
 def dispatch_evidence(target: Path, args: Any, config: dict[str, Any] | None) -> dict[str, Any]:
     action = args.action
     if action == "list":
@@ -293,6 +366,8 @@ def dispatch_evidence(target: Path, args: Any, config: dict[str, Any] | None) ->
         return ingest(target, args.phase, args.name, args.file)
     if action == "compare":
         return compare(target)
+    if action == "frames":
+        return frames(target, args.phase, args.name)
     if action == "capture":
         if args.kind == "video":
             return capture_video(target, config, args.phase, args.name, args.seconds)

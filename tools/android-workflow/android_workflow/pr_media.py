@@ -32,6 +32,9 @@ NO_OPEN_ENV = "ANDROID_WORKFLOW_NO_OPEN"
 LEDGER = "media-uploads.json"  # {"before/a.png": {"sha256", "url"}}: what `gh --attach` uploaded
 # A markdown image or link with its target: our local `media/...` path, or a URL we uploaded.
 REF = re.compile(r"!?\[((?:\\.|[^\]\\])*)\]\(([^)\s]+)\)")
+# An uploaded clip shown as a player: `<video src="<asset url>" controls></video>`.
+VIDEO_TAG = re.compile(r'<video\s+src="([^"]+)"[^>]*>\s*</video>')
+ASSET_URL = re.compile(r"https://[^\s)\"'<>|]+")
 
 
 def captures(agent_dir: Path) -> list[dict[str, Any]]:
@@ -95,11 +98,19 @@ def _cell(row: dict[str, Any], phase: str, attach: dict[str, Any] | None = None)
     alt = _alt(row["name"], phase, kind)
     known = attach["ledger"].get(path)
     target = known["url"] if known and known.get("sha256") == attach["hashes"].get(path) else f"media/{path}"
+    if kind == "video" and target.startswith("https://"):
+        return video_tag(target)  # uploaded: a player in the cell
     return f"[{alt}]({target})" if kind == "video" else f"![{alt}]({target})"
+
+
+def video_tag(url: str) -> str:
+    return f'<video src="{url}" controls></video>'
+
 
 
 def _ours(line: str, urls: set[str]) -> str:
     """`line` without the references the workflow wrote (local `media/` paths and URLs it uploaded)."""
+    line = VIDEO_TAG.sub(lambda m: "" if m.group(1) in urls else m.group(0), line)
     return REF.sub(lambda m: "" if m.group(2).startswith("media/") or m.group(2) in urls else m.group(0), line)
 
 
@@ -240,11 +251,20 @@ def record(agent_dir: Path, body: str) -> dict[str, str]:
                 by_alt[_alt(row["name"], phase, row["kind"])] = row[phase]
     known = ledger(agent_dir)
     added: dict[str, str] = {}
+    found: dict[str, str] = {}
     for match in REF.finditer(body):
         alt, url = match.group(1), match.group(2)
         path = by_alt.get(alt)
-        if not path or not url.startswith("https://"):
-            continue
+        if path and url.startswith("https://"):
+            found[path] = url
+    # `gh` may write an uploaded clip as a bare URL (no alt text): read it from its row's Before/After cell.
+    for row, phase, cell in _table_cells(body, captures(agent_dir)):
+        path = row[phase]
+        if path and path not in found and row["kind"] == "video":
+            url = ASSET_URL.search(cell)
+            if url:
+                found[path] = url.group(0)
+    for path, url in found.items():
         sha = _sha(agent_dir / "media" / path)
         if known.get(path) != {"sha256": sha, "url": url}:
             known[path] = {"sha256": sha, "url": url}
@@ -252,6 +272,62 @@ def record(agent_dir: Path, body: str) -> dict[str, str]:
     if added:
         (agent_dir / LEDGER).write_text(json.dumps(known, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return added
+
+
+def _table_cells(body: str, rows: list[dict[str, Any]]) -> list[tuple[dict[str, Any], str, str]]:
+    """(row, phase, cell text) for each capture row of the screenshot table in `body`."""
+    lines = body.split("\n")
+    section = _section(lines)
+    table = _table(lines, section[0] + 1, section[1]) if section else None
+    if not table:
+        return []
+    header_index, stop, header = table
+    lowered = [cell.lower() for cell in header]
+    columns = {"before": next((i for i, c in enumerate(lowered) if "before" in c), None),
+               "after": next((i for i, c in enumerate(lowered) if "after" in c), None)}
+    out = []
+    for line in lines[header_index + 2:stop]:
+        cells = _cells(line)
+        row = next((r for r in rows if r["name"] in cells and r["kind"] == "video"), None)
+        if row is None:
+            continue
+        for phase, index in columns.items():
+            if index is not None and index < len(cells):
+                out.append((row, phase, cells[index]))
+    return out
+
+
+def videos_inline(agent_dir: Path, body: str) -> str:
+    """`body` with each uploaded clip of the screenshot table shown as `<video>` (the URL the ledger
+    knows), wherever `gh` wrote it as a link or a bare URL."""
+    known = ledger(agent_dir)
+    rows = captures(agent_dir)
+    lines = body.split("\n")
+    section = _section(lines)
+    table = _table(lines, section[0] + 1, section[1]) if section else None
+    if not table:
+        return body
+    header_index, stop, header = table
+    piped = lines[header_index].strip().startswith("|")
+    lowered = [cell.lower() for cell in header]
+    columns = {"before": next((i for i, c in enumerate(lowered) if "before" in c), None),
+               "after": next((i for i, c in enumerate(lowered) if "after" in c), None)}
+    for index in range(header_index + 2, stop):
+        cells = _cells(lines[index])
+        row = next((r for r in rows if r["name"] in cells and r["kind"] == "video"), None)
+        if row is None:
+            continue
+        changed = False
+        for phase, column in columns.items():
+            entry = known.get(row[phase] or "")
+            if column is None or column >= len(cells) or not entry or VIDEO_TAG.search(cells[column]):
+                continue
+            if entry["url"] in cells[column]:
+                cells[column] = video_tag(entry["url"])
+                changed = True
+        if changed:
+            lines[index] = _join(cells, piped)
+    return "\n".join(lines)
 
 
 def to_manual(body: str) -> str:

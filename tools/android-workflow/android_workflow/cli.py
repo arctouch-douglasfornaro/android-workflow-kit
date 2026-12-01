@@ -2832,6 +2832,20 @@ def update_spec(target: Path, args: argparse.Namespace) -> dict[str, Any]:
         spec["proofs"] = marks
     elif args.acceptance is not None:
         spec.pop("proofs", None)  # new AC: their proofs are the Planner's to restate
+    evidence_warnings: list[str] = []
+    if getattr(args, "evidence", None) is not None:
+        from android_workflow.video import EVIDENCE, evidence_plan
+
+        kinds = [item.strip().lower() for item in args.evidence.split("|") if item.strip()]
+        wrong = [item for item in kinds if item not in EVIDENCE]
+        if wrong or len(kinds) != len(spec.get("acceptance_criteria") or []):
+            raise ValueError(f"--evidence needs one of {'|'.join(EVIDENCE)} per AC "
+                             f"({len(spec.get('acceptance_criteria') or [])} AC, got {len(kinds)}"
+                             + (f"; unknown: {', '.join(wrong)}" if wrong else "") + ")")
+        spec["evidence"] = kinds
+        evidence_warnings = evidence_plan(spec).get("warnings") or []
+    elif args.acceptance is not None:
+        spec.pop("evidence", None)  # new AC: their captures are inferred again until the Planner restates them
     if getattr(args, "parallel_parts", None) is not None:
         spec["parallel_parts"] = max(int(args.parallel_parts), 1)
         spec["parallel_files"] = max(int(args.parallel_files or 0), 0)
@@ -2853,7 +2867,7 @@ def update_spec(target: Path, args: argparse.Namespace) -> dict[str, Any]:
     append_stage_log(agent_dir, "T1", "completed", "host", "ticket-spec.json updated by Planner")
     if asked:
         pause_for_planner(target, spec)
-    return spec
+    return {**spec, "evidence_warnings": evidence_warnings} if evidence_warnings else spec
 
 
 def pause_for_planner(target: Path, spec: dict[str, Any]) -> None:
@@ -4481,6 +4495,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     spec_parser.add_argument("--question", help="the Planner's NEEDS_INPUT, questions separated by |: pauses the run")
     spec_parser.add_argument("--proofs", help="one proof per AC, in --acceptance order, separated by |: "
                                               "unit | render | device | both")
+    spec_parser.add_argument("--evidence", help="one capture per AC, in --acceptance order, separated by |: "
+                                                "video (behavior over time, the default on doubt) | still (the look of "
+                                                "one state) | events (nothing to see) | none (unit or render proof)")
     list_parser = subparsers.add_parser("list")
     list_parser.add_argument("--target", required=True, type=Path)
     cleanup_parser = subparsers.add_parser(
@@ -4653,7 +4670,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                                                                           "every app the office knows)")
     retro_parser.add_argument("--all", action="store_true", help="guard: every tracked file, not only the change")
     evidence_parser = subparsers.add_parser("evidence")
-    evidence_parser.add_argument("action", choices=("capture", "ingest", "compare", "list"))
+    evidence_parser.add_argument("action", choices=("capture", "ingest", "compare", "list", "frames"))
     evidence_parser.add_argument("--target", required=True, type=Path)
     evidence_parser.add_argument("--phase", choices=("before", "after"), default="after")
     evidence_parser.add_argument("--name", default="screen")

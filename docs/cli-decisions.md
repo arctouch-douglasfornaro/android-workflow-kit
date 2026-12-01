@@ -238,6 +238,32 @@ written and the source fingerprint never moves. It is never proof of behavior.
 - The developer overrides with `CLI render prefer --mode device|render|auto` (`device` = never render).
 - A Figma link in the ticket → `fetch_design` once, and the Render analyst compares against it.
 
+## android-workflow: Video evidence
+
+- **Per AC, by the Planner.** `update-spec --evidence "video|still|events|none"` (one per AC; review mode:
+  `capture` on each device AC of review-spec.json). Not given → `video.infer_evidence`: `events` for what
+  cannot be seen, `still` for the look of one state (static terms, or "Opening X shows Y" with no
+  stronger verb), `video` for input, navigation, timing and on doubt. A behavior marked `still` comes back
+  as `evidence_warnings`. The Device spawn gets `evidence.by_ac`; flows name their AC with `# aw-ac:`.
+- **Recorded by the CLI on an emulator.** Maestro's `startRecording` uses the device encoder, missing on
+  many emulator images (`Encoder failed (err=-38)`, seen on the API 29 eval emulator), and a flow that
+  fails before `stopRecording` leaves an unreadable file. The replay runs a prepared copy
+  (`_aw-rec-<flow>.yaml`, same folder so `runFlow` resolves) whose recording steps are `evalScript`
+  markers, records with `adb emu screenrecord` (host side) in 170 s segments, and cuts each clip from the
+  markers' times in `commands.json` (same clock), joined across segments: no length cap but the flow
+  timeout. A failed flow keeps `failure-<name>.mp4` (`failure_video`), never evidence on the new build;
+  on the base build the partial clip is the before. A phone keeps Maestro's own recording.
+- **Look.** Demo mode and `show_touches` around every replay and hand capture, restored after (a key that
+  did not exist is deleted, not set to 0). Injected taps have no touch size, so the cut draws each
+  `Tapping at (x, y)` from Maestro's log as a translucent disc for about 0.4 s.
+- **Checked.** `replay.json` → `video_missing` (a flow that names a video AC filed no clip) and
+  `video_unmapped` (no flow names it); never a replay failure, but `next` says to fix the flow. Retro
+  counts the AC per capture and `device.video_missing`.
+- **PR.** First upload: a markdown link that `gh --attach` uploads (GitHub already renders an uploaded
+  asset link in a table cell as a player). `record` learns the URL from the link or, when `gh` wrote a
+  bare URL, from the row's cell; one more `pr edit` then writes `<video src=… controls></video>`, and later
+  deliveries write the tag directly.
+
 ## android-workflow: Android skills
 
 Nobody asks for them: `start`, `update-spec` and every Implementer `started` refresh

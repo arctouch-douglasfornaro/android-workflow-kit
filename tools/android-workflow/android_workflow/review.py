@@ -1049,6 +1049,26 @@ def device_acceptance(agent_dir: Path) -> list[str]:
             if isinstance(a, dict) and a.get("evidence") == "device"]
 
 
+def device_captures(agent_dir: Path) -> dict[str, Any]:
+    """Each AC's capture on the device: the Planner's `capture` (video | still | events), else inferred from
+    its text (`video.infer_evidence`: a clip unless it is the look of one state)."""
+    from android_workflow.video import EVIDENCE, infer_evidence
+
+    spec = _read(agent_dir / SPEC_FILE)
+    by_ac: dict[str, str] = {}
+    inferred = False
+    for item in spec.get("acceptance") or []:
+        if not isinstance(item, dict) or item.get("evidence") in {"code", "test", "media", "render"}:
+            continue
+        kind = str(item.get("capture") or "").lower()
+        if kind not in EVIDENCE:
+            kind, inferred = infer_evidence(str(item.get("text") or "")), True
+        by_ac[str(item.get("id") or f"AC{len(by_ac) + 1}")] = kind
+    return {"by_ac": by_ac, "inferred": inferred,
+            "rule": "a video AC is a flow with `# aw-ac: ACn` that wraps the behavior in startRecording / "
+                    "stopRecording; a still AC takes one takeScreenshot; an events AC uses `# aw-events`"}
+
+
 def _device_needed(agent_dir: Path, context: dict[str, Any], state: dict[str, Any]) -> bool:
     review = _review_json(agent_dir)
     if device_waived(agent_dir, context, state) or device_carried(agent_dir, context, state):
@@ -1419,6 +1439,7 @@ def _device_step(target: Path, agent_dir: Path, record: bool,
                     replay=decide._replay_hint(agent_dir),
                     scaffold=None if decide.flows_saved(agent_dir) else "CLI device scaffold --target TARGET",
                     budget_seconds=decide.AFTER_BUDGET_SECONDS,
+                    evidence=device_captures(agent_dir),
                     note="after = the PR head; before = the base APK, replayed by code afterwards")
     if with_render and render.verdict_now(target) is None:
         together = render.step(target, with_render, record, review_mode=True)

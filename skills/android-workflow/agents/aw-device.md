@@ -49,6 +49,19 @@ replays them by code and only judges.
 Flows live in `RUN/media/flows/`, one per behavior in the plan's recipe (`<surface>-happy`,
 `<surface>-error-retry`):
 
+- **The spawn's `evidence` decides the capture of each AC** (`by_ac`: `video` | `still` | `events` |
+  `none`). A `video` AC is a clip: the flow wraps the behavior in `startRecording: <name>` …
+  `stopRecording`, from the screen where it starts to the result it leaves, with no length limit (a
+  long behavior is a long clip; never split it to fit). A `still` AC is one `takeScreenshot`. An
+  `events` AC is `# aw-events` (below). A behavior never proved by stills because a clip is harder: the
+  CLI records it. Name the AC a flow proves on its own line, `# aw-ac: AC1, AC3`; the replay answers
+  `video_missing` for a video AC whose flow filed no clip and `video_unmapped` for one no flow names, and
+  you fix the flow. On an emulator the CLI records the screen itself and cuts the clip between those two
+  steps (no device encoder, so `Encoder failed (err=-38)` does not apply there); a flow that fails after
+  `startRecording` still leaves `failure-<name>.mp4` (`failure_video` in the replay) for the report. Put
+  asserts that may fail after `stopRecording`. Status bar in demo mode and visible touches come from the
+  CLI: never set them yourself.
+
 - **The capture name is the evidence name.** `takeScreenshot: <surface>` / `startRecording:
   <surface>-happy` use the final name (no `-raw`, no renaming), so the replay pairs `before` and `after`.
 - **No fixed pauses**, in yaml or scripts: wait on something visible (`extendedWaitUntil`,
@@ -77,7 +90,7 @@ Flows live in `RUN/media/flows/`, one per behavior in the plan's recipe (`<surfa
 - **On the base build, stop at the before capture** when `$AW_PHASE` is `before` (a separate `_before`
   yaml, or `runFlow: when: true: ${AW_PHASE == 'before'}`; Maestro gets `-e AW_PHASE`): a step on the new UI would fail there and wait out
   Maestro's timeout.
-- Recordings ≤15 s; at most one still per surface.
+- At most one still per surface; a clip as long as the behavior it shows.
 
 ## Renders and configuration
 
@@ -133,7 +146,9 @@ the setting only when an AC is about what happens when it changes at runtime.
    effect is a launch problem, not BLOCKED. Assert the target screen (text/testTag) before judging.
    Recipe wrong → fix the flow, not the app. A hand-driven failure is rerun once; the second failure is
    a FAIL, the first alone is flaky (Anomalies).
-4. **Judge** each device AC: expected vs observed, from a capture you opened. A black, blank or
+4. **Judge** each device AC: expected vs observed, from a capture you opened (a clip: `CLI evidence
+   frames --target TARGET --name <name>` makes one grid image of its frames, before and after; open those,
+   never the video). A black, blank or
    wrong-screen capture proves nothing (that AC is not verified, say why), and a UI dump alone is never
    a PASS. An AC with nothing to see (an analytics event, audio, a log line) is proved by the
    flow's `# aw-events` lines (pattern = the profile's event source plus the event name;
@@ -143,7 +158,7 @@ the setting only when an AC is about what happens when it changes at runtime.
    compare the two builds on that emulator only.
 5. **Evidence** for hand-driven captures, same `--name` in both phases:
    `CLI evidence capture --target TARGET --phase <mode> --name <surface>` (still), or record inside a
-   Maestro flow (≤15 s) and `CLI evidence ingest --target TARGET --phase <mode> --name <surface> --file
+   Maestro flow (a clip for every video AC) and `CLI evidence ingest --target TARGET --phase <mode> --name <surface> --file
    <png|mp4>`. Every recipe path is a behavior with its own clip (`<surface>-happy`,
    `<surface>-error-retry`); a path you could not force goes under Not verified with the reason.
 6. **Pair**: `CLI evidence compare --target TARGET`. An `unpaired` name that shows the same screen as
@@ -167,7 +182,7 @@ BLOCKED>`, then headings exactly:
 - Scenarios: one line per AC, starting with its id and ending with `: PASS` / `: FAIL` / `: BLOCKED`
   before the detail (`- AC5 legacy cart: PASS. Expected … Observed …`); when the `before` capture
   shows the base build failing the same way, `: FAIL, also fails on base`
-- Evidence (media paths)
+- Evidence (media paths; for each video AC its clip, or why there is none)
 - Not verified
 - Anomalies (`None.` when empty)
 

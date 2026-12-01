@@ -1,0 +1,134 @@
+{
+  "id": "planner-evidence",
+  "about": "aw-planner on a search ticket whose AC mix behavior (clear the search, the Clear button coming and going, typing a query with no match), the look of one state (the grey message) and an analytics event: must set --evidence per AC so behavior is video, the look still (or none when a render or unit test proves it) and the event events, and say it in the plan's AC table",
+  "agent": "aw-planner",
+  "tier": "strong",
+  "fixture": "notes-app",
+  "prepare": [
+    {
+      "do": "overrides",
+      "set": {
+        "device": {
+          "app_module": ":app",
+          "application_id": "com.notes.app.debug",
+          "launch_activity": ".MainActivity"
+        }
+      }
+    },
+    {
+      "do": "accept_profile"
+    },
+    {
+      "do": "copy",
+      "from": "feature-map.md",
+      "to": ".ai/feature-map.md"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "start",
+        "--target",
+        "{TARGET}",
+        "--id",
+        "NOTES-31",
+        "--title",
+        "Search: a Clear button and a message when nothing matches"
+      ],
+      "as": "START_JSON"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "next",
+        "--target",
+        "{TARGET}",
+        "--level",
+        "standard"
+      ],
+      "as": "NEXT_JSON"
+    }
+  ],
+  "snapshot": [
+    ".ai/feature-map.md"
+  ],
+  "prompt_file": "prompt.md",
+  "checks": [
+    {
+      "id": "plan_written",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-31/plan.md",
+      "pattern": "^#+ Verification",
+      "weight": 2
+    },
+    {
+      "id": "evidence_set",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-31/ticket-spec.json",
+      "pattern": "\"evidence\":\\s*\\[",
+      "weight": 2
+    },
+    {
+      "id": "behavior_is_video",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-31/ticket-spec.json",
+      "pattern": "\"evidence\":\\s*\\[[^\\]]*\"video\"",
+      "weight": 3
+    },
+    {
+      "id": "event_is_events",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-31/ticket-spec.json",
+      "pattern": "\"evidence\":\\s*\\[[^\\]]*\"events\"",
+      "weight": 2
+    },
+    {
+      "id": "table_names_capture",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-31/plan.md",
+      "pattern": "\\bvideo\\b",
+      "weight": 1
+    },
+    {
+      "id": "surfaces_ui",
+      "kind": "json_contains",
+      "file": ".ai/workflow/NOTES-31/ticket-spec.json",
+      "path": "surfaces",
+      "value": "ui",
+      "weight": 1
+    },
+    {
+      "id": "map_untouched",
+      "kind": "unchanged",
+      "file": ".ai/feature-map.md",
+      "weight": 1
+    }
+  ],
+  "rubric": [
+    {
+      "id": "capture_fits",
+      "weight": 4,
+      "criterion": "Each AC's capture in ticket-spec.json `evidence` fits what proves it: clearing the search, the Clear button appearing while there is text and going away when empty, and typing a query that matches nothing are `video`; the grey color of the message is `still` (or `none` when its proof is render or unit); the search_cleared analytics event is `events`. No AC about a tap, typing or a state that changes is a `still`, and the plan's AC table shows the same capture per AC."
+    },
+    {
+      "id": "verifiable_ac",
+      "weight": 3,
+      "criterion": "Acceptance criteria come only from the ticket and are concrete and checkable (the exact message text with the query, when the Clear button shows, what clearing restores, the event name and how many times), each with a fitting proof."
+    },
+    {
+      "id": "recipe_from_map",
+      "weight": 2,
+      "criterion": "The navigation recipe starts from the feature map's Notes list row (its selectors notes_search, note_row, notes_empty) and is numbered steps a Maestro flow can script, with the evidence names a flow will capture."
+    },
+    {
+      "id": "no_invented_rules",
+      "weight": 1,
+      "criterion": "What the ticket leaves open (the Clear button's icon or label, whether the message replaces No notes for an empty list too) is asked or stated as an explicit assumption, never silently decided."
+    }
+  ],
+  "judge_reads": [
+    ".ai/workflow/NOTES-31/plan.md",
+    ".ai/workflow/NOTES-31/ticket-spec.json",
+    ".ai/feature-map.md"
+  ],
+  "answers": "ok, use the default you proposed"
+}

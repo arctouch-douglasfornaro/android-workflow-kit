@@ -93,8 +93,26 @@ PINS_LAUNCH = """:
     # arguments:
     #   {extra}: '{{"<platform>":{{"<flag>":"<variant>"}}}}'"""
 
+VIDEO_FLOW = """appId: {app_id}
+---
+# aw-ac: TODO the AC this clip proves (e.g. AC1, AC3)
+- runFlow: _nav.yaml
+# TODO: wait on the screen where the behavior starts (the clip begins here):
+# - extendedWaitUntil:
+#     visible:
+#       id: "..."
+#     timeout: 15000
+- startRecording: {name}
+# TODO: the behavior itself (taps, input, scrolls, the error and the retry), each step waiting on what
+# it shows; no length limit. Assert after stopRecording: a failed assert ends the flow, and the CLI
+# then keeps the clip as the failure video.
+# - tapOn: "..."
+- stopRecording
+"""
+
 FLOW = """appId: {app_id}
 ---
+# aw-ac: TODO the AC this still proves (the look of one state; a behavior is a clip)
 - runFlow: _nav.yaml
 # TODO: the steps that reach the state `{name}` shows, then wait on something visible in it:
 # - tapOn: "..."
@@ -154,6 +172,25 @@ def _event_ticket(agent_dir: Path) -> bool:
     return bool(EVENT_SURFACES & set(spec.get("surfaces") or []))
 
 
+def _wants_clips(agent_dir: Path) -> bool:
+    """A clip per flow: a bug reproduction, or any AC whose capture is a video (`video.evidence_plan`)."""
+    import json
+
+    if (agent_dir / "bug-report.json").is_file():
+        return True
+    try:
+        if (agent_dir / "review-state.json").is_file():
+            from android_workflow.review import device_captures
+
+            return "video" in device_captures(agent_dir)["by_ac"].values()
+        from android_workflow.video import evidence_plan
+
+        spec = json.loads((agent_dir / "ticket-spec.json").read_text(encoding="utf-8"))
+        return bool(evidence_plan(spec)["video_ac"])
+    except (OSError, ValueError, KeyError):
+        return True  # on doubt, a clip
+
+
 def scaffold(target: Path, config: dict[str, Any] | None = None) -> dict[str, Any]:
     """Write flow templates from the plan's navigation recipe; never overwrite a flow that exists."""
     agent_dir = run_dir(target)
@@ -190,10 +227,12 @@ def scaffold(target: Path, config: dict[str, Any] | None = None) -> dict[str, An
     events = _event_ticket(agent_dir)
     source = ((config or {}).get("device") or {}).get("event_log_source")
     pattern = f"{source}.*TODO_event_name" if source else "TODO_log_source.*TODO_event_name"
+    clips = _wants_clips(agent_dir)
     for name in names:
         error = bool(re.search(r"(error|offline|retry|network)", name))
         logged = not error and not perf and bool(events or EVENT_NAME.search(name))
-        put(f"{name}.yaml", FLOW.format(app_id=app_id, name=name)
+        template = VIDEO_FLOW if clips and not logged else FLOW
+        put(f"{name}.yaml", template.format(app_id=app_id, name=name)
             + (EVENTS.format(name=name, pattern=pattern) if logged else ""))
         if error:
             put(f"{name}.sh", ERROR_SCRIPT.format(name=name), executable=True)

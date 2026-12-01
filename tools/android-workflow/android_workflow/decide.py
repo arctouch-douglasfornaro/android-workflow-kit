@@ -285,6 +285,17 @@ def _spawn(agent: str, why: str, **fields: Any) -> dict[str, Any]:
     return _answer("spawn", why, agent=agent, **fields)
 
 
+def _capture_plan(spec: dict[str, Any]) -> dict[str, Any]:
+    """Each AC's device capture for the Device agent (`video.evidence_plan`): video unless it is the look
+    of one state (`still`), nothing to see (`events`) or proved off the device (`none`)."""
+    from android_workflow.video import evidence_plan
+
+    plan = evidence_plan(spec)
+    return {"by_ac": plan["by_ac"], "inferred": plan["inferred"],
+            "rule": "a video AC is a flow with `# aw-ac: ACn` that wraps the behavior in startRecording / "
+                    "stopRecording; a still AC takes one takeScreenshot; an events AC uses `# aw-events`"}
+
+
 def _draft(why: str, state: dict[str, Any] | None = None) -> dict[str, Any]:
     if state and state.get("finished_fingerprint"):
         # A PR feedback round: the PR already exists. Push nothing; the developer decides.
@@ -693,8 +704,9 @@ def _decide(target: Path, agent_dir: Path, no_device: bool, no_watch: bool = Fal
                            replay=_replay_hint(agent_dir),
                            scaffold=None if flows_saved(agent_dir) else "CLI device scaffold --target TARGET",
                            budget_seconds=EXPRESS_AFTER_SECONDS if level == "express" else AFTER_BUDGET_SECONDS,
+                           evidence=_capture_plan(spec),
                            note=f"after, again: {rerun}; replay once more and judge only what it shows"
-                           if rerun else "after, express: one capture of the changed screen per AC, no clips"
+                           if rerun else "after, express: one capture per AC (a clip for a video AC, else a still)"
                            if level == "express" else "after: verify the AC on the device")
             if proof["mode"] == "both" and render.verdict_now(target) is None:
                 # The states the device cannot reach are rendered meanwhile: no wall time added.
@@ -870,7 +882,7 @@ def _device_before(target: Path, agent_dir: Path, spec: dict[str, Any], state: d
     return _spawn("aw-device", "a base APK and a device are ready: "
                   + ("capture the before state and write the flows the after run replays" if capture
                      else "write the flows the after run replays"),
-                  stage="Device", mode="before", serial=serial, capture=capture,
+                  stage="Device", mode="before", serial=serial, capture=capture, evidence=_capture_plan(spec),
                   budget_seconds=BEFORE_BUDGET_SECONDS, scaffold="CLI device scaffold --target TARGET",
                   done='CLI log --target TARGET --stage Device --status flows_ready --note "<n> flow(s) saved"',
                   note="before: capture the current screen and write the flows" if capture else "before: write the flows")

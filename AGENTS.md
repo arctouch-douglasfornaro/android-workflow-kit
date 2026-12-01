@@ -19,7 +19,7 @@ No case covers the agent you changed: say so in that message, and add a case whe
 behavior a case could check. Today every `aw-*` agent has a case (`aw-setup` and `aw-planner` also on the
 contrasting `tasks-app`; `aw-planner` in `triage` mode for android-bug-triage; `aw-reviewer` in workflow and
 `pr` mode; `aw-media` in `pr` mode; `aw-device` in `after` mode on a leased emulator, which also exercises
-`device-driving`; `aw-pr-watcher` in `triage` mode), and `workflow-e2e` / `review-e2e` run the android-workflow
+`device-driving` (`device-after-video`: a video AC recorded as a clip); `aw-planner` choosing the capture per AC in `planner-evidence`; `aw-pr-watcher` in `triage` mode), and `workflow-e2e` / `review-e2e` run the android-workflow
 and android-review `SKILL.md` end to end. `improve-plan` runs `skills/android-workflow-improve/SKILL.md` in `--plan-only` mode (an edit to that
 skill runs only this case). Not covered yet: `aw-media` mode `render`, `aw-tech-lead` mode
 `integrate`, `aw-pr-watcher` modes `reply`/`review`, `aw-device` modes `before`/`repro` (`skills/eval-playbook/SKILL.md` → Add a case).

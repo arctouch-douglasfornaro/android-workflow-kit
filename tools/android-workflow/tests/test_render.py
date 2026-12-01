@@ -189,6 +189,20 @@ class RenderTests(unittest.TestCase):
         cli("update-spec", "--target", self.target, "--acceptance", "a|b", "--proofs", "render|unit")
         self.assertEqual(read_json(self.rundir / "ticket-spec.json")["proofs"], ["render", "unit"])
 
+    def test_evidence_must_match_the_ac_and_a_behavior_marked_still_warns(self) -> None:
+        cli("start", "--target", self.target, "--id", "R-3", "--title", "t", "--type", "chore", "--level", "express")
+        from android_workflow.cli import main
+
+        with mock.patch("sys.stderr"), mock.patch("sys.stdout"):
+            code = main(["update-spec", "--target", self.target, "--acceptance", "a|b", "--evidence", "video"])
+        self.assertNotEqual(code, 0)
+        result = cli("update-spec", "--target", self.target, "--acceptance", "Tapping Save closes the sheet|Title is bold",
+                     "--evidence", "still|still")
+        self.assertEqual(read_json(self.rundir / "ticket-spec.json")["evidence"], ["still", "still"])
+        self.assertEqual(len(result["evidence_warnings"]), 1)
+        cli("update-spec", "--target", self.target, "--acceptance", "x|y")
+        self.assertNotIn("evidence", read_json(self.rundir / "ticket-spec.json"))  # new AC: inferred again
+
     # --- running -----------------------------------------------------------------------------------
 
     def test_a_render_leaves_the_repository_untouched_and_reports_each_state(self) -> None:

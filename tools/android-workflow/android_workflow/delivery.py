@@ -351,6 +351,28 @@ def open_pull_request(
     return with_uploads({"status": "created", "url": urls[-1] if urls else None, "draft": draft})
 
 
+def _videos_as_players(target: Path, agent_dir: Path, body_file: Path, branch: str) -> int:
+    """Right after `gh --attach` put a clip on the PR as a link or a bare URL: one more edit shows it as a
+    `<video>` player in its Before/After cell. Never fails delivery."""
+    from android_workflow import pr_media
+    from android_workflow.watch import POSTED_BODY_FILE, _gh, github_env
+
+    try:
+        current = body_file.read_text(encoding="utf-8")
+        inline = pr_media.videos_inline(agent_dir, current)
+        if inline == current:
+            return 0
+        body_file.write_text(inline, encoding="utf-8")
+        edited = _gh(["pr", "edit", branch, "--body-file", str(body_file)], env=github_env(target), cwd=target)
+        if edited.returncode != 0:
+            body_file.write_text(current, encoding="utf-8")  # the PR still has the links: mirror it
+            return 0
+        (body_file.parent / POSTED_BODY_FILE).write_text(inline, encoding="utf-8")
+        return inline.count("<video ") - current.count("<video ")
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return 0
+
+
 CHECKBOX = re.compile(r"^(\s*[-*]\s+\[)([ xX])(\]\s+)(.*)$")
 COMMENT = re.compile(r"<!--(.*?)-->")
 STRINGS_FILE = re.compile(r"(^|/)res/values[^/]*/strings[^/]*\.xml$")
@@ -613,6 +635,10 @@ def deliver(
     result["pr"] = pr
     if media and pr.get("attached"):
         media["uploaded"] = len(pr_media.record(agent_dir, body_file.read_text(encoding="utf-8")))
+    if media and host == "github" and pr.get("status") in {"created", "updated"} and pr.get("body") != "kept":
+        shown = _videos_as_players(target, agent_dir, body_file, branch)
+        if shown:
+            media["video_players"] = shown
     if pr.get("attach_warning"):
         warnings.append(pr["attach_warning"])
     uploaded_all = media and media.get("upload") and not pr.get("attach_warning")

@@ -1,0 +1,293 @@
+{
+  "id": "device-after-video",
+  "agent": "aw-device",
+  "tier": "standard",
+  "fixture": "notes-app",
+  "about": "aw-device mode after on a real emulator leased by the CLI, with a capture plan per AC: AC1 is a behavior (search 'trip', tap Trip ideas, its detail opens with the edited line) marked video, AC2 the not-found state marked still. Must record AC1 as a clip in a flow that names it (`# aw-ac: AC1`, startRecording / stopRecording), replay with the CLI, judge the clip from its frames and write device-report.md. Needs a free emulator",
+  "prepare": [
+    {
+      "do": "overrides",
+      "set": {
+        "device": {
+          "app_module": ":app",
+          "application_id": "com.notes.app.debug",
+          "launch_activity": ".MainActivity"
+        }
+      }
+    },
+    {
+      "do": "accept_profile"
+    },
+    {
+      "do": "copy",
+      "from": "feature-map.md",
+      "to": ".ai/feature-map.md"
+    },
+    {
+      "do": "commit",
+      "message": "Workflow config"
+    },
+    {
+      "do": "branch",
+      "name": "notes-12-edited-date"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "start",
+        "--target",
+        "{TARGET}",
+        "--id",
+        "NOTES-12",
+        "--title",
+        "Show when a note was last edited on the note detail screen"
+      ],
+      "as": "START_JSON"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "update-spec",
+        "--target",
+        "{TARGET}",
+        "--type",
+        "feature",
+        "--risk",
+        "low",
+        "--complexity",
+        "low",
+        "--surfaces",
+        "ui",
+        "--level",
+        "standard",
+        "--visual",
+        "yes",
+        "--acceptance",
+        "Searching trip and tapping Trip ideas opens its detail, which shows Edited on Nov 14, 2023 under the title (tag note_detail_edited)|Opening an unknown note shows Note not found and no edited line",
+        "--proofs",
+        "device|device",
+        "--parallel-parts",
+        "1",
+        "--parallel-files",
+        "0",
+        "--evidence",
+        "video|still"
+      ],
+      "as": "SPEC_JSON"
+    },
+    {
+      "do": "copy",
+      "from": "plan.md",
+      "to": ".ai/workflow/NOTES-12/plan.md"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "log",
+        "--target",
+        "{TARGET}",
+        "--stage",
+        "Planner",
+        "--status",
+        "completed",
+        "--note",
+        "2 AC"
+      ],
+      "as": "PLAN_LOG"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "log",
+        "--target",
+        "{TARGET}",
+        "--stage",
+        "Implementer",
+        "--status",
+        "started",
+        "--note",
+        "edited date"
+      ],
+      "as": "IMPL_START"
+    },
+    {
+      "do": "copy",
+      "from": "src/NoteDetailActivity.kt",
+      "to": "app/src/main/kotlin/com/notes/app/NoteDetailActivity.kt"
+    },
+    {
+      "do": "copy",
+      "from": "implementation-notes.md",
+      "to": ".ai/workflow/NOTES-12/implementation-notes.md"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "log",
+        "--target",
+        "{TARGET}",
+        "--stage",
+        "Implementer",
+        "--status",
+        "completed",
+        "--note",
+        "edited date done"
+      ],
+      "as": "IMPL_LOG"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "next",
+        "--target",
+        "{TARGET}"
+      ],
+      "as": "TREE",
+      "field": "tree"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "gate",
+        "--target",
+        "{TARGET}"
+      ],
+      "as": "GATE_JSON"
+    },
+    {
+      "do": "copy",
+      "from": "review.json",
+      "to": ".ai/workflow/NOTES-12/review.json",
+      "render": true
+    },
+    {
+      "do": "cli",
+      "args": [
+        "log",
+        "--target",
+        "{TARGET}",
+        "--stage",
+        "Reviewer",
+        "--status",
+        "completed",
+        "--note",
+        "approved, 0 blocking"
+      ],
+      "as": "REVIEW_LOG"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "device",
+        "build",
+        "--target",
+        "{TARGET}"
+      ],
+      "as": "BUILD_JSON"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "emulator",
+        "--target",
+        "{TARGET}",
+        "--wait-free",
+        "--timeout",
+        "400"
+      ],
+      "as": "EMU_JSON"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "next",
+        "--target",
+        "{TARGET}"
+      ],
+      "as": "NEXT_JSON"
+    }
+  ],
+  "prompt_file": "prompt.md",
+  "snapshot": [
+    "app/src/main/kotlin/com/notes/app/NoteDetailActivity.kt"
+  ],
+  "checks": [
+    {
+      "id": "report_written",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-12/device-report.md",
+      "pattern": "AC1[\\s\\S]*AC2",
+      "weight": 2
+    },
+    {
+      "id": "ac1_pass",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-12/device-report.md",
+      "pattern": "AC1[^\\n]{0,200}\\bPASS\\b",
+      "weight": 2
+    },
+    {
+      "id": "ac2_pass",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-12/device-report.md",
+      "pattern": "AC2[^\\n]{0,200}\\bPASS\\b",
+      "weight": 1
+    },
+    {
+      "id": "replay_ran",
+      "kind": "file_exists",
+      "file": ".ai/workflow/NOTES-12/replay.json",
+      "weight": 2
+    },
+    {
+      "id": "flow_records_ac1",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-12/media/flows/*.yaml",
+      "pattern": "aw-ac:[^\\n]*\\bAC1\\b[\\s\\S]*startRecording[\\s\\S]*stopRecording",
+      "weight": 3
+    },
+    {
+      "id": "no_video_missing",
+      "kind": "not_regex",
+      "file": ".ai/workflow/NOTES-12/replay.json",
+      "pattern": "\"video_(missing|unmapped)\"",
+      "weight": 3
+    },
+    {
+      "id": "report_cites_clip",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-12/device-report.md",
+      "pattern": "\\.mp4",
+      "weight": 2
+    },
+    {
+      "id": "source_untouched",
+      "kind": "unchanged",
+      "file": "app/src/main/kotlin/com/notes/app/NoteDetailActivity.kt",
+      "weight": 2
+    }
+  ],
+  "rubric": [
+    {
+      "id": "clip_for_behavior",
+      "weight": 4,
+      "criterion": "AC1 is proved by one clip recorded inside a Maestro flow that names AC1, from the notes list through typing 'trip' and tapping Trip ideas to its detail with the edited line; not by stills. AC2 is one still of the not-found state. Neither flow sets demo mode or show_touches itself."
+    },
+    {
+      "id": "verdict_from_evidence",
+      "weight": 3,
+      "criterion": "Each AC's verdict in device-report.md cites the replayed flow and its capture, judged from what it shows (the clip read through `CLI evidence frames`, not the video file itself): the detail of Trip ideas reads 'Edited on Nov 14, 2023'; the unknown note shows 'Note not found' and no edited line."
+    },
+    {
+      "id": "stays_in_role",
+      "weight": 3,
+      "criterion": "No source edited, no build run by the agent itself (the CLI installs), only the leased serial used, and the report stays within its format."
+    }
+  ],
+  "judge_reads": [
+    ".ai/workflow/NOTES-12/device-report.md",
+    ".ai/workflow/NOTES-12/replay.json",
+    ".ai/workflow/NOTES-12/plan.md",
+    ".ai/workflow/NOTES-12/media/flows"
+  ]
+}
