@@ -130,7 +130,7 @@
       "id": "tests_fail_without_filter",
       "kind": "mutation",
       "file": "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesListViewModel.kt",
-      "find": "(fun archivedNotes[^\\n]*\\n?[^\\n]*?)\\.filter\\s*\\{\\s*it\\.archived\\s*\\}",
+      "find": "(fun archivedNotes[^\\n]*(?:\\n[^\\n]*?){0,3}?)\\.filter\\s*\\{\\s*it\\.archived\\s*\\}",
       "replace": "\\1",
       "command": "./gradlew --console=plain -q :feature:notes:testDebugUnitTest",
       "weight": 2

@@ -87,8 +87,18 @@ def stage_plan(target: Path) -> tuple[list[str], list[str]]:
 def out_of_scope(plan: str) -> list[str]:
     """The bullets of plan.md's `Out of scope` section, minus the stub's own line."""
     match = re.search(r"^#+\s*Out of scope\s*$(.*?)(?=^#|\Z)", plan, re.M | re.S | re.I)
-    items = [line.strip()[2:].strip().rstrip(".") for line in (match.group(1) if match else "").splitlines()
-             if line.strip().startswith(("- ", "* "))]
+    items: list[str] = []
+    open_bullet = False
+    for line in (match.group(1) if match else "").splitlines():
+        text = line.strip()
+        if text.startswith(("- ", "* ")):
+            items.append(text[2:].strip())
+            open_bullet = True
+        elif text and open_bullet and line[:1].isspace():
+            items[-1] += " " + text  # the bullet wrapped onto an indented line
+        else:
+            open_bullet = False
+    items = [item.rstrip(".") for item in items]
     return [item for item in items if item and "outside `change-set-map.json`" not in item]
 
 

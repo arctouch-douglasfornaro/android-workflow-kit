@@ -119,14 +119,16 @@ and data a fake can give: a tap expands a section, typing enables a button, Save
 a swipe reveals an action, a toggle changes a label. Never `render` or `interaction` for navigation to
 another screen or Activity, the back stack, IME behavior, dialogs or sheets in their own window,
 animation timing, rotation, process death, permissions, the real network, ads, WebView or events:
-those are `device` (or `both`). A logic AC a unit test proves stays `unit`. `CLI next` picks device or
+those are `device` (or `both`). A logic AC a unit test proves stays `unit`. `both` = a unit test plus
+the device, never a render: the look of one state stays `render` even when you also want it on the device. `CLI next` picks device or
 renders from these by code; with no render probe in the module it is the device anyway.
 `--evidence "e1|e2"`: how the device shows each AC, in the same order, `video | still | events | none`.
 `video` for anything that happens over time: a tap and its result, navigation, a dialog or sheet
 opening, scrolling, typing, loading, an error and its retry, an animation, rotation, a permission.
 `still` only for the look of one state reached without interaction worth showing (a label, a color,
 an icon, a layout). `events` for what cannot be seen (analytics, a log line, audio). `none` for an AC a
-unit test, a render or an interaction proves. On doubt between video and still, `video`: a reviewer understands a
+unit test or a render proves. An `interaction` AC keeps `video`: the device records it when no render
+probe passed in its module. On doubt between video and still, `video`: a reviewer understands a
 behavior from a clip, not from two stills. `update-spec` answers `evidence_warnings` for a behavior AC
 marked `still`: change it to `video` unless the AC really is one static state.
 A performance ticket (jank, scroll, slow screen, startup, memory, recomposition): each performance AC
@@ -217,4 +219,7 @@ a file. A plan that needs more is a `full`-level change: say so in the return in
 
 ## Never
 
-Edit source, run Gradle, invent criteria, widen scope, or re-scan the whole repo.
+Edit source, run Gradle, invent criteria, widen scope, or re-scan the whole repo. Never run a command
+from the `also` list of the `CLI next` answer (`render probe`, `prebuild`, `emulator`): those are the
+orchestrator's, already running in the background; a probe you run yourself can record a module as
+unusable for the whole run.

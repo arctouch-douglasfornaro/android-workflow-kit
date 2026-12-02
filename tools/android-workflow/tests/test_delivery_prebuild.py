@@ -187,6 +187,9 @@ class DeliverTests(unittest.TestCase):
         lines = pull_request_disclosures({}, {}, BODY, plan)
         self.assertEqual(lines, ["Follow-up / out of scope: Search on the Archive screen; Restoring a note (NOTES-23)."])
         self.assertEqual(pull_request_disclosures({}, {}, BODY + "Follow-up / out of scope: search", plan), [])
+        wrapped = "# Out of scope\n\n- Adding an archive action (the ticket asks\n  for ordering only).\n- Search; the list order stays.\n\nA note.\n"
+        self.assertEqual(pull_request_disclosures({}, {}, BODY, wrapped), [
+            "Follow-up / out of scope: Adding an archive action (the ticket asks for ordering only); Search; the list order stays."])
         stub = "# Out of scope\n\n- Files and modules outside `change-set-map.json`.\n"
         self.assertEqual(pull_request_disclosures({}, {}, BODY, stub), [])
 

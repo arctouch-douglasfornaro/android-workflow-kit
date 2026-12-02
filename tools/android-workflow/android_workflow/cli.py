@@ -4518,7 +4518,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                                               "unit | render | interaction | device | both")
     spec_parser.add_argument("--evidence", help="one capture per AC, in --acceptance order, separated by |: "
                                                 "video (behavior over time, the default on doubt) | still (the look of "
-                                                "one state) | events (nothing to see) | none (unit, render or interaction proof)")
+                                                "one state) | events (nothing to see) | none (unit or render proof; an interaction AC keeps video)")
     list_parser = subparsers.add_parser("list")
     list_parser.add_argument("--target", required=True, type=Path)
     cleanup_parser = subparsers.add_parser(
