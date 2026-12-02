@@ -16,7 +16,10 @@ class AndroidApplicationConventionPlugin : Plugin<Project> {
                 defaultConfig {
                     applicationId = "com.notes.app"
                     minSdk = 26
-                    targetSdk = 36
+                    // 34, not 36: API 35+ forces edge-to-edge on apps that target 35+, and the screens draw
+                    // no insets, so on an API 37 emulator NoteDetailActivity sat under the action bar and
+                    // Maestro saw none of its nodes. Raising it needs inset handling in every screen first.
+                    targetSdk = 34
                 }
                 buildTypes {
                     getByName("debug") {
