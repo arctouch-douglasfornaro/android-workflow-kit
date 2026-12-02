@@ -9,9 +9,11 @@ the same device first (`prefer`). `claim` is the one entry point:
 * a ready device nobody leases (an emulator the developer or another run opened, a phone) → leased;
 * else, below `device.max_emulators` (default: one per 12 GB of memory, 2 to 4) emulators the workflow started → one more, started
   for this run and leased to it while it boots (the first AVD in `rank_avds` order that is not running
-  and did not fail to boot lately: `device.avd` names, then phones, tablets, TV/Wear; else the first
-  again with `-read-only`, once
-  its first copy has booted: two copies of one AVD never boot at once);
+  and did not fail to boot lately: `device.avd` names, then phones, tablets, TV/Wear; else a second
+  copy of the first, once its first copy has booted: two copies of one AVD never boot at once). Every
+  emulator the workflow starts runs `-read-only` (the AVD's disk is read, a run's changes are dropped at
+  exit), because the emulator allows a second copy only when every copy is: an AVD running writable
+  (opened in Android Studio) never gets one;
 * a leased emulator that is gone, or still not booted `device.boot_stall_seconds` (360) after it
   started, is `failed`: closed (when the workflow started it), its lease released, its AVD avoided for
   a while;
@@ -48,6 +50,7 @@ LEGACY_NAMES = ("emulator.json", "emulators-extra.json")
 DEFAULT_BOOT_TIMEOUT = 300.0
 DEFAULT_FREE_TIMEOUT = 1800.0
 DEFAULT_MAX_EMULATORS = 2
+READ_ONLY = "-read-only"
 MAX_AUTO_EMULATORS = 4
 DEFAULT_BOOT_STALL = 360.0  # an emulator not booted this long after it started is stuck: given up
 FAILED_AVD_SECONDS = 1800.0  # an AVD that failed to boot is not the first choice for this long
@@ -462,7 +465,12 @@ def _pick_avd(target: Path, adb: str, emulator: str, avd: str | None) -> tuple[s
         return None, False, []
     pool = _read_pool()
     listed = [item["serial"] for item in devices(adb)]
-    running = _running_avds(adb, listed) | {str(item.get("avd")) for item in pool}
+    ours = {str(item.get("serial")) for item in pool}
+    # The emulator refuses a second copy of an AVD unless every copy runs -read-only: one the developer
+    # opened, or a pool emulator from before the pool started them -read-only, is writable.
+    writable = _running_avds(adb, [serial for serial in listed if serial not in ours]) \
+        | {str(item.get("avd")) for item in pool if READ_ONLY not in (item.get("command") or [])}
+    running = writable | {str(item.get("avd")) for item in pool}
     booting = {str(item.get("avd")) for item in pool if not _booted(adb, str(item["serial"]))}
     failed = _failures()
     warnings = []
@@ -470,6 +478,9 @@ def _pick_avd(target: Path, adb: str, emulator: str, avd: str | None) -> tuple[s
         # Asked for by name (`--avd`): that AVD or nothing, never another one in its place.
         if avd not in running:
             return avd, False, warnings
+        if avd in writable:
+            return None, False, [f"{avd} runs writable (opened outside the workflow, or before its emulators ran "
+                                 "-read-only): no second copy of it can start"]
         if avd in booting:
             return None, False, [f"{avd} is still booting: a second copy starts -read-only once it has booted"]
         return avd, True, [*warnings, f"{avd} is already running: starting a -read-only copy of it"]
@@ -487,8 +498,12 @@ def _pick_avd(target: Path, adb: str, emulator: str, avd: str | None) -> tuple[s
             why = "failed to boot lately" if first in failed else "is already running"
             warnings.append(f"device.avd {first!r} {why}: using {chosen!r} instead")
         return chosen, False, warnings
-    again = [name for name in ranked if name not in booting]
+    copyable = [name for name in ranked if name not in writable]
+    again = [name for name in copyable if name not in booting]
     if not again:
+        if not copyable:
+            return None, False, ["every AVD runs writable (opened outside the workflow, or before its emulators "
+                                 "ran -read-only): no second copy can start"]
         names = sorted(booting & set(avds))
         return None, False, [f"{', '.join(names)} is still booting: a second copy starts -read-only once it has booted"]
     chosen = next((name for name in again if name not in failed), again[0])
@@ -520,9 +535,9 @@ def _launch(target: Path, run: Path | None, avd: str | None = None, headless: bo
         headless = bool(_overrides(target).get("emulator_headless"))
     log = state_home() / f"emulator-{port}.log"
     log.parent.mkdir(parents=True, exist_ok=True)
-    command = [emulator, "-avd", chosen, "-port", str(port), "-no-snapshot-save", "-no-boot-anim"]
-    if read_only:
-        command.append("-read-only")
+    # Always -read-only: the AVD's disk (an account logged in before) is read, nothing a run changes is
+    # kept, and a second copy of the AVD can run beside it (a replay's twin, `shard.py`).
+    command = [emulator, "-avd", chosen, "-port", str(port), "-no-snapshot-save", "-no-boot-anim", READ_ONLY]
     if headless:
         command.append("-no-window")
     with log.open("w", encoding="utf-8") as handle:

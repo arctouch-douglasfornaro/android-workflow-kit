@@ -755,13 +755,14 @@ def _case_start(case: Any) -> float | None:
 
 
 def _run_batch(batch: list[Path], maestro: str, serial: str, out: Path, target: Path, timeout: int,
-               phase: str = "after", record: bool = False) -> dict[str, tuple[int, str, float, dict[str, Any] | None, bool]]:
+               phase: str = "after", record: bool = False,
+               work_name: str = "") -> dict[str, tuple[int, str, float, dict[str, Any] | None, bool]]:
     """The first attempt of several Maestro flows in ONE `maestro test` call: Maestro's startup (10-15 s)
     is paid once instead of once per flow. Each flow's output moves to `out/<flow>/` as if it ran alone,
     with a `maestro.out` of its own; JUnit gives each flow's result. Returns {flow name: (exit code, log,
     seconds)} for the flows the call decided; a flow it did not (Maestro died or the call ran past the
     flows' summed timeouts) is left out, and runs alone."""
-    work = out / BATCH_DIR
+    work = out / (work_name or BATCH_DIR)  # a second device's call works in its own folder
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)
     report, console = work / "report.xml", work / "maestro.out"
@@ -853,6 +854,54 @@ def _run_batch(batch: list[Path], maestro: str, serial: str, out: Path, target: 
     return decided
 
 
+def _run_sharded(todo: list[Path], maestro: str, serial: str, out: Path, target: Path, timeout: int, phase: str,
+                 record: bool, device_config: dict[str, Any], base: Path | None, built: dict[str, Any] | None,
+                 last_seconds: dict[str, float]) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """The batch on the run's device, or split with a free twin emulator (`shard.py`) when it is long
+    enough: both halves at once, each in its own `maestro test` call. A half the twin could not run (its
+    install failed, Maestro died) is missing from the result, so those flows run alone afterwards."""
+    from android_workflow import shard
+
+    apk = base if base is not None else (Path(str(built["apk"])) if (built or {}).get("apk") else None)
+    twin = None
+    if shard.enabled(device_config) and len(todo) >= shard.min_flows(device_config) and apk is not None:
+        twin = shard.take(target, serial, run_dir(target))
+    if twin is None:
+        return _run_batch(todo, maestro, serial, out, target, timeout, phase, record), None
+    import threading
+
+    from android_workflow.video import DeviceLook, host_recording
+
+    mine, theirs = shard.split(todo, last_seconds)
+    found: dict[str, Any] = {}
+    info: dict[str, Any] = {"serial": twin, "flows": [flow.name for flow in theirs]}
+
+    def on_twin() -> None:
+        started = time.monotonic()
+        log = out / f"install-{twin}.log"
+        installed, detail = (install_base(_adb(target), twin, apk, log) if base is not None
+                             else install_apk(_adb(target), twin, apk, log))
+        info["install_seconds"] = round(time.monotonic() - started, 1)
+        if not installed:
+            info["install_failed"] = detail
+            return
+        with DeviceLook(twin, device_config):
+            found.update(_run_batch(theirs, maestro, twin, out, target, timeout, phase,
+                                    host_recording(twin, device_config), work_name=f"{BATCH_DIR}-{twin}"))
+        info["seconds"] = round(time.monotonic() - started, 1)
+
+    worker = threading.Thread(target=on_twin, name=f"shard-{twin}", daemon=True)
+    try:
+        worker.start()
+        started = time.monotonic()
+        decided = _run_batch(mine, maestro, serial, out, target, timeout, phase, record)
+        info["main_seconds"] = round(time.monotonic() - started, 1)
+        worker.join(timeout * max(len(theirs), 1) + 600)
+    finally:
+        shard.give_back(run_dir(target), twin)
+    return {**decided, **found}, info
+
+
 def replay(target: Path, serial: str | None = None, phase: str = "after", install_base_apk: bool | None = None,
            lease_timeout: float = 1200.0, only: list[str] | None = None, fresh: bool = False,
            full: bool = False) -> dict[str, Any]:
@@ -893,6 +942,14 @@ def replay(target: Path, serial: str | None = None, phase: str = "after", instal
         if current.get("status") not in {"connected", "ready"}:
             return {"status": "no_device", "reason": current.get("reason") or current.get("status")}
         serial = str(current.get("serial"))
+    from android_workflow.cli import read_json as _read
+
+    _config = cache_dir(target) / "project-config.json"
+    from android_workflow import shard
+
+    # A long replay may run half its flows on a twin emulator: one starts booting now, during the build.
+    warmed = shard.warm(target, serial, run_dir(target), len([flow for flow in flows(target) if flow.suffix != ".sh"]),
+                        (_read(_config) if _config.is_file() else {}).get("device") or {})
     built: dict[str, Any] = {}
     if phase == "after":  # the build runs before the device is held: other runs keep using theirs meanwhile
         built = build_current(target)
@@ -912,7 +969,10 @@ def replay(target: Path, serial: str | None = None, phase: str = "after", instal
         device_config = (read_json(config_path) if config_path.is_file() else {}).get("device") or {}
         # Clean status bar and visible touches in every capture; what was set before comes back after.
         with DeviceLook(serial, device_config):
-            return _replay(target, serial, phase, install_base_apk, built, only=only, fresh=fresh, full=full)
+            result = _replay(target, serial, phase, install_base_apk, built, only=only, fresh=fresh, full=full)
+        if warmed:
+            result["shard_warmed"] = warmed.get("serial")
+        return result
 
 
 def _kept_results(saved: list[Path], earlier: dict[str, Any], phase: str, filed: Path, only: list[str] | None,
@@ -1057,9 +1117,13 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
                 and streak_of(flow, flow_digest(flow)) < STALE_FAILS]
         if len(todo) > 1:
             batch_started = time.monotonic()
-            batch = _run_batch(todo, maestro, serial, out, target, flow_timeout, phase, record)
+            last_seconds = {str(item.get("flow")): float(item.get("seconds") or 0)
+                            for item in previous.get("flows") or [] if isinstance(item, dict)}
+            batch, shard_info = _run_sharded(todo, maestro, serial, out, target, flow_timeout, phase, record,
+                                             device_config, base, built, last_seconds)
             batch_info = {"flows": [flow.name for flow in todo], "seconds": round(time.monotonic() - batch_started, 1),
-                          "alone": [flow.name for flow in todo if flow.name not in batch]}
+                          "alone": [flow.name for flow in todo if flow.name not in batch],
+                          **({"shard": shard_info} if shard_info else {})}
     results = []
     stopped: str | None = None
     device_errors = 0

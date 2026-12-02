@@ -860,7 +860,7 @@ class EmulatorTests(unittest.TestCase):
             emulator.stop(first, grace=10)
             emulator.stop(second, grace=10)
         self.assertEqual(args[:2], ["-avd", "Small_Phone"])
-        self.assertNotIn("-read-only", args)
+        self.assertIn("-read-only", args)  # every workflow emulator: a copy of it may start later
         self.assertTrue(any("Pixel_9" in item and "Small_Phone" in item for item in other["warnings"]))
 
     def test_an_emulator_stuck_booting_fails_is_closed_and_another_avd_starts(self) -> None:
@@ -1060,7 +1060,8 @@ class ExplicitAvdTests(unittest.TestCase):
 
         from android_workflow import emulator
 
-        pool = [{"avd": name, "serial": f"emulator-{index}"} for index, name in enumerate(running)]
+        pool = [{"avd": name, "serial": f"emulator-{index}", "command": ["emulator", "-read-only"]}
+                for index, name in enumerate(running)]
         with mock.patch.object(emulator, "list_avds", return_value=["Pixel_Tablet", "MF2380_api29"]), \
                 mock.patch.object(emulator, "_read_pool", return_value=pool), \
                 mock.patch.object(emulator, "devices", return_value=[]), \
@@ -1075,6 +1076,28 @@ class ExplicitAvdTests(unittest.TestCase):
         self.assertEqual(self.pick("Pixel_Tablet")[:2], ("Pixel_Tablet", False))
         self.assertEqual(self.pick("Pixel_Tablet", running=("Pixel_Tablet",))[:2], ("Pixel_Tablet", True))
         self.assertIsNone(self.pick("Pixel_Tablet", running=("Pixel_Tablet",), booting=("Pixel_Tablet",))[0])
+
+    def test_no_copy_of_an_avd_that_runs_writable(self) -> None:
+        from unittest import mock
+
+        from android_workflow import emulator
+
+        with mock.patch.object(emulator, "list_avds", return_value=["Pixel_Tablet", "MF2380_api29"]), \
+                mock.patch.object(emulator, "_read_pool", return_value=[
+                    {"avd": "MF2380_api29", "serial": "emulator-5556", "command": ["emulator"]}]), \
+                mock.patch.object(emulator, "devices", return_value=[{"serial": "emulator-5554", "state": "device"},
+                                                                     {"serial": "emulator-5556", "state": "device"}]), \
+                mock.patch.object(emulator, "_running_avds",
+                                  side_effect=lambda _adb, serials: {"Pixel_Tablet"} if "emulator-5554" in serials else set()), \
+                mock.patch.object(emulator, "_failures", return_value={}), \
+                mock.patch.object(emulator, "_overrides", return_value={}), \
+                mock.patch.object(emulator, "_booted", return_value=True):
+            named = emulator._pick_avd(Path("/app"), "adb", "emulator", "Pixel_Tablet")  # opened by the developer
+            pooled = emulator._pick_avd(Path("/app"), "adb", "emulator", "MF2380_api29")  # a pool one from before
+            either = emulator._pick_avd(Path("/app"), "adb", "emulator", None)
+        for chosen, _, warnings in (named, pooled, either):
+            self.assertIsNone(chosen)
+            self.assertIn("writable", warnings[0])
 
 
 class AvdRankTests(unittest.TestCase):
@@ -1101,9 +1124,12 @@ class AvdRankTests(unittest.TestCase):
         overrides = {} if preferred is None else {"avd": preferred}
         with mock.patch.dict("os.environ", {"ANDROID_AVD_HOME": str(self.home(folder, self.AVDS))}), \
                 mock.patch.object(emulator, "list_avds", return_value=list(self.AVDS)), \
-                mock.patch.object(emulator, "_read_pool", return_value=[]), \
+                mock.patch.object(emulator, "_read_pool", return_value=[
+                    {"avd": name, "serial": f"emulator-{5554 + 2 * index}", "command": ["emulator", "-read-only"]}
+                    for index, name in enumerate(running)]), \
                 mock.patch.object(emulator, "devices", return_value=[]), \
-                mock.patch.object(emulator, "_running_avds", return_value=set(running)), \
+                mock.patch.object(emulator, "_running_avds", return_value=set()), \
+                mock.patch.object(emulator, "_booted", return_value=True), \
                 mock.patch.object(emulator, "_failures", return_value={name: 1.0 for name in failed}), \
                 mock.patch.object(emulator, "_overrides", return_value=overrides):
             return emulator._pick_avd(Path("/app"), "adb", "emulator", None)
