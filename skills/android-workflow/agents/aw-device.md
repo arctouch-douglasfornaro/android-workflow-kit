@@ -67,10 +67,16 @@ Flows live in `RUN/media/flows/`, one per behavior in the plan's recipe (`<surfa
 - **No fixed pauses**, in yaml or scripts: wait on something visible (`extendedWaitUntil`,
   `assertVisible`, `waitForAnimationToEnd`) or poll with a cap.
 - **Shared navigation in `_nav.yaml`** (`runFlow: _nav.yaml`; `_*` files never run alone), with the
-  recipe's selectors (text / test tag / id, never coordinates). When the recipe has a deep link, start
-  the flow from it (`openLink`) instead of tapping through screens, once the app's first screen is up:
-  an `openLink` right after `launchApp` is refused (the link's screen may not be drawn when it is
-  captured), so wait on that screen (`extendedWaitUntil`) in between.
+  recipe's selectors (text / test tag / id, never coordinates). A screen with a deep link in the
+  feature map is reached by that link (`openLink`), never by tapping through screens: `launchApp`, a
+  wait on the app's first screen (an `openLink` right after `launchApp` is refused, since the link's
+  screen may not be drawn when it is captured), `openLink`, a wait on the screen. `CLI device scaffold`
+  writes `_nav.yaml` that way, and `CLI device replay` rewrites a flow that taps its way to a linked
+  screen (`replay.json` → `deep_links`, a `# aw-deep-link` line in the flow); keep the rewrite. When an
+  AC is the navigation itself (tapping the row opens the screen), put `# aw-taps: <the AC>` in that
+  flow and the CLI keeps its taps. An
+  entry with `rewritten: false` (an `https://` link, a `{placeholder}`) stays on taps: say why under
+  Anomalies only if the taps fail.
 - **Every flow starts from its own `launchApp`**: the replay runs all `.yaml` flows in one `maestro
   test` call, so a flow never relies on where the previous one left the app. Feature-flag pins go in the
   launch (`launchApp: {stopApp: true, arguments: {<device.pins_extra>: '<json>'}}`), not in a `.sh`.

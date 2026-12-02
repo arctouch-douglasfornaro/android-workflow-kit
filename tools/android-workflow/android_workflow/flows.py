@@ -87,6 +87,16 @@ NAV = """appId: {app_id}
 #       id: "..."
 #     timeout: 30000
 {steps}"""
+NAV_LINK = """appId: {app_id}
+---
+# Shared navigation to the changed screen. Every flow starts with `- runFlow: _nav.yaml`.
+# The feature map links "{surface}" to {link}: the flow opens it instead of tapping through screens
+# (`CLI device replay` rewrites a flow that taps its way to a linked screen).
+- launchApp{launch}
+# Wait on the app's first screen before opening the link: the replay refuses a link opened the moment the
+# app starts, since the link's screen may not be drawn yet when the flow captures it.
+{first_screen}- openLink: "{link}"
+{arrival}"""
 PINS_LAUNCH = """:
     stopApp: true
     # Feature-flag pins go in the launch, so the flow still runs in the replay's single maestro call:
@@ -191,6 +201,16 @@ def _wants_clips(agent_dir: Path) -> bool:
         return True  # on doubt, a clip
 
 
+def _linked_surface(target: Path, lines: list[str]) -> dict[str, Any] | None:
+    from android_workflow.cli import feature_map_home
+    from android_workflow.deep_links import for_plan
+
+    try:
+        return for_plan(lines, feature_map_home(target)) if lines else None
+    except OSError:
+        return None
+
+
 def scaffold(target: Path, config: dict[str, Any] | None = None) -> dict[str, Any]:
     """Write flow templates from the plan's navigation recipe; never overwrite a flow that exists."""
     agent_dir = run_dir(target)
@@ -220,9 +240,25 @@ def scaffold(target: Path, config: dict[str, Any] | None = None) -> dict[str, An
 
     steps = [line.strip() for line in lines[1:] if line.strip()]
     extra = ((config or {}).get("device") or {}).get("pins_extra")
-    put("_nav.yaml", NAV.format(app_id=app_id, launch=PINS_LAUNCH.format(extra=extra) if extra else "",
-                                steps="".join(f"# TODO {step}\n" for step in steps)
-                                or "# TODO: no navigation recipe in plan.md; derive it from the NavHost/intent code\n"))
+    launch = PINS_LAUNCH.format(extra=extra) if extra else ""
+    linked = _linked_surface(target, lines)
+    if linked and linked["rewritable"]:
+        arrival = (f"- extendedWaitUntil:\n    visible:\n      id: \"{linked['selectors'][0]}\"\n    timeout: 15000\n"
+                   if linked["selectors"] else "# TODO: wait on the linked screen (extendedWaitUntil on its test tag)\n")
+        first_screen = (f"- extendedWaitUntil:\n    visible:\n      id: \"{linked['first_screen']}\"\n    timeout: 30000\n"
+                        if linked.get("first_screen") else
+                        "# TODO: no first screen in the feature map: wait on one before the link\n"
+                        "# - extendedWaitUntil:\n#     visible:\n#       id: \"...\"\n#     timeout: 30000\n")
+        put("_nav.yaml", NAV_LINK.format(app_id=app_id, launch=launch, surface=linked["surface"],
+                                         link=linked["link"], arrival=arrival, first_screen=first_screen))
+    else:
+        why = "a placeholder to fill" if linked and re.search(r"[{}<>]", linked["link"]) \
+            else "an http(s) link may open the browser"
+        note = (f"# The feature map links \"{linked['surface']}\" to {linked['link']}, but the CLI does not open it "
+                f"for you ({why}).\n" if linked else "")
+        put("_nav.yaml", NAV.format(app_id=app_id, launch=launch,
+                                    steps=note + ("".join(f"# TODO {step}\n" for step in steps)
+                                    or "# TODO: no navigation recipe in plan.md; derive it from the NavHost/intent code\n")))
     perf = _perf_ticket(agent_dir)
     events = _event_ticket(agent_dir)
     source = ((config or {}).get("device") or {}).get("event_log_source")

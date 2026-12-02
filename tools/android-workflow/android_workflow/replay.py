@@ -948,10 +948,15 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
     from android_workflow.evidence import compare, ingest
 
     agent_dir = run_dir(target)
-    saved = flows(target)
     maestro = maestro_path()
     if not maestro:
         return {"status": "no_maestro", "next": "install Maestro (device-driving §9), then replay again"}
+    from android_workflow.cli import feature_map_home
+    from android_workflow.deep_links import prefer
+
+    # A flow that taps its way to a screen the feature map links to starts from the link instead.
+    deep_links = prefer(media_dir(target) / "flows", feature_map_home(target))
+    saved = flows(target)
     config_path = cache_dir(target) / "project-config.json"
     config = read_json(config_path) if config_path.is_file() else {}
     device_config = config.get("device") or {}
@@ -1196,6 +1201,7 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
         "flows": results, **{key: value for key, value in named.items() if value},
         **({"subset": {"first": first, "stopped": stopped}} if subset else {}),
         **({"batch": batch_info} if batch_info else {}),
+        **({"deep_links": deep_links} if deep_links else {}),
         **({"tree": tree} if tree else {}),
         "identical_to_before": identical, "missing_from_after" if phase == "after" else "missing": missing,
         "build_seconds": build_seconds, "install_seconds": install_seconds, "flows_seconds": flows_seconds,

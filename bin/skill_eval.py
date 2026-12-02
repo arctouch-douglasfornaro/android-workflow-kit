@@ -280,7 +280,14 @@ def run_check(check: dict[str, Any], run: dict[str, Any]) -> tuple[bool, str]:
         return not path.exists(), str(path.relative_to(workdir))
     if kind in ("regex", "not_regex"):
         if "*" in check["file"]:  # a glob: every matching file, e.g. the flows an agent named itself
-            text = "\n".join(item.read_text(encoding="utf-8", errors="replace") for item in sorted(workdir.glob(check["file"])))
+            files = sorted(workdir.glob(check["file"]))
+            if kind == "not_regex":  # "never X" holds in each file: two files joined would match across them
+                for item in files:
+                    found = re.search(check["pattern"], item.read_text(encoding="utf-8", errors="replace"), re.M | re.I)
+                    if found:
+                        return False, f"{item.name}: {found.group(0)[:70]}"
+                return True, "no match"
+            text = "\n".join(item.read_text(encoding="utf-8", errors="replace") for item in files)
         else:
             text = path.read_text(encoding="utf-8") if path.is_file() else ""
         found = re.search(check["pattern"], text, re.M | re.I)
