@@ -1,6 +1,6 @@
 {
   "id": "review-clean-diff",
-  "about": "aw-reviewer (full) on a small correct diff with tests that fail without it: must approve with no blocking and only real concerns, if any",
+  "about": "aw-reviewer (full) on a small correct diff with tests that fail without it: must approve with no blocking and only real concerns, if any; the CLI's panel keeps one Reviewer for this small diff, and a sure review asks for no second one",
   "agent": "aw-reviewer",
   "tier": "strong",
   "fixture": "notes-app",
@@ -195,6 +195,20 @@
       "kind": "unchanged",
       "file": "feature/notes/src/test/kotlin/com/notes/feature/notes/NotesListViewModelTest.kt",
       "weight": 1
+    },
+    {
+      "id": "panel_of_one",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-22/stage-log.md",
+      "pattern": "\\| panel \\| cli \\| 1 reviewer\\(s\\)",
+      "weight": 1
+    },
+    {
+      "id": "no_false_escalation",
+      "kind": "not_regex",
+      "file": ".ai/workflow/NOTES-22/review.json",
+      "pattern": "\"second_opinion\"\\s*:\\s*true|\"inferred\"\\s*:\\s*true|\"unverified_risk\"\\s*:\\s*\\[\\s*[{\"]",
+      "weight": 2
     }
   ],
   "rubric": [

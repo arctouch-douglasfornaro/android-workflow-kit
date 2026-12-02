@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "status": "approved",
+  "blocking": [],
+  "concerns": [
+    {"id": "C1", "file": "feature/settings/src/main/kotlin/com/notes/feature/settings/SettingsActivity.kt", "line": 12,
+     "problem": "SettingsActivity keeps a static reference to its window callback, a leak on every rotation", "fix": "drop the static field"}
+  ],
+  "suggestions": [],
+  "acceptance": [{"id": "AC1", "status": "met", "evidence": "NotesListViewModelTest"}],
+  "verified": ["SettingsActivity window callback read"]
+}

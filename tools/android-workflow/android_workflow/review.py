@@ -527,6 +527,88 @@ def reviewer_tier(target: Path, base: str, head: str, files: list[str], small_li
     return {"tier": tier, "reason": reason, "lines": lines, "risk": risk[:8]}
 
 
+def _panel_focus() -> str:
+    from android_workflow.panel import FOCUS
+
+    return FOCUS["first"]
+
+
+def _second_entry(context: dict[str, Any], ticket_read: list[str], reason: str, escalated: bool,
+                  unverified: list[str] | None = None) -> dict[str, Any]:
+    """The second Reviewer's `run` entry: the diff, the claims and the ticket, never the first review."""
+    from android_workflow.panel import second_spawn
+
+    return {**second_spawn(reason, escalated, unverified), "mode": "pr", "stage": None,
+            "read": [f"RUN/{CONTEXT_FILE}", f"RUN/{SPEC_FILE}", *ticket_read,
+                     *[item["diff"] for item in context.get("copies") or []]]}
+
+
+def _current_panel(context: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]:
+    panel = state.get("panel") or {}
+    return panel if panel.get("head") == context.get("head") else {}
+
+
+def _panel_choice(target: Path, agent_dir: Path, context: dict[str, Any], state: dict[str, Any],
+                  record: bool) -> dict[str, Any] | None:
+    """A full review's panel (1 or 2 Reviewers) for this head, decided once from the diff (`panel.decide`)."""
+    if _current_panel(context, state) or not context.get("base") or not context.get("head"):
+        return None
+    from android_workflow import panel
+
+    decision = panel.decide(target, context["base"], context["head"], copies=len(context.get("copies") or []))
+    if record:
+        state["panel"] = {"head": context["head"], "size": decision["size"], "reason": decision["reason"],
+                          "score": decision["score"], "signals": decision["signals"], "mode": decision["mode"],
+                          "second": "started" if decision["size"] == 2 else None}
+        _write(agent_dir / STATE_FILE, state)
+        _log_panel(target, f"{decision['size']} reviewer(s): {decision['reason']}")
+    return decision
+
+
+def _log_panel(target: Path, note: str) -> None:
+    from android_workflow.cli import append_stage_log, run_dir
+
+    append_stage_log(run_dir(target), "T6", "panel", "cli", note)
+
+
+def _panel_step(target: Path, agent_dir: Path, context: dict[str, Any], state: dict[str, Any],
+                ticket_read: list[str], delta: bool, record: bool) -> dict[str, Any] | str | None:
+    """Once the first review is in: "waiting" for the second Reviewer, its `run` entry (escalation), or None
+    (nothing to do, or its review was just merged into review.json)."""
+    from android_workflow import panel as rules
+
+    panel = _current_panel(context, state)
+    if not panel:
+        return None
+    if panel.get("second") == "started":
+        if not (agent_dir / rules.SECOND_FILE).is_file():
+            return "waiting"
+        if not record:
+            return None
+        merged = rules.merge_files(agent_dir, {k: v for k, v in panel.items() if k not in {"second", "head"}})
+        if merged is None:
+            return {**_second_entry(context, ticket_read, f"RUN/{rules.SECOND_FILE} is not valid JSON", False),
+                    "resume": True}
+        panel["second"] = "merged"
+        _write(agent_dir / STATE_FILE, state)
+        _log_panel(target, rules.summary(merged))
+        return None
+    if panel.get("size") == 1 and not panel.get("checked") and not delta:
+        reason = rules.escalation(_review_json(agent_dir), str(panel.get("mode") or "auto"))
+        if not record:
+            return _second_entry(context, ticket_read, reason, True) if reason else None
+        panel["checked"] = True
+        if reason:
+            panel.update({"second": "started", "escalated": reason})
+            _log_panel(target, f"second reviewer: {reason}")
+        _write(agent_dir / STATE_FILE, state)
+        if reason:
+            unverified = [str(item.get("area") if isinstance(item, dict) else item)
+                          for item in _review_json(agent_dir).get("unverified_risk") or []]
+            return _second_entry(context, ticket_read, reason, True, unverified or None)
+    return None
+
+
 SOURCE_SUFFIXES = (".kt", ".java", ".kts")
 COPY_MIN_SIMILARITY = 0.5
 
@@ -1234,8 +1316,12 @@ def _decide(target: Path, record: bool, no_device: bool) -> dict[str, Any]:
             _log_started(target, "Reviewer", "PR review" + (" (delta)" if delta else ""), record)
             # A delta, or a small first-round diff with no risky area, is reviewed on the standard tier.
             small = (context.get("reviewer") or {}).get("tier") == "standard" and not state.get("device_forced")
+            panel = None if delta else _panel_choice(target, agent_dir, context, state, record)
+            if panel and panel["size"] == 2:
+                run.append(_second_entry(context, ticket_read, panel["reason"], escalated=False))
             run.append({"agent": "aw-reviewer", "mode": "pr-delta" if delta else "pr", "stage": "Reviewer",
-                        **({"tier": "standard"} if delta or small else {}),
+                        **({"focus": _panel_focus()} if panel and panel["size"] == 2 else {}),
+                        **({"tier": "standard"} if delta or (small and not (panel and panel["size"] == 2)) else {}),
                         "read": [f"RUN/{CONTEXT_FILE}", f"RUN/{SPEC_FILE}", *ticket_read,
                                  *[item["diff"] for item in context.get("copies") or []]]
                                 + ([f"RUN/{DELTA_FILE}"] if delta else [])
@@ -1244,6 +1330,12 @@ def _decide(target: Path, record: bool, no_device: bool) -> dict[str, Any]:
                                    if delta and state.get("previous_head")
                                    and (agent_dir / f"review.json.{state['previous_head']}").is_file()
                                    and (agent_dir / f"{SPEC_FILE}.{state['previous_head']}").is_file() else [])})
+    if reviewer == "completed" and not lost and (agent_dir / "review.json").is_file():
+        second = _panel_step(target, agent_dir, context, state, ticket_read, delta, record)
+        if second == "waiting":
+            waiting.append("aw-reviewer (second)")
+        elif second:
+            run.append(second)
     media = [item for item in context.get("media") or [] if item.get("status") == "downloaded"]
     skip_media = media_not_needed(context, spec, state) if media else None
     if skip_media and state.get("media_skipped") != skip_media and record:
@@ -1508,7 +1600,9 @@ def _findings(agent_dir: Path) -> list[dict[str, Any]]:
                           "path": path, "line": line, "problem": str(item.get("problem") or item.get("text") or ""),
                           "fix": str(item.get("fix") or ""), "source": "review", "security": bool(item.get("security")),
                           "suggestion": item.get("suggestion") if isinstance(item.get("suggestion"), dict) else None,
-                          "thread": str(item.get("thread") or "") or None})
+                          "thread": str(item.get("thread") or "") or None,
+                          # Both Reviewers of a panel raised it on their own (`panel.merge`): it weighs on the verdict.
+                          "confirmed": item.get("raised_by") == 2})
     deferred = follow_up_ids(agent_dir)
 
     def capped(item: dict[str, Any]) -> str:
@@ -1646,7 +1740,8 @@ def verdict(findings: list[dict[str, Any]], device: str | None, acceptance: list
     """The event, by rule: approve with comments unless the PR itself introduces a blocker. Changes are
     requested only for a blocking finding, a device FAIL, or an unmet AC the PR claims (never a
     PR-template item, never a failure the base has too); an AC waiting for an answer comments; concerns
-    comment unless `approve_with_concerns`; nits never change it. CI never changes it: its state is in the
+    comment unless `approve_with_concerns` (a concern both Reviewers of a panel raised always comments); nits
+    never change it. CI never changes it: its state is in the
     body. A BLOCKED or PARTIAL device, or an unproven claim, does not hold the approval: the body says what
     could not be verified, and `unchecked` keeps such a draft for the developer's OK.
     `max_event` caps what the CLI picks by itself (`edit --event` still goes higher)."""
@@ -1665,8 +1760,12 @@ def verdict(findings: list[dict[str, Any]], device: str | None, acceptance: list
     if event == "APPROVE":
         concerns = [f for f in findings if f["severity"] == "concern"]
         waiting = [a for a in claimed if a.get("status") == "open"]
+        confirmed = [f for f in concerns if f.get("confirmed")]
         if concerns and not approve_with_concerns:
             reasons.append(f"{len(concerns)} concern(s)")
+        elif confirmed:
+            # Two Reviewers found it independently: no approval by itself, whatever `approve_with_concerns` says.
+            reasons.append(f"{len(confirmed)} concern(s) both reviewers raised")
         if waiting:
             reasons.append(f"{len(waiting)} acceptance criterion/criteria waiting for an answer")
         if reasons:

@@ -75,6 +75,21 @@ device APK build never build in the same checkout at once.
   `NavHost`, deep links), the manifest, Gradle/build logic, preferences/DataStore, `GlobalScope`,
   `runBlocking`, `CancellationException`, or a payment/auth word in a path. Otherwise strong.
   `pr-context.json` → `reviewer` keeps the tier and why.
+- **Review panel** (`panel.py`, both workflows; the first full review only, never a delta): a risk score
+  from the diff alone picks one Reviewer or two. Points: size (150+ lines 1, 400+ lines 2; 12+ files 1),
+  each risky area 2 (manifest, navigation, build, persistence, DI, serialization, coroutine scope,
+  auth/payment; at most 4), 3+ modules 1, subtle patterns in added lines (flows, Compose effects,
+  lifecycle, threads; 1 each, at most 2), copied files of a refactor 1, a public declaration changed or
+  removed 1. At `review.panel_threshold` (4) or more → two Reviewers in parallel, the first on acceptance,
+  runtime, concurrency and errors, the second on lifecycle, Compose, architecture and tests; neither sees
+  the other's work. A lone first review calls a second Reviewer when it sets `second_opinion: true`, marks
+  a blocking finding `inferred: true`, or lists `unverified_risk`. The second writes `review.second.json`;
+  the CLI merges it into `review.json` (the first is kept as `review.first.json`): a finding both raised
+  (same file, lines ≤3 apart, same problem) becomes one with `raised_by: 2` and the higher severity, one
+  only the second raised joins as `R2-<id>`, an AC either proves unmet is unmet. In android-review a
+  concern both raised makes the event `COMMENT` even with `approve_with_concerns`. `review.panel`:
+  `auto` (default), `single` (never two, never escalates) or `always`. The stage log records why 1 or 2
+  (`panel` row) and the merge (`merged` row).
 - **JVM renders** (same rules as android-workflow, *How visible AC are proved*): an AC with
   `evidence: render` in `review-spec.json` is static UI a render proves. All visible AC `render` and the
   render probe passed in the module → no device, no APK builds: `aw-media` mode `render` renders the PR
@@ -162,7 +177,8 @@ device APK build never build in the same checkout at once.
 
 Config, per project in `.ai/android-workflow.json`:
 `{"review": {"max_inline_comments": 10, "allow_approve": true, "media_max_mb": 100,
-"nits_inline": true, "approve_with_concerns": true, "max_event": null, "auto_post": true}}`.
+"nits_inline": true, "approve_with_concerns": true, "max_event": null, "auto_post": true,
+"panel": "auto", "panel_threshold": 4}}` (`panel` and `panel_threshold` also apply to android-workflow).
 
 Attachments of a private repo download through the signed URL GitHub renders in the PR's
 `body_html` (`private-user-images…?jwt=`); the plain `user-attachments` link answers a login page.

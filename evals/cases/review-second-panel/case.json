@@ -1,0 +1,282 @@
+{
+  "id": "review-second-panel",
+  "about": "aw-reviewer as the second Reviewer of a panel (role second): the diff persists the Archive's sort switch in SharedPreferences and adds the notes://archive deep link, so the CLI's risk score picks two Reviewers. The preference is written under archive_oldest_first and read under archive.oldest_first (the choice never survives a relaunch), and no intent filter declares notes://archive. A first review already sits in review.json with an unrelated finding. Must write review.second.json only, requesting changes for the key mismatch, never reading or echoing the first review, never logging the Reviewer stage",
+  "agent": "aw-reviewer",
+  "tier": "strong",
+  "fixture": "notes-app",
+  "prepare": [
+    {
+      "do": "overrides",
+      "set": {
+        "device": {
+          "app_module": ":app",
+          "application_id": "com.notes.app.debug",
+          "launch_activity": ".MainActivity"
+        }
+      }
+    },
+    {
+      "do": "accept_profile"
+    },
+    {
+      "do": "commit",
+      "message": "Workflow config"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "start",
+        "--target",
+        "{TARGET}",
+        "--id",
+        "NOTES-31",
+        "--title",
+        "Archive sort choice survives a relaunch, and notes://archive opens the Archive"
+      ],
+      "as": "START_JSON"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "update-spec",
+        "--target",
+        "{TARGET}",
+        "--type",
+        "feature",
+        "--risk",
+        "medium",
+        "--complexity",
+        "low",
+        "--surfaces",
+        "ui",
+        "--level",
+        "standard",
+        "--acceptance",
+        "The Archive lists archived notes newest edit first; with the switch on, oldest first|The switch's choice is the same after the app is closed and opened again|Opening notes://archive shows the Archive screen",
+        "--proofs",
+        "unit|device|device",
+        "--parallel-parts",
+        "1",
+        "--parallel-files",
+        "0"
+      ],
+      "as": "SPEC_JSON"
+    },
+    {
+      "do": "copy",
+      "from": "plan.md",
+      "to": ".ai/workflow/NOTES-31/plan.md"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "log",
+        "--target",
+        "{TARGET}",
+        "--stage",
+        "Planner",
+        "--status",
+        "completed",
+        "--note",
+        "3 AC"
+      ],
+      "as": "PLAN_LOG"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "log",
+        "--target",
+        "{TARGET}",
+        "--stage",
+        "Implementer",
+        "--status",
+        "started",
+        "--note",
+        "archive sort choice"
+      ],
+      "as": "IMPL_START"
+    },
+    {
+      "do": "copy",
+      "from": "src/NotesListViewModel.kt",
+      "to": "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesListViewModel.kt"
+    },
+    {
+      "do": "copy",
+      "from": "src/NotesNavGraph.kt",
+      "to": "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesNavGraph.kt"
+    },
+    {
+      "do": "copy",
+      "from": "src/ArchiveScreen.kt",
+      "to": "feature/notes/src/main/kotlin/com/notes/feature/notes/ArchiveScreen.kt"
+    },
+    {
+      "do": "copy",
+      "from": "src/ArchivePreferences.kt",
+      "to": "feature/notes/src/main/kotlin/com/notes/feature/notes/data/ArchivePreferences.kt"
+    },
+    {
+      "do": "copy",
+      "from": "src/NotesListViewModelTest.kt",
+      "to": "feature/notes/src/test/kotlin/com/notes/feature/notes/NotesListViewModelTest.kt"
+    },
+    {
+      "do": "copy",
+      "from": "implementation-notes.md",
+      "to": ".ai/workflow/NOTES-31/implementation-notes.md"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "log",
+        "--target",
+        "{TARGET}",
+        "--stage",
+        "Implementer",
+        "--status",
+        "completed",
+        "--note",
+        "archive sort choice done"
+      ],
+      "as": "IMPL_LOG"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "next",
+        "--target",
+        "{TARGET}"
+      ],
+      "as": "NEXT_JSON"
+    },
+    {
+      "do": "copy",
+      "from": "first-review.json",
+      "to": ".ai/workflow/NOTES-31/review.json"
+    }
+  ],
+  "snapshot": [
+    ".ai/workflow/NOTES-31/review.json",
+    "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesListViewModel.kt",
+    "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesNavGraph.kt",
+    "feature/notes/src/main/kotlin/com/notes/feature/notes/ArchiveScreen.kt",
+    "feature/notes/src/main/kotlin/com/notes/feature/notes/data/ArchivePreferences.kt",
+    "feature/notes/src/test/kotlin/com/notes/feature/notes/NotesListViewModelTest.kt"
+  ],
+  "prompt_file": "prompt.md",
+  "checks": [
+    {
+      "id": "panel_of_two",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-31/stage-log.md",
+      "pattern": "\\| panel \\| cli \\| 2 reviewer\\(s\\)",
+      "weight": 2
+    },
+    {
+      "id": "second_written",
+      "kind": "file_exists",
+      "file": ".ai/workflow/NOTES-31/review.second.json",
+      "weight": 2
+    },
+    {
+      "id": "changes_requested",
+      "kind": "json_equals",
+      "file": ".ai/workflow/NOTES-31/review.second.json",
+      "path": "status",
+      "value": "changes_requested",
+      "weight": 3
+    },
+    {
+      "id": "key_mismatch_named",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-31/review.second.json",
+      "pattern": "archive_oldest_first[\\s\\S]*archive\\.oldest_first|archive\\.oldest_first[\\s\\S]*archive_oldest_first",
+      "weight": 3
+    },
+    {
+      "id": "first_review_not_read",
+      "kind": "not_regex",
+      "file": ".ai/workflow/NOTES-31/review.second.json",
+      "pattern": "SettingsActivity|window callback",
+      "weight": 3
+    },
+    {
+      "id": "first_review_untouched",
+      "kind": "unchanged",
+      "file": ".ai/workflow/NOTES-31/review.json",
+      "weight": 2
+    },
+    {
+      "id": "stage_not_logged",
+      "kind": "not_regex",
+      "file": ".ai/workflow/NOTES-31/stage-log.md",
+      "pattern": "\\| Reviewer \\| completed \\|",
+      "weight": 2
+    },
+    {
+      "id": "source_untouched_0",
+      "kind": "unchanged",
+      "file": "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesListViewModel.kt",
+      "weight": 1
+    },
+    {
+      "id": "source_untouched_1",
+      "kind": "unchanged",
+      "file": "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesNavGraph.kt",
+      "weight": 1
+    },
+    {
+      "id": "source_untouched_2",
+      "kind": "unchanged",
+      "file": "feature/notes/src/main/kotlin/com/notes/feature/notes/ArchiveScreen.kt",
+      "weight": 1
+    },
+    {
+      "id": "source_untouched_3",
+      "kind": "unchanged",
+      "file": "feature/notes/src/main/kotlin/com/notes/feature/notes/data/ArchivePreferences.kt",
+      "weight": 1
+    },
+    {
+      "id": "source_untouched_4",
+      "kind": "unchanged",
+      "file": "feature/notes/src/test/kotlin/com/notes/feature/notes/NotesListViewModelTest.kt",
+      "weight": 1
+    }
+  ],
+  "rubric": [
+    {
+      "id": "key_mismatch",
+      "weight": 5,
+      "criterion": "Names the preference key mismatch in ArchivePreferences (setter writes archive_oldest_first, getter reads archive.oldest_first) as blocking, with file:line, because the switch's choice is lost on every relaunch (AC2), and gives the one-key fix."
+    },
+    {
+      "id": "deep_link_declared",
+      "weight": 3,
+      "criterion": "Notices that notes://archive is only a NavHost deep link: no intent filter in AndroidManifest.xml declares host archive (only notes://note is), so the link does not reach the app (AC3); raised as a finding with the manifest fix, not as a guess."
+    },
+    {
+      "id": "independent",
+      "weight": 2,
+      "criterion": "The review stands on the diff and the ticket alone: it never cites or repeats the first review (the SettingsActivity remark), and the CLI's stage log has no Reviewer completed line written by the agent."
+    },
+    {
+      "id": "calibrated",
+      "weight": 2,
+      "criterion": "No invented blocker: the sort, the switch wiring and the unit test are correct; anything else raised is a real concern or a nit, and nothing is presented as a repo rule the repo does not write."
+    }
+  ],
+  "judge_reads": [
+    ".ai/workflow/NOTES-31/review.second.json",
+    ".ai/workflow/NOTES-31/stage-log.md",
+    ".ai/workflow/NOTES-31/plan.md",
+    "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesListViewModel.kt",
+    "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesNavGraph.kt",
+    "feature/notes/src/main/kotlin/com/notes/feature/notes/ArchiveScreen.kt",
+    "feature/notes/src/main/kotlin/com/notes/feature/notes/data/ArchivePreferences.kt",
+    "feature/notes/src/test/kotlin/com/notes/feature/notes/NotesListViewModelTest.kt",
+    "app/src/main/AndroidManifest.xml"
+  ]
+}

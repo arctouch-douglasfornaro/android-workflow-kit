@@ -536,6 +536,12 @@ def _decide(target: Path, agent_dir: Path, no_device: bool, no_watch: bool = Fal
                 tree = None
         # New app code in a fix round is code no strong review has read yet: a standard-tier delta missed it.
         new_code = _new_app_code(target, review_state.get("reviewed_tree"), tree) if delta and "reviewer" in todo else None
+        panel = _panel_choice(target, agent_dir, state, record) if "reviewer" in todo and not delta else None
+        second = None
+        if panel and panel.get("size") == 2:
+            from android_workflow.panel import second_spawn
+
+            second = {**second_spawn(panel["reason"], escalated=False), "mode": "full", "tree": tree}
         return _answer(
             "checks", "the change has no gate and review for its current source yet", run=todo,
             command="CLI gate --target TARGET" if "gate" in todo else None,
@@ -548,10 +554,20 @@ def _decide(target: Path, agent_dir: Path, no_device: bool, no_watch: bool = Fal
             tree=tree,
             note=(("delta review of the fix" + (f" (strong tier: {new_code})" if new_code else "")) if delta
                   else "independent review of the diff") if "reviewer" in todo else None,
+            focus=_first_focus() if second else None,
+            second=second,
+            panel=panel.get("reason") if panel else None,
             also=["CLI device build --target TARGET (background: the APK the Device installs, built before it "
                   "takes a device)"] if "gate" in todo and "T7" in (spec.get("route") or []) and not no_device
             and not rendered_only and not _only_tests(target, agent_dir, state) else None,
         )
+
+    pending = _panel_step(target, agent_dir, state, review, record)
+    if pending:
+        return pending
+    if state.get("panel"):  # a second review may have just been merged into review.json
+        review = _read(agent_dir / "review.json")
+        review_verdict = recorded_verdict(agent_dir, "T6")
 
     findings: list[str] = []
     gate_failed = gate.get("status") == "failed"
@@ -1276,6 +1292,86 @@ def _mark_state(target: Path, key: str, value: str) -> None:
         state = load_state(target)
         state[key] = value
         save_state(target, state)
+
+
+def _set_panel(target: Path, **fields: Any) -> dict[str, Any]:
+    from android_workflow.cli import load_state, run_lock, save_state
+
+    with run_lock(target):
+        state = load_state(target)
+        panel = {**(state.get("panel") or {}), **fields}
+        state["panel"] = panel
+        save_state(target, state)
+    return panel
+
+
+def _first_focus() -> str:
+    from android_workflow.panel import FOCUS
+
+    return FOCUS["first"]
+
+
+def _panel_choice(target: Path, agent_dir: Path, state: dict[str, Any], record: bool) -> dict[str, Any] | None:
+    """The first full review's panel (1 or 2 Reviewers), decided once per run from the diff (`panel.decide`)."""
+    if state.get("panel"):
+        return None  # decided already: a later full review (a resumed or refused one) is the same single review
+    from android_workflow import panel
+    from android_workflow.base import base_commit
+    from android_workflow.cli import append_stage_log
+
+    base = base_commit(target)
+    if not base:
+        return None
+    decision = panel.decide(target, base)
+    if record:
+        _set_panel(target, size=decision["size"], reason=decision["reason"], score=decision["score"],
+                   signals=decision["signals"], mode=decision["mode"],
+                   second="started" if decision["size"] == 2 else None)
+        append_stage_log(agent_dir, "T6", "panel", "cli",
+                         f"{decision['size']} reviewer(s): {decision['reason']}")
+    return decision
+
+
+def _panel_step(target: Path, agent_dir: Path, state: dict[str, Any], review: dict[str, Any],
+                record: bool) -> dict[str, Any] | None:
+    """After the first review: wait for and merge the second Reviewer, or call one (escalation)."""
+    from android_workflow import panel as panel_rules
+    from android_workflow.cli import append_stage_log
+
+    panel = state.get("panel") or {}
+    if not panel:
+        return None
+    if panel.get("second") == "started":
+        if (agent_dir / panel_rules.SECOND_FILE).is_file():
+            if not record:
+                return _answer("merge", "the second Reviewer is done: its findings join review.json")
+            merged = panel_rules.merge_files(agent_dir, {k: v for k, v in panel.items() if k != "second"})
+            if merged is None:
+                return _spawn("aw-reviewer", f"RUN/{panel_rules.SECOND_FILE} is not valid JSON: the second Reviewer "
+                              "writes it again", role="second", resume=True, writes=f"RUN/{panel_rules.SECOND_FILE}")
+            _set_panel(target, second="merged")
+            append_stage_log(agent_dir, "T6", "merged", "cli", panel_rules.summary(merged))
+            return None
+        return _answer("wait", "the second Reviewer is still reviewing", agent="aw-reviewer", role="second",
+                       if_returned=f"resume the second Reviewer (role second) to write RUN/{panel_rules.SECOND_FILE}, "
+                                   "then CLI next --target TARGET")
+    if panel.get("size") == 1 and not panel.get("checked"):
+        reason = panel_rules.escalation(review, str(panel.get("mode") or "auto"))
+        if not record:
+            return _answer("spawn", "escalate: " + reason, agent="aw-reviewer", role="second") if reason else None
+        if not reason:
+            _set_panel(target, checked=True)
+            return None
+        unverified = [str(item.get("area") if isinstance(item, dict) else item)
+                      for item in review.get("unverified_risk") or []]
+        _set_panel(target, checked=True, second="started", escalated=reason)
+        append_stage_log(agent_dir, "T6", "panel", "cli", f"second reviewer: {reason}")
+        spawn = {key: value for key, value in panel_rules.second_spawn(reason, escalated=True,
+                                                                        unverified=unverified or None).items()
+                 if key not in {"agent", "why"}}
+        return _spawn("aw-reviewer", "the first review asks for a second reviewer: " + reason, mode="full",
+                      **spawn, tree=review.get("reviewed_tree"))
+    return None
 
 
 def replay_not_the_change(agent_dir: Path, fingerprint: str | None) -> str | None:

@@ -95,7 +95,7 @@ A tracker with no GitHub autolink (Linear) gets a clickable ticket in the PR bod
 | Planner | `aw-planner` | strong | standard and full levels |
 | Tech Lead | `aw-tech-lead` | standard | only for a team (`CLI next` decides, Execute 4): splits the plan into slices, then integrates them |
 | Implementer | `aw-implementer` | standard | always: code **and** its unit tests; resumed for every fix round. A team runs up to 3 at once, one per slice |
-| Reviewer | `aw-reviewer` | strong (delta rounds: standard) | at the same time as the gate, once the Implementer is done |
+| Reviewer | `aw-reviewer` | strong (delta rounds: standard) | at the same time as the gate, once the Implementer is done; a second one (`role: second`) when `next` names it |
 | Device | `aw-device` | standard | `before` + `after` when `device_required` |
 | Delivery | `aw-delivery` | fast | after `finish`, unless `--no-commit`: writes the PR body, runs `CLI deliver` |
 | PR Watcher | `aw-pr-watcher` | standard | after the PR opens, unless `--no-watch`: triages new comments and failing checks, answers on the PR |
@@ -226,7 +226,12 @@ CLI cleanup --target T [--all] [--pr N] [--base] [--dry-run]   (worktrees of mer
      it to `aw-device` (`before` writes the flows while the Implementer works, `after` replays them and judges).
    - `checks`: run what `run` lists in the same turn: `CLI gate --target TARGET` (long command
      timeout, e.g. 30 min) and/or `agent` (`aw-reviewer`, `mode` `full` or `delta` with the `fixed`
-     IDs and the `tree` it reviews) in the background. A review.json of another tree is refused at `log`. The review only reads code, so it never waits for the gate. Start `also`
+     IDs and the `tree` it reviews) in the background. A review.json of another tree is refused at `log`. The review only reads code, so it never waits for the gate.
+     With `second` (the CLI's panel picked two Reviewers from the diff), spawn that second `aw-reviewer` in
+     the same turn with its fields as given (`role: second`, `focus`, `writes`, `never_read`, `tree`), and
+     pass `focus` to the first one. A `spawn` or `wait` with `role: second` is that second Reviewer too
+     (an escalation of a lone review, or one still running). It writes `RUN/review.second.json`, never
+     logs the Reviewer stage, and never sees the first one's review.json; `next` merges the two. Start `also`
      in the background too (`CLI device build`: the APK the Device installs, built before it holds a
      device).
    - `fix` (a team): resume the Implementer of each slice in `routes` with its IDs (logged with its
