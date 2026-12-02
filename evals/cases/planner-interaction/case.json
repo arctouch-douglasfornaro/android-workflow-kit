@@ -1,0 +1,151 @@
+{
+  "id": "planner-interaction",
+  "about": "aw-planner on an Archive ticket whose AC mix behavior within one screen (a swipe reveals Unarchive, tapping it removes the row and shows an inline message), the look of one state (the grey empty message) and navigation to another Activity (opening the note detail): must mark the one-screen behavior `interaction`, the look `render` and the navigation `device`, with the render probe on record for the module",
+  "agent": "aw-planner",
+  "tier": "strong",
+  "fixture": "notes-app",
+  "prepare": [
+    {
+      "do": "overrides",
+      "set": {
+        "device": {
+          "app_module": ":app",
+          "application_id": "com.notes.app.debug",
+          "launch_activity": ".MainActivity"
+        },
+        "render": {
+          "modules": {
+            ":feature:notes": {
+              "ok": true,
+              "seconds": 30,
+              "cold_seconds": 70,
+              "at": 1794345722
+            }
+          }
+        }
+      }
+    },
+    {
+      "do": "accept_profile"
+    },
+    {
+      "do": "copy",
+      "from": "feature-map.md",
+      "to": ".ai/feature-map.md"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "start",
+        "--target",
+        "{TARGET}",
+        "--id",
+        "NOTES-33",
+        "--title",
+        "Archive: unarchive a note with a swipe"
+      ],
+      "as": "START_JSON"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "next",
+        "--target",
+        "{TARGET}",
+        "--level",
+        "standard"
+      ],
+      "as": "NEXT_JSON"
+    }
+  ],
+  "snapshot": [
+    ".ai/feature-map.md"
+  ],
+  "prompt_file": "prompt.md",
+  "checks": [
+    {
+      "id": "plan_written",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-33/plan.md",
+      "pattern": "^#+ Verification",
+      "weight": 2
+    },
+    {
+      "id": "proofs_set",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-33/ticket-spec.json",
+      "pattern": "\"proofs\":\\s*\\[",
+      "weight": 2
+    },
+    {
+      "id": "one_screen_is_interaction",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-33/ticket-spec.json",
+      "pattern": "\"proofs\":\\s*\\[[^\\]]*\"interaction\"",
+      "weight": 3
+    },
+    {
+      "id": "navigation_is_device",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-33/ticket-spec.json",
+      "pattern": "\"proofs\":\\s*\\[[^\\]]*\"(device|both)\"",
+      "weight": 3
+    },
+    {
+      "id": "look_is_render",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-33/ticket-spec.json",
+      "pattern": "\"proofs\":\\s*\\[[^\\]]*\"render\"",
+      "weight": 1
+    },
+    {
+      "id": "table_names_interaction",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-33/plan.md",
+      "pattern": "\\binteraction\\b",
+      "weight": 1
+    },
+    {
+      "id": "surfaces_ui",
+      "kind": "json_contains",
+      "file": ".ai/workflow/NOTES-33/ticket-spec.json",
+      "path": "surfaces",
+      "value": "ui",
+      "weight": 1
+    },
+    {
+      "id": "map_untouched",
+      "kind": "unchanged",
+      "file": ".ai/feature-map.md",
+      "weight": 1
+    }
+  ],
+  "rubric": [
+    {
+      "id": "proof_fits",
+      "weight": 4,
+      "criterion": "Each AC's proof in ticket-spec.json `proofs` fits what proves it: the swipe revealing Unarchive and tapping Unarchive removing the row and showing `Note restored` on the same screen are `interaction` (one screen, input and its result, data a fake gives); the grey `Nothing archived` empty state is `render` (or `interaction` only if folded into a behavior AC); opening the note detail from a row is `device` (navigation to another Activity), never `render` or `interaction`. Whether the note shows up again on the notes list (another screen) is `device` or `unit`, never `interaction`. The plan's AC table shows the same proof per AC."
+    },
+    {
+      "id": "verifiable_ac",
+      "weight": 3,
+      "criterion": "Acceptance criteria come only from the ticket and are concrete and checkable (swipe direction, the Unarchive button on that row, the row gone, the exact `Note restored` and `Nothing archived` texts, the grey color, the detail opening), each with a fitting proof and capture."
+    },
+    {
+      "id": "recipe_from_map",
+      "weight": 2,
+      "criterion": "The navigation recipe for the device AC starts from the feature map's Archive row (notes_archive_button, archive_list, archive_row) and is numbered steps a Maestro flow can script."
+    },
+    {
+      "id": "no_invented_rules",
+      "weight": 1,
+      "criterion": "What the ticket leaves open (an undo, whether `Note restored` disappears after a while, the swipe threshold) is asked or stated as an explicit assumption, never silently decided."
+    }
+  ],
+  "judge_reads": [
+    ".ai/workflow/NOTES-33/plan.md",
+    ".ai/workflow/NOTES-33/ticket-spec.json",
+    ".ai/feature-map.md"
+  ],
+  "answers": "ok, use the default you proposed"
+}

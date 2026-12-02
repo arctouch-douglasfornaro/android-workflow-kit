@@ -4515,10 +4515,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     spec_parser.add_argument("--parallel-files", type=int, help="files across those parts")
     spec_parser.add_argument("--question", help="the Planner's NEEDS_INPUT, questions separated by |: pauses the run")
     spec_parser.add_argument("--proofs", help="one proof per AC, in --acceptance order, separated by |: "
-                                              "unit | render | device | both")
+                                              "unit | render | interaction | device | both")
     spec_parser.add_argument("--evidence", help="one capture per AC, in --acceptance order, separated by |: "
                                                 "video (behavior over time, the default on doubt) | still (the look of "
-                                                "one state) | events (nothing to see) | none (unit or render proof)")
+                                                "one state) | events (nothing to see) | none (unit, render or interaction proof)")
     list_parser = subparsers.add_parser("list")
     list_parser.add_argument("--target", required=True, type=Path)
     cleanup_parser = subparsers.add_parser(

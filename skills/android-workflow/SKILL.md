@@ -396,8 +396,9 @@ Android Studio.
 ## How visible AC are proved (JVM render or device)
 
 `CLI next` picks the route (`device`, `render` or `both`) by code from the Planner's `--proofs`;
-act on its `spawn`. A render draws a composable in the unit-test JVM, never proof of behavior,
-and is off until `CLI render probe` passed in the module. The developer overrides with
+act on its `spawn`. A render draws a composable in the unit-test JVM; an `interaction` AC (behavior
+within one screen) is rendered with steps (taps, typing, swipes) and a frame per step, listed in the
+spawn's `interaction_ac`. Both are off until `CLI render probe` passed in the module. The developer overrides with
 `CLI render prefer --mode device|render|auto`.
 
 ## Review rules (the developer's, local)

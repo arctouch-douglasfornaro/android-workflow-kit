@@ -1,4 +1,5 @@
-"""JVM renders of Compose UI: a cheaper proof than the device for what a screen shows, never for how it behaves.
+"""JVM renders of Compose UI: a cheaper proof than the device for what a screen shows, and for what one
+screen does under taps and typing (`interaction`); never for navigation, the system or time.
 
 A render draws a composable with Android's real graphics stack inside the unit-test JVM (Robolectric
 `GraphicsMode.NATIVE` + `captureToImage`), with no emulator. The test is generated under `RUN/render/`
@@ -6,8 +7,10 @@ and added to the module's test source set by a Gradle init script for that one i
 repository is never written: nothing to delete, nothing to commit, the source fingerprint unchanged.
 
 Off unless a module passed `CLI render probe` (recorded in `.ai/android-workflow.json` → `render.modules`)
-within the time budget, and only for acceptance criteria the Planner proves with `render`. When unsure the
-route is the device, as before.
+within the time budget, and only for acceptance criteria the Planner proves with `render` or `interaction`.
+An `interaction` state runs structured steps (click, type, swipe, advance the clock, assert) through the
+Compose test rule and captures a frame after each step that asks for one. When unsure the route is the
+device, as before.
 """
 
 from __future__ import annotations
@@ -41,7 +44,9 @@ DEFAULTS: dict[str, Any] = {
     "rule": "composeTestRule",
     "theme": None,           # {"wrap": "AppTheme(darkTheme = $DARK) { $CONTENT }", "imports": [...]}
 }
-PROOFS = ("unit", "render", "device", "both")
+PROOFS = ("unit", "render", "interaction", "device", "both")
+# Proofs a JVM render gives: the look of a state, or what one screen does under input.
+RENDER_PROOFS = {"render", "interaction"}
 # Surfaces only a running app proves: an AC on them always keeps the device.
 RUNTIME_SURFACES = {"navigation", "deeplink", "permissions", "lifecycle", "notifications", "workmanager",
                     "room_migration", "audio", "analytics"}
@@ -49,6 +54,12 @@ STATE_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}$")
 QUALIFIERS = re.compile(r"^(\+[a-z0-9-]+)*$")
 IMPORT = re.compile(r"^[A-Za-z_][\w.]*(\.\*)?( as \w+)?$")
 FQCN = re.compile(r"^[A-Za-z_][\w.]*\.[A-Z]\w*$")
+MAX_STEPS = 20
+MAX_FRAMES_PER_STATE = 6
+MAX_DECLARATIONS = 6000
+SWIPES = {"left": "swipeLeft", "right": "swipeRight", "up": "swipeUp", "down": "swipeDown"}
+SELECTOR_STEPS = {"click", "long_click", "input", "clear", "swipe", "scroll_to", "assert_shown", "assert_gone"}
+STEPS = SELECTOR_STEPS | {"advance", "idle", "capture"}
 
 
 # --- configuration ------------------------------------------------------------------------------
@@ -143,6 +154,14 @@ def validate_request(target: Path, request: dict[str, Any]) -> list[str]:
             errors.append(f"state {name or index}: font_scale between 0.5 and 3")
         if not isinstance(state.get("ac", []), list):
             errors.append(f"state {name or index}: ac is a list of AC ids")
+        errors += [f"state {name or index}: {problem}" for problem in _step_errors(state.get("steps"))]
+    declarations = request.get("declarations")
+    if declarations is not None:
+        text = str(declarations)
+        if len(text) > MAX_DECLARATIONS or not _balanced(text) or '"""' in text \
+                or re.search(r"^\s*(package|import)\b", text, re.M):
+            errors.append(f"declarations: balanced top-level Kotlin (fakes, sample data), no package or import "
+                          f"lines, at most {MAX_DECLARATIONS} characters")
     for item in request.get("imports") or []:
         if not IMPORT.match(str(item)):
             errors.append(f"import {item!r} is not a Kotlin import")
@@ -152,8 +171,84 @@ def validate_request(target: Path, request: dict[str, Any]) -> list[str]:
     return errors
 
 
+def _step_errors(steps: Any) -> list[str]:
+    if steps is None:
+        return []
+    if not isinstance(steps, list) or len(steps) > MAX_STEPS:
+        return [f"steps: a list of at most {MAX_STEPS} steps"]
+    errors, captures = [], []
+    for number, item in enumerate(steps, start=1):
+        if not isinstance(item, dict) or item.get("do") not in STEPS:
+            errors.append(f"step {number}: do is one of {', '.join(sorted(STEPS))}")
+            continue
+        action = item["do"]
+        if action in SELECTOR_STEPS:
+            chosen = [key for key in ("tag", "text", "desc") if item.get(key) not in (None, "")]
+            if len(chosen) != 1 or not isinstance(item[chosen[0]], str):
+                errors.append(f"step {number} ({action}): exactly one of tag, text, desc")
+        if action == "input" and not isinstance(item.get("value"), str):
+            errors.append(f"step {number} (input): value is the text to type")
+        if action == "swipe" and item.get("direction") not in SWIPES:
+            errors.append(f"step {number} (swipe): direction left | right | up | down")
+        if action == "advance" and not (isinstance(item.get("ms"), int) and 1 <= item["ms"] <= 60000):
+            errors.append(f"step {number} (advance): ms between 1 and 60000")
+        if action == "capture":
+            name = str(item.get("name") or "")
+            if not STATE_NAME.match(name) or name in captures:
+                errors.append(f"step {number} (capture): name must be a unique lowercase slug (got {name!r})")
+            captures.append(name)
+    if len(captures) > MAX_FRAMES_PER_STATE:
+        errors.append(f"steps: at most {MAX_FRAMES_PER_STATE} captures")
+    return errors
+
+
+def frames(state: dict[str, Any]) -> list[str]:
+    """The images a state writes: its name alone for a still, `<state>-<capture>` for each capture step of
+    an interaction (or the state's name after the last step when no step captures)."""
+    steps = state.get("steps") or []
+    named = [f"{state['name']}-{item['name']}" for item in steps if isinstance(item, dict) and item.get("do") == "capture"]
+    return named or [str(state["name"])]
+
+
+def _node(rule: str, item: dict[str, Any]) -> str:
+    substring = ", substring = true" if item.get("substring") else ""
+    if item.get("tag"):
+        return f"{rule}.onNodeWithTag({_kotlin_string(item['tag'])})"
+    if item.get("text"):
+        return f"{rule}.onNodeWithText({_kotlin_string(item['text'])}{substring})"
+    return f"{rule}.onNodeWithContentDescription({_kotlin_string(item['desc'])}{substring})"
+
+
+def _step_line(rule: str, state: str, item: dict[str, Any]) -> tuple[str, list[str]]:
+    """One generated Kotlin statement for a step and the imports it needs."""
+    test = "androidx.compose.ui.test."
+    action = item["do"]
+    if action == "advance":
+        return f"{rule}.mainClock.advanceTimeBy({int(item['ms'])}L)", []
+    if action == "idle":
+        return f"{rule}.waitForIdle()", []
+    if action == "capture":
+        return f"shot({_kotlin_string(state + '-' + item['name'])})", []
+    node = _node(rule, item)
+    finder = [test + ("onNodeWithText" if item.get("text") else "onNodeWithContentDescription" if item.get("desc")
+                      else "onNodeWithTag")]
+    calls = {
+        "click": (".performClick()", ["performClick"]),
+        "long_click": (".performTouchInput { longClick() }", ["performTouchInput", "longClick"]),
+        "input": (f".performTextInput({_kotlin_string(str(item.get('value')))})", ["performTextInput"]),
+        "clear": (".performTextClearance()", ["performTextClearance"]),
+        "swipe": (f".performTouchInput {{ {SWIPES.get(str(item.get('direction')), 'swipeLeft')}() }}",
+                  ["performTouchInput", SWIPES.get(str(item.get("direction")), "swipeLeft")]),
+        "scroll_to": (".performScrollTo()", ["performScrollTo"]),
+        "assert_shown": (".assertIsDisplayed()", ["assertIsDisplayed"]),
+        "assert_gone": (".assertDoesNotExist()", []),  # a member of SemanticsNodeInteraction: no import
+    }
+    call, names = calls[action]
+    return node + call, finder + [test + name for name in names]
+
+
 def test_source(target: Path, request: dict[str, Any], out: Path) -> str:
-    """The generated test: one `@Test` per state, each captured to `out/<name>.png`."""
+    """The generated test: one `@Test` per state, each frame captured to `out/<frame>.png`."""
     settings = config(target)
     base = settings.get("base_class")
     rule = str(settings.get("rule") or "composeTestRule")
@@ -174,6 +269,14 @@ def test_source(target: Path, request: dict[str, Any], out: Path) -> str:
                     "org.junit.Rule", "org.junit.runner.RunWith"]
     imports += [str(item) for item in theme.get("imports") or [] if IMPORT.match(str(item))]
     imports += [str(item) for item in request.get("imports") or []]
+    steps_code: list[list[str]] = []
+    for state in request["states"]:
+        code = []
+        for item in state.get("steps") or []:
+            line, needed = _step_line(rule, str(state["name"]), item)
+            code.append(line)
+            imports += needed
+        steps_code.append(code)
     lines = [f"package {PACKAGE}", ""]
     lines += [f"import {item}" for item in dict.fromkeys(imports)]
     lines += ["", "// Generated by android-workflow `CLI render`; lives under RUN/render/, never in the repository."]
@@ -187,7 +290,7 @@ def test_source(target: Path, request: dict[str, Any], out: Path) -> str:
     lines += [
         f"    private val out = File({_kotlin_string(str(out))})",
         "",
-        "    private fun capture(name: String, fontScale: Float, width: Int?, content: @Composable () -> Unit) {",
+        "    private fun show(fontScale: Float, width: Int?, content: @Composable () -> Unit) {",
         f"        {rule}.setContent {{",
         "            val density = LocalDensity.current",
         "            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {",
@@ -196,6 +299,10 @@ def test_source(target: Path, request: dict[str, Any], out: Path) -> str:
         "                }",
         "            }",
         "        }",
+        "    }",
+        "",
+        "    private fun shot(name: String) {",
+        f"        {rule}.waitForIdle()",
         f"        val bitmap = {rule}.onNodeWithTag(\"aw-render\").captureToImage().asAndroidBitmap()",
         "        out.mkdirs()",
         "        File(out, \"$name.png\").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }",
@@ -211,11 +318,19 @@ def test_source(target: Path, request: dict[str, Any], out: Path) -> str:
         lines += ["", "    @Test"]
         if qualifiers:
             lines.append(f"    @Config(qualifiers = {_kotlin_string(qualifiers)})")
-        lines += [f"    fun state{index}() = capture({_kotlin_string(state['name'])}, {float(state.get('font_scale', 1))}f, "
-                  f"{int(width) if width else 'null'}) {{",
-                  f"        {body}",
-                  "    }"]
+        code = steps_code[index - 1]
+        lines += [f"    fun state{index}() {{",
+                  f"        show({float(state.get('font_scale', 1))}f, {int(width) if width else 'null'}) {{",
+                  f"            {body}",
+                  "        }"]
+        lines += [f"        {line}" for line in code]
+        if not any(item.get("do") == "capture" for item in state.get("steps") or []):
+            lines.append(f"        shot({_kotlin_string(state['name'])})")
+        lines.append("    }")
     lines.append("}")
+    declarations = str(request.get("declarations") or "").strip()
+    if declarations:
+        lines += ["", "// Fakes and sample data the states use (written by the Render analyst).", declarations]
     return "\n".join(lines) + "\n"
 
 
@@ -338,13 +453,19 @@ def _execute(target: Path, agent_dir: Path, module: str, request: dict[str, Any]
     log = (work / "gradle.log").read_text(encoding="utf-8", errors="replace")
     captures = []
     for index, state in enumerate(request["states"], start=1):
-        png = out / f"{state['name']}.png"
-        item = {"name": state["name"], "ac": state.get("ac") or []}
-        if png.is_file() and png.stat().st_size > 0:
-            item.update({"status": "rendered", "path": str(png)})
-        else:
-            item.update({"status": "failed", "error": failures.get(f"state{index}") or "no image written"})
-        captures.append(item)
+        for frame in frames(state):
+            png = out / f"{frame}.png"
+            item = {"name": frame, "state": state["name"], "ac": state.get("ac") or []}
+            if png.is_file() and png.stat().st_size > 0:
+                item.update({"status": "rendered", "path": str(png)})
+            else:
+                item.update({"status": "failed", "error": failures.get(f"state{index}") or "no image written"})
+            captures.append(item)
+        if failures.get(f"state{index}") and state.get("steps"):
+            # A step failed after earlier frames were written: the step's error is the finding.
+            for item in captures:
+                if item.get("state") == state["name"] and item["status"] == "rendered":
+                    item.setdefault("state_error", failures[f"state{index}"])
     status = "timeout" if code is None else ("passed" if all(c["status"] == "rendered" for c in captures)
                                              else ("partial" if any(c["status"] == "rendered" for c in captures) else "failed"))
     report: dict[str, Any] = {"status": status, "module": module, "seconds": seconds, "captures": captures,
@@ -496,10 +617,12 @@ def route(target: Path, spec: dict[str, Any], state: dict[str, Any] | None = Non
     ids = [str(item) for item in spec.get("ac_ids") or []] or [f"AC{index}" for index in range(1, len(criteria) + 1)]
     inferred = [] if marks else [infer_proof(item) for item in criteria]  # the Planner set none: read the AC
     marks = marks or inferred
-    render_ac = [ids[i] for i, proof in enumerate(marks[:len(ids)]) if proof == "render"]
+    render_ac = [ids[i] for i, proof in enumerate(marks[:len(ids)]) if proof in RENDER_PROOFS]
+    interaction_ac = [ids[i] for i, proof in enumerate(marks[:len(ids)]) if proof == "interaction"]
     device_ac = [ids[i] for i, proof in enumerate(marks[:len(ids)]) if proof in {"device", "both"}]
     runtime = sorted(set(spec.get("surfaces") or []) & RUNTIME_SURFACES)
     base = {"render_ac": render_ac, "device_ac": device_ac, "modules": sorted(usable),
+            **({"interaction_ac": interaction_ac} if interaction_ac else {}),
             **({"inferred": inferred} if inferred else {})}
     if "T7" not in (spec.get("route") or []):
         return {"mode": "none", "reason": "no device stage on this change", **base}
@@ -508,7 +631,8 @@ def route(target: Path, spec: dict[str, Any], state: dict[str, Any] | None = Non
                "no module passed a render probe" if not usable else "no AC is proved by a render")
         return {"mode": "device", "reason": why, **base}
     if not device_ac and not runtime:
-        return {"mode": "render", "reason": f"{len(render_ac)} AC show static UI: JVM renders prove them, no device",
+        what = "show static UI" if not interaction_ac else "happen within one screen"
+        return {"mode": "render", "reason": f"{len(render_ac)} AC {what}: JVM renders prove them, no device",
                 **base}
     if prefer == "render" and not runtime:
         return {"mode": "render", "reason": "the developer prefers renders; device AC stay unverified", **base}
@@ -542,6 +666,7 @@ def render_agent(target: Path, decision: dict[str, Any], review_mode: bool = Fal
     design = sorted(str(path.relative_to(agent_dir)) for path in (agent_dir / "design").glob("*")) \
         if (agent_dir / "design").is_dir() else []
     return {"agent": "aw-media", "mode": "render", "stage": None, "ac": decision.get("render_ac") or None,
+            "interaction_ac": decision.get("interaction_ac") or None,
             "modules": decision.get("modules"), "design": design or None,
             "read": (["RUN/review-spec.json", "RUN/pr-context.json"] if review_mode else ["RUN/ticket-spec.json", "RUN/plan.md"])
             + [*[f"RUN/{d}" for d in design]],
@@ -606,7 +731,10 @@ def device_report(report: dict[str, Any], review: dict[str, Any]) -> str:
     open_rows = [row for row in rows if row.get("status") != "met"]
     lines = ["# Status", "", status, "", PROOF_LINE,
              f"Rendered on the JVM (Robolectric native graphics) in {report.get('module')} in {report.get('seconds')} s; "
-             "no device was used: the AC show static UI.", "", "# Scenarios", ""]
+             "no device was used: " + ("the AC happen within one screen (taps and typing driven by the Compose "
+                                       "test rule, a frame after each step)." if any(
+                 c.get("name") != c.get("state") for c in report.get("captures") or [] if c.get("state"))
+                 else "the AC show static UI."), "", "# Scenarios", ""]
     lines += [f"- {row.get('id')} {row.get('text') or ''}: {'PASS' if row.get('status') == 'met' else 'FAIL' if row.get('status') == 'unmet' else 'NOT VERIFIED'}."
               f" {row.get('note') or ''}".rstrip() for row in rows]
     if open_rows:

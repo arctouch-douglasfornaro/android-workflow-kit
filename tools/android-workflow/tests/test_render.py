@@ -35,7 +35,7 @@ source = pathlib.Path(re.search(r'new File\("([^"]+)"\)', script).group(1))
 test = next(source.rglob("*.kt")).read_text()
 out = pathlib.Path(re.search(r'private val out = File\("([^"]+)"\)', test).group(1))
 out.mkdir(parents=True, exist_ok=True)
-for name in re.findall(r'capture\("([a-z0-9-]+)"', test):
+for name in re.findall(r'shot\("([a-z0-9-]+)"', test):
     if "broken" not in name:
         (out / f"{name}.png").write_bytes(b"\x89PNG fake")
 results = pathlib.Path("app/build/test-results/testDebugUnitTest")
@@ -113,7 +113,8 @@ class RenderTests(unittest.TestCase):
         self.assertIn("@RunWith(AndroidJUnit4::class)", source)  # no base class configured: the generic rule
         self.assertIn('AppTheme(dark = false) { ProfileScreen() }', source)
         self.assertIn('@Config(qualifiers = "+night+ldrtl")', source)
-        self.assertIn('capture("dark-rtl", 2.0f, 360)', source)
+        self.assertIn('show(2.0f, 360)', source)
+        self.assertIn('shot("dark-rtl")', source)
         script = render.init_script(":app", Path("/tmp/src"))
         self.assertIn('p.path == ":app"', script)
         self.assertIn("sourceSets.test.java.srcDir", script)
@@ -131,7 +132,53 @@ class RenderTests(unittest.TestCase):
         self.probed(seconds=900)  # slower than the budget: renders stay off in this module
         self.assertEqual(render.usable_modules(self.root), {})
 
+    def test_an_interaction_state_runs_its_steps_and_captures_a_frame_per_capture_step(self) -> None:
+        self.probed()
+        state = {"name": "save", "ac": ["AC1"], "content": "NoteEditor(viewModel = NoteEditorViewModel(FakeNotes()))",
+                 "steps": [{"do": "capture", "name": "empty"},
+                           {"do": "input", "tag": "title", "value": "Milk $5"},
+                           {"do": "click", "text": "Save"},
+                           {"do": "advance", "ms": 400},
+                           {"do": "swipe", "desc": "Note row", "direction": "left"},
+                           {"do": "assert_shown", "text": "Saved", "substring": True},
+                           {"do": "capture", "name": "saved"}]}
+        request = {"module": ":app", "states": [state], "declarations": "class FakeNotes : Notes { override fun all() = emptyList<Note>() }"}
+        self.assertEqual(render.validate_request(self.root, request), [])
+        self.assertEqual(render.frames(state), ["save-empty", "save-saved"])
+        source = render.test_source(self.root, request, Path("/tmp/out"))
+        self.assertIn('composeTestRule.onNodeWithTag("title").performTextInput("Milk \\$5")', source)
+        self.assertIn('composeTestRule.onNodeWithText("Save").performClick()', source)
+        self.assertIn("composeTestRule.mainClock.advanceTimeBy(400L)", source)
+        self.assertIn('onNodeWithContentDescription("Note row").performTouchInput { swipeLeft() }', source)
+        self.assertIn('onNodeWithText("Saved", substring = true).assertIsDisplayed()', source)
+        self.assertIn("import androidx.compose.ui.test.performTextInput", source)
+        self.assertNotIn("import androidx.compose.ui.test.performScrollTo", source)  # only what a step uses
+        self.assertLess(source.index('shot("save-empty")'), source.index('shot("save-saved")'))
+        self.assertNotIn('shot("save")', source)  # the capture steps name the frames
+        self.assertTrue(source.rstrip().endswith("emptyList<Note>() }"))  # the fakes sit after the test class
+
+    def test_interaction_steps_and_declarations_are_validated(self) -> None:
+        self.probed()
+        bad = {"module": ":app", "declarations": "import x.Y\nclass A", "states": [{"name": "a", "content": "X()", "steps": [
+            {"do": "rotate"}, {"do": "click"}, {"do": "click", "tag": "a", "text": "b"}, {"do": "swipe", "tag": "a"},
+            {"do": "advance", "ms": 0}, {"do": "input", "tag": "a"}, {"do": "capture", "name": "x"},
+            {"do": "capture", "name": "x"}]}]}
+        errors = " ".join(render.validate_request(self.root, bad))
+        for expected in ("do is one of", "exactly one of tag, text, desc", "direction left", "ms between",
+                         "value is the text", "unique lowercase slug", "declarations:"):
+            self.assertIn(expected, errors)
+
     # --- the route ---------------------------------------------------------------------------------
+
+    def test_interaction_ac_are_rendered_and_a_runtime_surface_keeps_the_device(self) -> None:
+        spec = {"route": ["T7"], "surfaces": ["ui"], "acceptance_criteria": ["a", "b"], "proofs": ["interaction", "render"]}
+        self.assertEqual(render.route(self.root, spec)["mode"], "device")  # no probe: the device proves them
+        self.probed()
+        decided = render.route(self.root, spec)
+        self.assertEqual((decided["mode"], decided["render_ac"], decided["interaction_ac"]), ("render", ["AC1", "AC2"], ["AC1"]))
+        self.assertIn("within one screen", decided["reason"])
+        self.assertEqual(render.route(self.root, {**spec, "surfaces": ["ui", "navigation"]})["mode"], "both")
+        self.assertEqual(render.route(self.root, {**spec, "proofs": ["interaction", "device"]})["device_ac"], ["AC2"])
 
     def test_the_route_is_the_device_unless_a_probe_and_the_proofs_say_otherwise(self) -> None:
         spec = {"route": ["T7"], "surfaces": ["ui"], "acceptance_criteria": ["a", "b"], "proofs": ["render", "unit"]}
@@ -244,6 +291,24 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(load_state(self.root)["status"], "completed")
         lines = pull_request_disclosures({}, load_state(self.root), "Body")
         self.assertTrue(any("proved by JVM renders" in line for line in lines))
+
+    def test_an_interaction_ac_finishes_from_its_frames_with_no_device(self) -> None:
+        self.probed()
+        self.ready("interaction", acceptance="Tapping Save shows Saved")
+        answer = cli("next", "--target", self.target)
+        self.assertEqual((answer["agent"], answer["mode"], answer["interaction_ac"]), ("aw-media", "render", ["AC1"]))
+        (self.rundir / render.REQUEST_FILE).write_text(json.dumps({"module": ":app", "states": [
+            {"name": "save", "ac": ["AC1"], "content": "ProfileScreen()",
+             "steps": [{"do": "capture", "name": "before"}, {"do": "click", "text": "Save"}, {"do": "capture", "name": "after"}]}]}))
+        self.assertEqual(cli("render", "run", "--target", self.target)["status"], "passed")
+        report = read_json(self.rundir / render.REPORT_FILE)
+        self.assertEqual([(c["name"], c["state"]) for c in report["captures"]], [("save-before", "save"), ("save-after", "save")])
+        (self.rundir / render.REVIEW_FILE).write_text(json.dumps({"status": "pass", "acceptance": [
+            {"id": "AC1", "text": "Tapping Save shows Saved", "status": "met", "captures": ["save-before", "save-after"]}]}))
+        cli("render", "verdict", "--target", self.target)
+        self.assertIn("within one screen", (self.rundir / "device-report.md").read_text())
+        self.assertTrue((self.rundir / "media/after/render-save-after.png").is_file())
+        self.assertEqual(cli("next", "--target", self.target)["command"], "CLI finish --target TARGET")
 
     def test_a_render_verdict_needs_rendered_captures(self) -> None:
         self.probed()

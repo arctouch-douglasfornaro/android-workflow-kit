@@ -234,19 +234,28 @@ Decided by code in `CLI next` (`android_workflow/render.py`), zero tokens. A **r
 composable with Android's real graphics in the unit-test JVM (Robolectric `GraphicsMode.NATIVE` +
 `captureToImage`), in 1–3 minutes, with no emulator: the generated test lives in `RUN/render/` and joins
 the module's test sources through a Gradle init script for that one call, so the repository is never
-written and the source fingerprint never moves. It is never proof of behavior.
+written and the source fingerprint never moves. A render state may also run **steps** (`interaction`):
+click, long click, type, clear, swipe, scroll to, advance the test clock, assert shown or gone, and
+`capture`, each frame `<state>-<capture>.png`. The steps are data the CLI turns into Compose test calls,
+never Kotlin the agent writes; the agent's only code is the composable call and `declarations` (fakes and
+sample data, top level, no imports). It proves what one screen does under input; navigation, the system,
+real time, the network and other windows (a Dialog draws in its own window, outside the capture) stay
+on the device.
 
 - **Off** until `CLI render probe` passed in a module within `render.budget_seconds` (240): with no probe
   on record every route is the device, exactly as before. The probe result lives in
   `.ai/android-workflow.json` → `render.modules`; `render.base_class`, `render.rule`, `render.theme`
   (`{"wrap": "AppTheme(darkTheme = $DARK) { $CONTENT }", "imports": [...]}`) and `render.qualifiers`
   come from Setup.
-- The Planner's `--proofs` (one per AC: `unit | render | device | both`) decide the **route**:
-  - `render`: every visible AC is `render` and no runtime surface (navigation, deep link, permissions,
+- The Planner's `--proofs` (one per AC: `unit | render | interaction | device | both`) decide the
+  **route**; `interaction` routes like `render` (its AC are in `render_ac`, listed again in
+  `interaction_ac` for the Render analyst), and like `render` it falls back to the device when no probe
+  passed in the module:
+  - `render`: every visible AC is `render` or `interaction` and no runtime surface (navigation, deep link, permissions,
     lifecycle, notifications, WorkManager, Room migration, audio, analytics). No device `before`, no
     APK, no emulator; the Render analyst's verdict becomes `device-report.md` (`Proof: JVM render`) and
     its images go to `media/after/render-*.png`, so finish, the PR table and the office read it as usual.
-  - `both`: device AC and render AC. The device runs as before; the renders run in parallel (no wall
+  - `both`: device AC (or a runtime surface) and render AC. The device runs as before; the renders run in parallel (no wall
     time added) for the states it cannot reach. A failing render is a fix round (`R1`).
   - `device`: anything else, and whenever unsure.
   - No device at all (none free or no SDK) and renders on: the renders prove what a screen shows

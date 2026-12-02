@@ -173,9 +173,12 @@ laptop, keep 2 build slots or fewer and close Android Studio. Details: [`docs/cl
 Everything under `.ai/workflow/` stays on your machine and is git-ignored.
 
 Static UI (layout, colors, texts, empty, error, dark or RTL states) can be proved by a JVM render in
-1 to 3 minutes instead of a device run: Robolectric draws the composable in the unit-test JVM. It
-stays off until Setup's `CLI render probe` passes in the module, and the CLI picks render, device or
-both per acceptance criterion. `CLI render prefer --mode device` turns it off.
+1 to 3 minutes instead of a device run: Robolectric draws the composable in the unit-test JVM. What
+happens within one screen (a tap expands a card, typing enables Save, a swipe reveals Delete) can be
+proved the same way with the `interaction` proof: the render runs taps, typing and swipes through the
+Compose test rule and captures a frame after each step. Navigation, permissions, rotation and the
+network stay on the device. Both stay off until Setup's `CLI render probe` passes in the module, and the
+CLI picks render, device or both per acceptance criterion. `CLI render prefer --mode device` turns it off.
 
 ### 5. After the PR: the PR Watcher
 

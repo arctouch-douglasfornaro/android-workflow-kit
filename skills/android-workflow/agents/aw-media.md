@@ -38,7 +38,7 @@ android-review Media analyst. Read-only on source; runs while the Reviewer reads
 ## Mode `render` (Render analyst, android-workflow and android-review)
 
 No device: draw the changed composables on the JVM and judge them. Inputs: `ac` (the AC to prove),
-`modules` (where a render works), `design` (`RUN/design/*.md|png`, the Figma frame, when saved),
+`interaction_ac` (those of them proved by steps on one screen), `modules` (where a render works), `design` (`RUN/design/*.md|png`, the Figma frame, when saved),
 `budget_seconds`, and the spec, plan and diff.
 
 1. Write `RUN/render-request.json`: `module` (one of `modules`, the one with the changed composable),
@@ -47,11 +47,23 @@ No device: draw the changed composables on the JVM and judge them. Inputs: `ac` 
    progress = Progress(5, 20))`, never a ViewModel, DI or a `private` function), optional `dark`,
    `font_scale`, `width_dp`, `qualifiers` (`+ldrtl`, `+sw600dp`). One state per AC state that matters
    (empty, full, error, long text, dark), nothing else.
+   For an `interaction_ac`, the state's `content` may be the stateful screen composable built from fakes
+   (`NotesScreen(viewModel = NotesViewModel(FakeNotesRepository()))`; never Hilt or DI), with the fakes
+   and sample data in the request's `declarations` (top-level Kotlin, no imports: put them in `imports`).
+   Its `steps`, in order, are data, never code: `{"do": "click" | "long_click" | "clear" | "scroll_to" |
+   "assert_shown" | "assert_gone", "tag" | "text" | "desc": "…"}` (one finder; `"substring": true` for
+   part of a text), `{"do": "input", "tag": "…", "value": "…"}`, `{"do": "swipe", "tag": "…",
+   "direction": "left|right|up|down"}`, `{"do": "advance", "ms": 300}`, `{"do": "idle"}`,
+   `{"do": "capture", "name": "after-save"}`. Capture the state before the input and after each result
+   the AC names (frames `<state>-<capture>`); assert the result too, so a broken behavior fails the step
+   instead of only looking wrong. A dialog or sheet in its own window is outside the capture: `unverified`.
 2. `CLI render run --target TARGET`. `invalid` → fix the request. A failed state → read its `error` and
-   the `log_tail`, fix the call once; still failing → leave it out and say why. Never edit source.
+   the `log_tail`, fix the call once; still failing → leave it out and say why. Never edit source. A
+   frame with `state_error` was written before a later step failed: an assert failing on the changed
+   code is the AC `unmet` (say what the frame shows); a finder or fake you got wrong is yours to fix.
 3. Open each image in `RUN/media/render/`. For each AC: `met` (name the captures), `unmet` (what the
-   image shows instead) or `unverified` (a render cannot show it: behavior, navigation, a state you could
-   not build). Look for clipped or overlapping text, wrong colors in dark mode, truncation at font scale 2.
+   image shows instead) or `unverified` (a render cannot show it: navigation, another window, a state you
+   could not build; behavior too unless it is an `interaction_ac` whose frames show it). Look for clipped or overlapping text, wrong colors in dark mode, truncation at font scale 2.
    With a `design`: compare size, spacing, colors, typography and texts; a mismatch is a `concern`
    (blocking only when it breaks an AC).
 4. Write `RUN/render-review.json`: `status` (`pass` all met | `partial` some unverified | `fail` any

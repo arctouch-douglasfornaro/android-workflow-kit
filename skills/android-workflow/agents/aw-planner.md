@@ -111,17 +111,22 @@ surface other than `domain` routes through Device; an AC about sound or events a
 device `before`; it never reads your prose for them.
 
 `RUN/plan.md` with headings exactly: Objective, Steps, Out of scope, Verification.
-`--proofs "p1|p2"`: one proof per AC in `--acceptance` order, `unit | render | device | both`.
+`--proofs "p1|p2"`: one proof per AC in `--acceptance` order, `unit | render | interaction | device | both`.
 `render` = static UI a JVM render of the composable shows (layout, colors, texts, states: empty,
 error, long text, dark, font scale, RTL, tablet), including a screen not wired to any navigation yet.
-Never `render` for taps, navigation, IME, animation, lifecycle, permissions, network or events: those
-are `device` (or `both`). `CLI next` picks device or renders from these by code.
+`interaction` = what one screen does under taps, typing or swipes, with its result on the same screen
+and data a fake can give: a tap expands a section, typing enables a button, Save shows an inline error,
+a swipe reveals an action, a toggle changes a label. Never `render` or `interaction` for navigation to
+another screen or Activity, the back stack, IME behavior, dialogs or sheets in their own window,
+animation timing, rotation, process death, permissions, the real network, ads, WebView or events:
+those are `device` (or `both`). A logic AC a unit test proves stays `unit`. `CLI next` picks device or
+renders from these by code; with no render probe in the module it is the device anyway.
 `--evidence "e1|e2"`: how the device shows each AC, in the same order, `video | still | events | none`.
 `video` for anything that happens over time: a tap and its result, navigation, a dialog or sheet
 opening, scrolling, typing, loading, an error and its retry, an animation, rotation, a permission.
 `still` only for the look of one state reached without interaction worth showing (a label, a color,
 an icon, a layout). `events` for what cannot be seen (analytics, a log line, audio). `none` for an AC a
-unit test or a render proves. On doubt between video and still, `video`: a reviewer understands a
+unit test, a render or an interaction proves. On doubt between video and still, `video`: a reviewer understands a
 behavior from a clip, not from two stills. `update-spec` answers `evidence_warnings` for a behavior AC
 marked `still`: change it to `video` unless the AC really is one static state.
 A performance ticket (jank, scroll, slow screen, startup, memory, recomposition): each performance AC
@@ -129,7 +134,7 @@ names the interaction a flow repeats (scroll the list to its end, type a query, 
 what must improve or not get worse against the base build: recompositions, frame p90/p99 or janky
 frames, screen open, cold start or memory. Proof `device`, capture `video`; never a fixed number of ms
 measured on an emulator (the CLI compares base and change on the same device, medians of several runs).
-Put under Verification: AC table (AC → proof: unit | render | device | both → capture: video | still | events | none), `device_required`,
+Put under Verification: AC table (AC → proof: unit | render | interaction | device | both → capture: video | still | events | none), `device_required`,
 `visual`, navigation recipe, affected modules, and a `Parallel work` line (`single` or the parts
 with their files). ≤80 lines.
 
