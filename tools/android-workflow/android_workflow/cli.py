@@ -830,6 +830,22 @@ DELTA_SETUP_REASONS = frozenset({"build_changed", "profile_edited", "cited_file_
 FULL_SETUP_STEPS = frozenset({"profile"})
 
 
+def _accounts_notice(target: Path) -> dict[str, Any]:
+    """`{accounts: ...}` for `start` when the app declares test accounts that are not ready on this
+    machine, so the developer fills them in before the Device stage needs one; {} otherwise."""
+    from android_workflow import accounts
+
+    try:
+        config_path = cache_dir(target) / "project-config.json"
+        device = accounts.overlay(target, (read_json(config_path) if config_path.is_file() else {}).get("device") or {})
+        report = accounts.check(target, device)
+    except Exception:  # noqa: BLE001 - a notice, never a reason for start to fail
+        return {}
+    if report["status"] != "incomplete":
+        return {}
+    return {"accounts": {name: report[name] for name in ("file", "ready", "missing", "next") if report.get(name)}}
+
+
 def feature_map_home(target: Path, source_repo: Path | None = None) -> Path:
     """The checkout whose `.ai/feature-map.md` every worktree of the app shares: the main one."""
     return (source_repo or main_worktree(target) or target).resolve()
@@ -4525,8 +4541,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     device_parser = subparsers.add_parser(
         "device", help="Maestro flows by code: replay them, scaffold them from the plan, install the current build",
     )
-    device_parser.add_argument("action", choices=("replay", "scaffold", "build", "install", "release", "launch"),
-                               help="build: the current APK with no device held (RUN/after-build.json), reused by install and replay")
+    device_parser.add_argument("action", choices=("replay", "scaffold", "build", "install", "release", "launch", "login"),
+                               help="build: the current APK with no device held (RUN/after-build.json), reused by install and replay; "
+                                    "login: a test account (--account) on the device, the way device.accounts says")
+    device_parser.add_argument("--account", help="login: the account kind (device.accounts); default: its default")
+    device_parser.add_argument("--force", action="store_true", help="login: log in even when this install already is")
     device_parser.add_argument("--pins", help='launch: feature-flag pins as JSON, e.g. \'{"android":{"flag":true}}\'')
     device_parser.add_argument("--link", help="launch: deep link opened once the app runs (the app's own scheme)")
     device_parser.add_argument("--target", required=True, type=Path)
@@ -4544,6 +4563,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     device_parser.add_argument("--all", action="store_true", dest="full",
                                help="replay: run every flow even after one fails (a fix round's replay otherwise runs "
                                     "the failed and changed flows first and stops at the first real failure)")
+    accounts_parser = subparsers.add_parser(
+        "accounts", help="test accounts: init writes the local credentials file's empty keys; check says which kinds are ready")
+    accounts_parser.add_argument("action", choices=("init", "check"))
+    accounts_parser.add_argument("--target", required=True, type=Path)
     autonomy_parser = subparsers.add_parser("autonomy", help="the autonomy policy in effect and where each value comes from")
     autonomy_parser.add_argument("--target", required=True, type=Path)
     approve_parser = subparsers.add_parser("approve", help="the developer's OK for a step `autonomy` asks about")
@@ -4757,6 +4780,8 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
         from android_workflow.skills import refresh as refresh_skills
 
         refresh_skills(target)  # which Android skills this ticket needs, from the ticket and its likely files
+        if isinstance(result, dict) and not args.no_device:
+            result = {**result, **_accounts_notice(target)}
         return result, 0
     if args.command == "resume":
         return resume(target, args.question_id, args.answer, correct=args.correct), 0
@@ -4924,6 +4949,14 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
 
             config_path = cache_dir(target) / "project-config.json"
             return scaffold(target, read_json(config_path) if config_path.is_file() else {}), 0
+        if args.action == "login":
+            from android_workflow.accounts import login
+
+            serial = args.serial or connected_device(target)
+            if not serial:
+                return {"status": "no_device"}, 1
+            result = login(target, serial, args.account, force=args.force)
+            return result, 0 if result["status"] in {"kept", "logged_in"} else 1
         if args.action == "release":
             from android_workflow.locks import release
 
@@ -4954,6 +4987,13 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
                         install_base_apk=True if args.install_base else None, only=only or None, fresh=args.fresh,
                         full=args.full)
         return result, 0 if result["status"] in {"replayed", "partial"} else 1
+    if args.command == "accounts":
+        from android_workflow import accounts
+
+        config_path = cache_dir(target) / "project-config.json"
+        device = accounts.overlay(target, (read_json(config_path) if config_path.is_file() else {}).get("device") or {})
+        result = accounts.init(target, device) if args.action == "init" else accounts.check(target, device)
+        return result, 0 if result["status"] != "no_accounts" or args.action == "check" else 1
     if args.command == "autonomy":
         from android_workflow.autonomy import effective, user_config_path
 

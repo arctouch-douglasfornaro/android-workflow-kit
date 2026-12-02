@@ -126,6 +126,12 @@ skill content**. Read it from the project's `project-profile` skill when it has 
 When the project ships no profile, derive them from the manifest (`LAUNCHER` and `VIEW` intent
 filters) and the Gradle `applicationId`; ask for test data, never fabricate credentials.
 
+- **Logging in.** In the android-workflow, credentials never appear in a flow: a flow names the account
+  kind it needs (`# aw-account: <kind>`, from `device.accounts`) and the CLI logs it in first, through the
+  app's `.ai/flows/_login.yaml`, which types `${MAESTRO_AW_USER}` / `${MAESTRO_AW_PASSWORD}`. Maestro reads
+  `MAESTRO_*` variables from its environment, so the values never sit in a command line. By hand:
+  `CLI device login --account <kind>`.
+
 - **Verify the install landed; don't trust the log.** Piping the build into `tail` hides its exit code, so
   a failed build reads as a success. Check the device instead:
   `adb shell dumpsys package <pkg> | grep lastUpdateTime` and confirm the timestamp is *now*.

@@ -76,6 +76,14 @@ The only planning role for `/android-workflow`. One pass, short output.
    step's own line as ``Capture `<surface>-happy` `` (`<surface>`, `<surface>-happy`,
    `<surface>-error-retry`): `CLI device scaffold` makes one flow per name it finds there. Never name a
    device serial or tell the Device which emulator to avoid: the CLI leases a device to the run.
+   **Account.** When `device.accounts` in `.ai/android-workflow.json` lists the app's test account
+   kinds, write the kind a capture needs as `account: <kind>` on its recipe step (or on a step before
+   it, which then covers the captures after it): pick it from the kinds' descriptions and the AC (a
+   paywall needs an account without the subscription). The CLI logs that account in before the flow;
+   never write login steps, an email or a password in the recipe. An AC no listed kind can show (a
+   school admin in an app that lists `free` and `plus`) gets a new kind: add it to `device.accounts.types`
+   in the main checkout's `.ai/android-workflow.json` with a one-line description, run
+   `CLI accounts init --target TARGET`, and say in plan.md which key the developer fills in.
    An AC about an error, a retry or an empty/offline state gets its own numbered recipe steps with
    the way to force it on the device (airplane mode, `adb shell svc wifi disable`, a debug toggle)
    and its proof is `both`, never "device optional". Only when nothing on a device can force it,

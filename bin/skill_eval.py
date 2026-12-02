@@ -280,7 +280,7 @@ def run_check(check: dict[str, Any], run: dict[str, Any]) -> tuple[bool, str]:
         return not path.exists(), str(path.relative_to(workdir))
     if kind in ("regex", "not_regex"):
         if "*" in check["file"]:  # a glob: every matching file, e.g. the flows an agent named itself
-            files = sorted(workdir.glob(check["file"]))
+            files = sorted(item for item in workdir.glob(check["file"]) if item.is_file())
             if kind == "not_regex":  # "never X" holds in each file: two files joined would match across them
                 for item in files:
                     found = re.search(check["pattern"], item.read_text(encoding="utf-8", errors="replace"), re.M | re.I)

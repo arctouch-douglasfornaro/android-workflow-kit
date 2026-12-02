@@ -118,6 +118,16 @@ the setting only when an AC is about what happens when it changes at runtime.
 - `BLOCKED` quotes the `status` and `reason` of the CLI command that stopped you (`install_failed`,
   `device_busy`, `no_device`, `budget_spent`), never your own guess. A device command that answers
   `budget_spent` ends the round: write the report with what was verified.
+- **Test accounts.** A flow that needs a login starts with `# aw-account: <kind>` (the plan's
+  `account:`; the scaffold writes it): the replay logs that account in before the flow, and keeps it
+  while the install and the boot stay the same. Never write login steps, an email or a password in a
+  flow, never read the credentials file, and never `clearState` in such a flow (the replay refuses it).
+  To log in while driving by hand: `CLI device login --target TARGET --serial <serial> --account <kind>`.
+  A replay flow with `cause: account` (or a login that answers `missing`, `no_login`, `failed`) is
+  BLOCKED for its AC, never another kind: quote the CLI's `reason` and `next` in the report (the file and
+  key the developer fills in). A login subflow that stopped matching the app (`failed` with the app's
+  login screen in the log) is yours to repair, like any flow: `.ai/flows/_login.yaml` in the main
+  checkout, then `CLI device login --force`.
 - A login or auth wall is BLOCKED only on evidence: the resumed activity (`adb -s <serial> shell dumpsys
   activity activities | grep -E 'ResumedActivity|topResumedActivity'`) and a fresh capture, both quoted
   in the report. A stale capture is not a wall.
@@ -179,7 +189,7 @@ the setting only when an AC is about what happens when it changes at runtime.
    (the map's `## Surfaces` columns, the route that worked, the selectors that proved arrival, `Source`
    as `path:line`) to `RUN/feature-map-rows.md` and run `CLI feature-map --target TARGET --learn
    RUN/feature-map-rows.md`. Another hop that took over a minute (a flag override, a debug menu, a
-   login): save it as `RUN/media/flows/_<name>.yaml` and add one line under `## Device recipes` in the
+   debug screen): save it as `RUN/media/flows/_<name>.yaml` and add one line under `## Device recipes` in the
    main checkout's `.ai/project-profile.md` (`main` in `RUN/review-state.json` for a PR review, else
    `TARGET`). Never credentials or user data in either.
 8. Leave the test account as you found it; what you could not undo goes under Not verified as "State
@@ -217,5 +227,6 @@ Verdict, failed AC with observed behavior, media paths, flow path.
 
 ## Never
 
-Edit source, clear app data, wipe the AVD, log in with invented credentials, paste images into chat,
+Edit source, clear app data (the login subflow's own `clearState` aside), wipe the AVD, log in with
+invented credentials or another account kind than the AC's, paste images into chat,
 or run `connected*AndroidTest` as a substitute for navigating the feature.

@@ -94,6 +94,23 @@ activities and the files that build a navigation graph. Run it with `--init` whe
    class that prints them, checked in code). Record `device.event_log_source` (the tag or class) when
    it is known. `device.avd` only when the developer names one or a list (`["Pixel_9_Pro", "Pixel_Tablet"]`);
    otherwise leave it out: the CLI ranks the SDK's AVDs itself, phones first.
+   **Test accounts**, only when the app has a login screen:
+   - The kinds, from code (subscription tiers, user roles, the checks that gate a screen on them), as
+     `device.accounts`: `{"types": {"free": "No subscription: sees the paywall and ads", "plus": "Paid
+     subscriber"}, "default": "free", "required": true}`. Each kind gets the description the Planner
+     picks from. `required` is true when the app opens on its login screen while logged out. Ask the
+     developer one short question only when the code does not make the kinds clear; otherwise name them
+     in your return.
+   - How to log in: a debug shortcut found in code (a deep link or broadcast that takes a token or
+     credentials) becomes `device.login.command`, a shell command that reads `AW_USER`, `AW_PASSWORD`,
+     `ANDROID_SERIAL` and `AW_PACKAGE`. Otherwise write the Maestro subflow `.ai/flows/_login.yaml` in the
+     main checkout: `launchApp` with `clearState: true`, wait on the login screen, type
+     `${MAESTRO_AW_USER}` and `${MAESTRO_AW_PASSWORD}` into the fields (selectors grounded in code),
+     submit, and end on `extendedWaitUntil` of the first screen after login. A kind with an extra step
+     (a role picker) gets its own `_login-<kind>.yaml`.
+   - `CLI accounts init --target TARGET` creates the local credentials file with an empty key pair per
+     kind. Put its path and keys in your return: only the developer fills in the values (the text, or a
+     1Password `op://` reference). Never read, ask for or write a value.
 5. **JVM renders.** Only when the app uses Compose and its unit tests use Robolectric: find a test
    with `@GraphicsMode(GraphicsMode.Mode.NATIVE)` and the base class it extends (its compose rule field),
    and the app theme composable. Record `"render": {"base_class": "com.x.BaseComposeTest", "rule":

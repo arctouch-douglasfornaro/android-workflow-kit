@@ -856,10 +856,11 @@ def _run_batch(batch: list[Path], maestro: str, serial: str, out: Path, target: 
 
 def _run_sharded(todo: list[Path], maestro: str, serial: str, out: Path, target: Path, timeout: int, phase: str,
                  record: bool, device_config: dict[str, Any], base: Path | None, built: dict[str, Any] | None,
-                 last_seconds: dict[str, float]) -> tuple[dict[str, Any], dict[str, Any] | None]:
+                 last_seconds: dict[str, float], login: Any = None) -> tuple[dict[str, Any], dict[str, Any] | None]:
     """The batch on the run's device, or split with a free twin emulator (`shard.py`) when it is long
     enough: both halves at once, each in its own `maestro test` call. A half the twin could not run (its
-    install failed, Maestro died) is missing from the result, so those flows run alone afterwards."""
+    install or its login failed, Maestro died) is missing from the result, so those flows run alone
+    afterwards. `login(serial)` logs the batch's account in on the twin (None, or why it failed)."""
     from android_workflow import shard
 
     apk = base if base is not None else (Path(str(built["apk"])) if (built or {}).get("apk") else None)
@@ -884,6 +885,10 @@ def _run_sharded(todo: list[Path], maestro: str, serial: str, out: Path, target:
         info["install_seconds"] = round(time.monotonic() - started, 1)
         if not installed:
             info["install_failed"] = detail
+            return
+        refused = login(twin) if login else None
+        if refused:
+            info["login_failed"] = refused
             return
         with DeviceLook(twin, device_config):
             found.update(_run_batch(theirs, maestro, twin, out, target, timeout, phase,
@@ -1106,6 +1111,26 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
         last = earlier.get(flow.name) or {}
         return int(last.get("failed_streak") or 0) if last.get("digest") == digest else 0
 
+    from android_workflow.accounts import account_of, clears_state, ensure as ensure_account, overlay
+
+    device_config = overlay(target, device_config)
+
+    needs = {flow.name: account_of(flow, device_config) if flow.suffix != ".sh" else None for flow in saved}
+    logins: list[dict[str, Any]] = []
+    refused: dict[tuple[str, str], dict[str, Any]] = {}
+
+    def sign_in(on: str, kind: str) -> str | None:
+        """Log `kind` in on `on` (skipped when it already is): None, or why it could not."""
+        if (on, kind) in refused:
+            return str(refused[(on, kind)].get("reason") or refused[(on, kind)]["status"])
+        done = ensure_account(target, on, kind, device_config, maestro, _adb(target))
+        if done["status"] != "kept":
+            logins.append({"serial": on, **{name: value for name, value in done.items() if name != "next"}})
+        if done["status"] in {"kept", "logged_in"}:
+            return None
+        refused[(on, kind)] = done
+        return str(done.get("reason") or done["status"])
+
     # The Maestro flows that run get their first attempt in one `maestro test` call (startup paid once).
     # A fix round keeps one call per flow: it stops at the first real failure, before the rest run.
     batch: dict[str, tuple[int, str, float, dict[str, Any] | None, bool]] = {}
@@ -1115,15 +1140,28 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
         todo = [flow for flow in order if flow.suffix != ".sh" and flow.name not in kept and not launch_then_link(flow)
                 and not (phase == "after" and flakes_of(flow, flow_digest(flow)) >= UNSTABLE_FLAKES)
                 and streak_of(flow, flow_digest(flow)) < STALE_FAILS]
+        todo = [flow for flow in todo if not (needs[flow.name] and clears_state(flow))]
         if len(todo) > 1:
             batch_started = time.monotonic()
             last_seconds = {str(item.get("flow")): float(item.get("seconds") or 0)
                             for item in previous.get("flows") or [] if isinstance(item, dict)}
-            batch, shard_info = _run_sharded(todo, maestro, serial, out, target, flow_timeout, phase, record,
-                                             device_config, base, built, last_seconds)
+            shards: list[dict[str, Any]] = []
+            # One batch per account: the account logs in once, then its flows run in one maestro call.
+            groups: dict[str | None, list[Path]] = {}
+            for flow in todo:
+                groups.setdefault(needs[flow.name], []).append(flow)
+            for kind, group in groups.items():
+                if kind and sign_in(serial, kind):
+                    continue  # each of its flows reports the account failure below
+                found, shard_info = _run_sharded(group, maestro, serial, out, target, flow_timeout, phase, record,
+                                                 device_config, base, built, last_seconds,
+                                                 login=(lambda twin, kind=kind: sign_in(twin, kind)) if kind else None)
+                batch.update(found)
+                if shard_info:
+                    shards.append(shard_info)
             batch_info = {"flows": [flow.name for flow in todo], "seconds": round(time.monotonic() - batch_started, 1),
                           "alone": [flow.name for flow in todo if flow.name not in batch],
-                          **({"shard": shard_info} if shard_info else {})}
+                          **({"shard": shards[0] if len(shards) == 1 else shards} if shards else {})}
     results = []
     stopped: str | None = None
     device_errors = 0
@@ -1152,6 +1190,13 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
             results.append({"flow": flow.name, "status": "failed", "cause": "flow", "digest": digest,
                             "captured": [], "attempts": 0, "seconds": 0.0, "reason": unsafe})
             continue
+        kind = needs.get(flow.name)
+        if kind and clears_state(flow):
+            results.append({"flow": flow.name, "status": "failed", "cause": "flow", "digest": digest, "captured": [],
+                            "attempts": 0, "seconds": 0.0, "account": kind,
+                            "reason": "clearState logs the account out before the flow starts: drop it (the CLI "
+                                      "logs the account in before the flow; `# aw-account: none` for a logged-out flow)"})
+            continue
         streak = streak_of(flow, digest)
         if streak >= STALE_FAILS:
             # Same flow, same source: a third run fails the same way. Only an edit to the flow (or the code) reruns it.
@@ -1165,6 +1210,13 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
             flow_started = time.monotonic() - first_seconds
             attempt_started = batch_since
         else:
+            why = sign_in(serial, kind) if kind else None
+            if why:
+                done = refused.get((serial, kind)) or {}
+                results.append({"flow": flow.name, "status": "failed", "cause": "account", "digest": digest,
+                                "captured": [], "attempts": 0, "seconds": 0.0, "account": kind, "reason": why,
+                                **({"next": done["next"]} if done.get("next") else {})})
+                continue
             flow_started = time.monotonic()
             attempt_started = time.time()
             code, log, events, events_off = _run_alone(flow, maestro, serial, folder, target, phase, flow_timeout, record,
@@ -1178,6 +1230,8 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
                              failure_cause(code, failure_text(Path(log), folder, serial, attempt_started)),
                              "log_tail": _tail(Path(log), 8)}
             _reset_device(serial, app)
+            if kind:
+                sign_in(serial, kind)  # a later batch may have logged another account in since
             attempt_started = time.time()
             code, log, events, events_off = _run_alone(flow, maestro, serial, folder, target, phase, flow_timeout, record,
                                                        trace)
@@ -1252,7 +1306,8 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
     status = "replayed" if passed == len(results) else "partial" if passed else "failed"
     named = {kind: [str(item["flow"]) for item in results if test(item)] for kind, test in {
         "flaky": lambda item: item.get("flaky") and not item.get("reused"),
-        "failed": lambda item: item.get("status") == "failed" and item.get("cause") != "device",
+        "failed": lambda item: item.get("status") == "failed" and item.get("cause") not in {"device", "account"},
+        "account": lambda item: item.get("cause") == "account",
         "device_errors": lambda item: item.get("status") == "failed" and item.get("cause") == "device",
         "not_run": lambda item: item.get("status") == "not_run",
         "unstable": lambda item: item.get("status") == "unstable",
@@ -1266,6 +1321,7 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
         **({"subset": {"first": first, "stopped": stopped}} if subset else {}),
         **({"batch": batch_info} if batch_info else {}),
         **({"deep_links": deep_links} if deep_links else {}),
+        **({"accounts": logins} if logins else {}),
         **({"tree": tree} if tree else {}),
         "identical_to_before": identical, "missing_from_after" if phase == "after" else "missing": missing,
         "build_seconds": build_seconds, "install_seconds": install_seconds, "flows_seconds": flows_seconds,
@@ -1285,6 +1341,11 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
     if named["device_errors"] and not named["failed"] and not any(item.get("cause") == "app_crash" for item in results):
         result["next"] = ("the flows failed on device errors (Maestro or adb), not on the change: replay again once "
                           "(the CLI resets the app and the driver); never a FAIL on them, list them under Not verified")
+    elif named["account"]:
+        first_refusal = next(iter(refused.values()), {})
+        result["next"] = (f"{len(named['account'])} flow(s) need an account the CLI could not log in "
+                          f"({first_refusal.get('account')}: {first_refusal.get('reason') or first_refusal.get('status')}). "
+                          + str(first_refusal.get("next") or "") + " Judge the other flows as usual.")
     elif named["not_run"]:
         result["next"] = ("a flow failed and stopped the replay: judge the failure (FAIL when the change is at fault, "
                           "or fix the flow and replay it with --flow); the not_run flows run once it passes. Never "
@@ -1313,7 +1374,7 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
     result_file.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     if trace:
         _compose_comparison(agent_dir)
-    labels = {"failed": "failed", "device_errors": "device error", "flaky": "flaky", "unstable": "unstable",
+    labels = {"failed": "failed", "account": "no account", "device_errors": "device error", "flaky": "flaky", "unstable": "unstable",
               "not_run": "not run after a failure"}
     counts = [f"{len(named[key])} {label}" for key, label in labels.items() if named[key]]
     if subset:

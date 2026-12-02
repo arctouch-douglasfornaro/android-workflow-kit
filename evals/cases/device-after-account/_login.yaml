@@ -1,0 +1,23 @@
+appId: com.notes.app.debug
+---
+# The app's login, written by Setup. `CLI device login` and the replay run it with the account's values
+# in MAESTRO_AW_USER / MAESTRO_AW_PASSWORD; no flow types credentials itself.
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible:
+      id: "login_screen"
+    timeout: 30000
+- tapOn:
+    id: "login_email"
+- inputText: ${MAESTRO_AW_USER}
+- tapOn:
+    id: "login_password"
+- inputText: ${MAESTRO_AW_PASSWORD}
+- hideKeyboard
+- tapOn:
+    id: "login_submit"
+- extendedWaitUntil:
+    visible:
+      id: "notes_list"
+    timeout: 30000

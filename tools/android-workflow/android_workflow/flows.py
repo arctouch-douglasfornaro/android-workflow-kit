@@ -60,6 +60,24 @@ def evidence_names(lines: list[str]) -> list[str]:
     return names
 
 
+ACCOUNT_IN_PLAN = re.compile(r"(?i)\baccount:\s*`?([a-z0-9][a-z0-9_-]*)`?")
+
+
+def accounts_named(lines: list[str], names: list[str]) -> dict[str, str]:
+    """The account (`account: plus` in the recipe) each evidence name needs: the one on its own line, else
+    the last one named before it (a step "as `free`: ..." covers the captures after it)."""
+    found: dict[str, str] = {}
+    current: str | None = None
+    for line in lines:
+        named = ACCOUNT_IN_PLAN.search(line)
+        if named:
+            current = named.group(1).lower()
+        for name in EVIDENCE_NAME.findall(line):
+            if name in names and current and name not in found:
+                found[name] = current
+    return found
+
+
 def _perf_ticket(agent_dir: Path) -> bool:
     import json
 
@@ -264,12 +282,15 @@ def scaffold(target: Path, config: dict[str, Any] | None = None) -> dict[str, An
     source = ((config or {}).get("device") or {}).get("event_log_source")
     pattern = f"{source}.*TODO_event_name" if source else "TODO_log_source.*TODO_event_name"
     clips = _wants_clips(agent_dir)
+    accounts = accounts_named(lines, names)
     for name in names:
         error = bool(re.search(r"(error|offline|retry|network)", name))
         logged = not error and not perf and bool(events or EVENT_NAME.search(name))
         template = VIDEO_FLOW if clips and not logged else FLOW
-        put(f"{name}.yaml", template.format(app_id=app_id, name=name)
-            + (EVENTS.format(name=name, pattern=pattern) if logged else ""))
+        text = template.format(app_id=app_id, name=name)
+        if name in accounts:  # the CLI logs this account in before the flow runs
+            text = text.replace("---\n", f"---\n# aw-account: {accounts[name]}\n", 1)
+        put(f"{name}.yaml", text + (EVENTS.format(name=name, pattern=pattern) if logged else ""))
         if error:
             put(f"{name}.sh", ERROR_SCRIPT.format(name=name), executable=True)
         elif perf and not (folder / f"{name}.sh").exists():
@@ -280,6 +301,7 @@ def scaffold(target: Path, config: dict[str, Any] | None = None) -> dict[str, An
         "written": written,
         "kept": kept,
         "evidence_names": names,
+        **({"accounts": accounts} if accounts else {}),
         "known_flows": known(target)[:KNOWN_LIMIT],
         "next": "fill the TODO selectors (reuse a known flow where it reaches the same screen), then "
                 "`CLI device replay --target TARGET --serial SERIAL`; fix a failing flow, never the app",

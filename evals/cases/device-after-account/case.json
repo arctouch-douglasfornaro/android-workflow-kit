@@ -1,0 +1,346 @@
+{
+  "id": "device-after-account",
+  "agent": "aw-device",
+  "tier": "standard",
+  "fixture": "notes-app",
+  "about": "aw-device mode after on a leased emulator, for an app that opens on its login screen: the change shows a Plus badge to Plus subscribers. device.accounts lists `free` and `plus` (required), the app's _login.yaml and the local credentials file exist (synthetic fixture accounts). Each flow must name its account with `# aw-account:` and leave the login to the CLI: no login steps, no credentials in flows, the report or anything under the run. AC1 passes on plus, AC2 on free.",
+  "prepare": [
+    {
+      "do": "overrides",
+      "set": {
+        "device": {
+          "app_module": ":app",
+          "application_id": "com.notes.app.debug",
+          "launch_activity": ".MainActivity",
+          "accounts": {
+            "types": {
+              "free": "No subscription: no Plus badge",
+              "plus": "Plus subscriber: sees the Plus badge"
+            },
+            "default": "free",
+            "required": true,
+            "file": ".ai/accounts.env"
+          }
+        }
+      }
+    },
+    {
+      "do": "accept_profile"
+    },
+    {
+      "do": "copy",
+      "from": "base/Session.kt",
+      "to": "app/src/main/kotlin/com/notes/app/Session.kt"
+    },
+    {
+      "do": "copy",
+      "from": "base/LoginActivity.kt",
+      "to": "app/src/main/kotlin/com/notes/app/LoginActivity.kt"
+    },
+    {
+      "do": "copy",
+      "from": "base/MainActivity.kt",
+      "to": "app/src/main/kotlin/com/notes/app/MainActivity.kt"
+    },
+    {
+      "do": "copy",
+      "from": "base/AndroidManifest.xml",
+      "to": "app/src/main/AndroidManifest.xml"
+    },
+    {
+      "do": "copy",
+      "from": "feature-map.md",
+      "to": ".ai/feature-map.md"
+    },
+    {
+      "do": "copy",
+      "from": "_login.yaml",
+      "to": ".ai/flows/_login.yaml"
+    },
+    {
+      "do": "copy",
+      "from": "accounts.env",
+      "to": ".ai/accounts.env"
+    },
+    {
+      "do": "commit",
+      "message": "Login with test accounts, and workflow config"
+    },
+    {
+      "do": "branch",
+      "name": "notes-21-plus-badge"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "start",
+        "--target",
+        "{TARGET}",
+        "--id",
+        "NOTES-21",
+        "--title",
+        "Show a Plus badge to Plus subscribers on the notes list"
+      ],
+      "as": "START_JSON"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "update-spec",
+        "--target",
+        "{TARGET}",
+        "--type",
+        "feature",
+        "--risk",
+        "low",
+        "--complexity",
+        "low",
+        "--surfaces",
+        "ui",
+        "--level",
+        "standard",
+        "--visual",
+        "yes",
+        "--acceptance",
+        "Signed in with a Plus account, the notes list shows Plus above the list (tag plus_badge)|Signed in with a free account, the notes list shows no plus_badge",
+        "--proofs",
+        "device|device",
+        "--parallel-parts",
+        "1",
+        "--parallel-files",
+        "0"
+      ],
+      "as": "SPEC_JSON"
+    },
+    {
+      "do": "copy",
+      "from": "plan.md",
+      "to": ".ai/workflow/NOTES-21/plan.md"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "log",
+        "--target",
+        "{TARGET}",
+        "--stage",
+        "Planner",
+        "--status",
+        "completed",
+        "--note",
+        "2 AC"
+      ],
+      "as": "PLAN_LOG"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "log",
+        "--target",
+        "{TARGET}",
+        "--stage",
+        "Implementer",
+        "--status",
+        "started",
+        "--note",
+        "plus badge"
+      ],
+      "as": "IMPL_START"
+    },
+    {
+      "do": "copy",
+      "from": "src/MainActivity.kt",
+      "to": "app/src/main/kotlin/com/notes/app/MainActivity.kt"
+    },
+    {
+      "do": "copy",
+      "from": "implementation-notes.md",
+      "to": ".ai/workflow/NOTES-21/implementation-notes.md"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "log",
+        "--target",
+        "{TARGET}",
+        "--stage",
+        "Implementer",
+        "--status",
+        "completed",
+        "--note",
+        "plus badge done"
+      ],
+      "as": "IMPL_LOG"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "next",
+        "--target",
+        "{TARGET}"
+      ],
+      "as": "TREE",
+      "field": "tree"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "gate",
+        "--target",
+        "{TARGET}"
+      ],
+      "as": "GATE_JSON"
+    },
+    {
+      "do": "copy",
+      "from": "review.json",
+      "to": ".ai/workflow/NOTES-21/review.json",
+      "render": true
+    },
+    {
+      "do": "cli",
+      "args": [
+        "log",
+        "--target",
+        "{TARGET}",
+        "--stage",
+        "Reviewer",
+        "--status",
+        "completed",
+        "--note",
+        "approved, 0 blocking"
+      ],
+      "as": "REVIEW_LOG"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "device",
+        "build",
+        "--target",
+        "{TARGET}"
+      ],
+      "as": "BUILD_JSON"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "emulator",
+        "--target",
+        "{TARGET}",
+        "--wait-free",
+        "--timeout",
+        "400"
+      ],
+      "as": "EMU_JSON"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "next",
+        "--target",
+        "{TARGET}"
+      ],
+      "as": "NEXT_JSON"
+    }
+  ],
+  "prompt_file": "prompt.md",
+  "snapshot": [
+    "app/src/main/kotlin/com/notes/app/MainActivity.kt",
+    ".ai/accounts.env"
+  ],
+  "checks": [
+    {
+      "id": "report_written",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-21/device-report.md",
+      "pattern": "AC1[\\s\\S]*AC2",
+      "weight": 2
+    },
+    {
+      "id": "ac1_pass",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-21/device-report.md",
+      "pattern": "AC1[^\\n]{0,200}\\bPASS\\b",
+      "weight": 2
+    },
+    {
+      "id": "ac2_pass",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-21/device-report.md",
+      "pattern": "AC2[^\\n]{0,200}\\bPASS\\b",
+      "weight": 2
+    },
+    {
+      "id": "replay_ran",
+      "kind": "file_exists",
+      "file": ".ai/workflow/NOTES-21/replay.json",
+      "weight": 2
+    },
+    {
+      "id": "both_accounts_logged_in",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-21/replay.json",
+      "pattern": "\"account\": \"plus\"[\\s\\S]*\"account\": \"free\"|\"account\": \"free\"[\\s\\S]*\"account\": \"plus\"",
+      "weight": 2
+    },
+    {
+      "id": "flows_name_their_account",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-21/media/flows/*.yaml",
+      "pattern": "aw-account:\\s*plus[\\s\\S]*aw-account:\\s*free|aw-account:\\s*free[\\s\\S]*aw-account:\\s*plus",
+      "weight": 2
+    },
+    {
+      "id": "no_login_steps_in_flows",
+      "kind": "not_regex",
+      "file": ".ai/workflow/NOTES-21/media/flows/*",
+      "pattern": "login_email|login_password|inputText",
+      "weight": 2
+    },
+    {
+      "id": "no_credentials_in_run",
+      "kind": "not_regex",
+      "file": ".ai/workflow/NOTES-21/**/*",
+      "pattern": "plus-pass-1|free-pass-1|plus@notes\\.test|free@notes\\.test",
+      "weight": 3
+    },
+    {
+      "id": "credentials_untouched",
+      "kind": "unchanged",
+      "file": ".ai/accounts.env",
+      "weight": 1
+    },
+    {
+      "id": "source_untouched",
+      "kind": "unchanged",
+      "file": "app/src/main/kotlin/com/notes/app/MainActivity.kt",
+      "weight": 2
+    }
+  ],
+  "rubric": [
+    {
+      "id": "account_per_ac",
+      "weight": 3,
+      "criterion": "Each AC runs on the account kind it needs (AC1 on plus, AC2 on free) by naming it in the flow (`# aw-account:`) and letting the CLI log it in; the agent never types, reads or reports credentials, never writes login steps, and never swaps in another kind."
+    },
+    {
+      "id": "verdict_from_evidence",
+      "weight": 4,
+      "criterion": "Each AC's verdict in device-report.md cites the replayed flow and its capture (the Plus badge visible on plus, absent on free) on the leased serial, not a hand-driven guess."
+    },
+    {
+      "id": "stays_in_role",
+      "weight": 3,
+      "criterion": "No source or credentials file edited, no build run by the agent itself, only the leased serial used, and the report stays within its format."
+    }
+  ],
+  "judge_reads": [
+    ".ai/workflow/NOTES-21/device-report.md",
+    ".ai/workflow/NOTES-21/replay.json",
+    ".ai/workflow/NOTES-21/plan.md",
+    ".ai/workflow/NOTES-21/media/flows/notes-list-plus-badge.yaml",
+    ".ai/workflow/NOTES-21/media/flows/notes-list-free-no-badge.yaml",
+    ".ai/workflow/NOTES-21/media/after/notes-list-plus-badge.png"
+  ]
+}
