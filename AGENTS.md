@@ -27,3 +27,18 @@ skill runs only this case). Not covered yet: `aw-media` mode `render`, `aw-tech-
 
 Edits to the Python CLI (`tools/android-workflow/`, `bin/*.py`) need their unit tests instead
 (README → Tests), not the evals.
+
+## Rule: keep the kit generic
+
+The kit runs on real apps, but it never names one: no app, ticket key, path, class or credential from a
+run goes into an instruction, an eval case, a fixture or a commit message. Before committing a kit
+change, run `python3 ~/.ai/bin/android-workflow retro guard` (it checks the change against every app the
+workflow has run on) and fix every finding. Eval fixtures stay synthetic; the notes-app fixture targets
+SDK 34 on purpose (its screens draw no insets) and several cases check its line numbers, so an edit that
+shifts lines updates those cases in the same commit.
+
+## Rule: updating these docs
+
+A change a user or another agent would notice (a new command, config key, stage, evidence kind or eval
+case) updates `README.md` (what the workflow does) or `tools/android-workflow/README.md` (the CLI
+reference) in the same commit; the reasoning behind a CLI decision goes in `docs/cli-decisions.md`.

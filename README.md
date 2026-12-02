@@ -107,6 +107,7 @@ Everything points at one source of truth, so edits to the workflow apply at once
 | PR Watcher | `gh`, logged in (GitHub only) |
 | Device check | A phone or emulator in `adb devices`, or just an emulator created once in Android Studio (Device Manager): the workflow opens it when nothing is connected. Maestro is installed automatically on first use |
 | Jira tickets | A Jira connector (MCP) in your coding tool, so the ticket text is fetched for you |
+| An app behind a login | Test accounts by kind in `device.accounts` (e.g. `free`, `plus`), their values in a local file outside the repo and the app's `.ai/flows/_login.yaml`: `android-workflow accounts init --target .` adds an empty entry per kind for you to fill. The CLI logs each flow's account in; agents never see the credentials |
 
 **Claude Code in auto mode:** `link.sh` also allows the workflow's own commands in
 `~/.claude/settings.json` (`Bash(python3 ~/.ai/bin/android-workflow:*)` and
@@ -141,13 +142,13 @@ command only to change one of them:
 ### 3. What happens
 
 1. Branch: on the base branch it creates `<user>/<TICKET>-<slug>`; on any other branch it keeps working there.
-2. Setup, first run only: learns the project's patterns and quality tools and saves them in `.ai/project-profile.md`. Later tickets reuse it.
+2. Setup, first run only: learns the project's patterns and quality tools and saves them in `.ai/project-profile.md`, plus a map of the app's screens with their deep links and selectors in `.ai/feature-map.md`. Later tickets reuse both.
 3. Depth: `express`, `standard` or `full`, from the ticket (see the table above).
 4. Planner: reads the code and writes verifiable acceptance criteria. The unchanged app builds in the background in its own checkout, so the device can capture the before state.
 5. Implementer: writes the change and the unit tests that prove it, following the Android skills the ticket needs (your app's own first). When the plan has independent parts, a Tech Lead splits it and up to 3 Implementers build the slices at once.
 6. Quality gate: formatter, compile, unit tests, detekt and lint for the touched modules. Failures go back to the Implementer, up to 2 times.
-7. Code reviewer: an independent review of the diff (bugs, side effects, callers, duplication, project conventions), in parallel with the gate. Blocking findings go back once.
-8. Device check: installs the app, reaches the change with Maestro flows and captures the evidence, paired with the before. The Planner decides per criterion: a video for anything that happens over time (a tap and its result, navigation, typing, loading, an error and its retry), a screenshot only for the look of one state, the filtered logcat for an analytics event or a sound; on doubt, a video. On an emulator the CLI records the clips itself (no length limit, and a flow that fails still leaves a video of the failure), with a clean status bar (12:00, full battery and signal, no notifications) and each tap drawn where it landed; the PR shows each clip as a player in its Before/After cell. A check that left a criterion unverified, or saw something odd, is PARTIAL and you choose: ready, draft or another round.
+7. Code reviewer: an independent review of the diff (bugs, side effects, callers, duplication, project conventions), in parallel with the gate. A risky diff (persistence, DI, navigation, the build, flows and lifecycle, a large or cross-module change) gets two reviewers with different focuses that never see each other's work, and a lone reviewer that is unsure calls a second one; the CLI merges both into one review (`review.panel`: `auto`, `single`, `always`). Blocking findings go back once.
+8. Device check: installs the app, reaches the change with Maestro flows and captures the evidence, paired with the before. The Planner decides per criterion: a video for anything that happens over time (a tap and its result, navigation, typing, loading, an error and its retry), a screenshot only for the look of one state, the filtered logcat for an analytics event or a sound; on doubt, a video. On an emulator the CLI records the clips itself (no length limit, and a flow that fails still leaves a video of the failure), with a clean status bar (12:00, full battery and signal, no notifications) and each tap drawn where it landed; the PR shows each clip as a player in its Before/After cell. Flows open a screen through its deep link from the feature map instead of tapping their way there, log in the test account each criterion needs, and run in one Maestro call (6 or more flows split across two emulators of the same AVD). A performance ticket repeats each flow and compares medians (frames, screen open, memory, cold start, Compose recompositions and stability) between the base and the change; a measured regression makes the check PARTIAL, never a block, and the PR gets the table. A check that left a criterion unverified, or saw something odd, is PARTIAL and you choose: ready, draft or another round.
 9. PR: commits only app code, pushes and opens the PR.
 10. PR Watcher: follows the PR until it is merged (below).
 
@@ -258,7 +259,7 @@ and the CLI reference in [`tools/android-workflow/README.md`](tools/android-work
 ```
 
 Checks the PR out in its own worktree, derives what it claims (PR body, Jira, the PR template's
-checked items), reviews the code (architecture, side effects), reads the attached screenshots and
+checked items), reviews the code (architecture, side effects; two reviewers on a risky diff, as above), reads the attached screenshots and
 videos, trusts CI when it passed on the PR head (else the local gate) and, when the PR changes UI,
 runs the device on the base APK and on the PR head. Then it shows the review it would post
 (verdict, at most 10 inline comments, `nit:` for non-blocking ones) and posts it by itself when it
