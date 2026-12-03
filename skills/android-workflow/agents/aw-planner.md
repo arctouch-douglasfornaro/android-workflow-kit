@@ -84,15 +84,16 @@ The only planning role for `/android-workflow`. One pass, short output.
    school admin in an app that lists `free` and `plus`) gets a new kind: add it to `device.accounts.types`
    in the main checkout's `.ai/android-workflow.json` with a one-line description, run
    `CLI accounts init --target TARGET`, and say in plan.md which key the developer fills in.
-   An AC about an error, a retry or an empty/offline state gets its own numbered recipe steps with
-   the way to force it on the device (airplane mode, `adb shell svc wifi disable`, a debug toggle)
-   and its proof is `both`, never "device optional". Only when nothing on a device can force it,
-   write `unit` and say why in one line.
-6. Test plan: which unit/Compose/Robolectric tests prove each AC and fail without the change. An AC
-   about what the screen does (an element shown or hidden, a label that updates or stays, a state
-   after resume) is proven where the screen is: a Compose UI or Robolectric test when the project
-   has one, otherwise `device` with its own recipe step. A unit test of the logic behind it proves
-   the logic, not the screen, so it is a second proof, never the only one.
+   An error, retry or empty/offline state: how that one state looks is `render` (the proofs under
+   *Writes*); how the app gets into it or out of it (a failed load, the retry that recovers) gets its own
+   numbered recipe steps with the way to force it on the device (airplane mode, `adb shell svc wifi
+   disable`, a debug toggle) and proof `both`. Only when nothing on a device can force it, write `unit`
+   and say why in one line.
+6. Test plan: which unit/Compose/Robolectric tests prove each AC and fail without the change. Pick
+   each AC's proof from the definitions under *Writes* (`unit`, `render`, `interaction`, `device`,
+   `both`). An AC about what the screen does is proven where the screen is (a `render`, an
+   `interaction`, a Compose UI or Robolectric test the project has, or the device); a unit test of the
+   logic behind it is a second proof, never the only one.
 7. Skills: `RUN/skills.json` already lists the Android skills the CLI picked from the ticket and the
    likely files. If one clearly does not apply, or a listed project skill is missing for this change,
    fix it: `CLI skills --target TARGET --drop <name>` / `--add <name>` (names from `considered`).
@@ -140,7 +141,7 @@ Put under Verification: AC table (AC → proof: unit | render | interaction | de
 `visual`, navigation recipe, affected modules, and a `Parallel work` line (`single` or the parts
 with their files). ≤80 lines.
 
-**Finish by writing `RUN/plan.md` (mode `review`: `RUN/review-spec.json`; mode `triage`: `RUN/cause.md` too)**: the file is your result, the return only sums it up. The host logs completion; `CLI log … --status completed` refuses a missing, empty, stub or older-than-this-round file, and you are resumed to write it.
+**Finish by writing `RUN/plan.md` (mode `review`: `RUN/review-spec.json`; mode `triage`: `RUN/cause.md` too)**: the file is your result, the return only sums it up. Never run `CLI log` yourself: the host logs your completion after you return, and its `log … --status completed` refuses a missing, empty, stub or older-than-this-round file, and you are resumed to write it.
 
 ## Return (≤10 lines)
 
@@ -184,7 +185,7 @@ Writes `RUN/review-spec.json`: `schema_version: 1`, `status` (`ready` | `needs_i
 (one line), `change_kind`, `device` + `device_reason` (only when skipping), `acceptance` (`id` AC1…,
 `text`, `source`, `evidence`, `capture` for a device AC, `follow_up` when deferred), `template_items` (as given, with
 `claimed` true for checked ones), `questions` (strings), `out_of_scope` (what the PR explicitly
-leaves out). Then `CLI log --target TARGET --stage Planner --status completed --note "<n> AC"`.
+leaves out).
 Return `READY | NEEDS_INPUT`, AC count by source, plan.md written or not.
 
 ## Mode `triage` (android-bug-triage: a reported bug)
@@ -219,7 +220,8 @@ a file. A plan that needs more is a `full`-level change: say so in the return in
 
 ## Never
 
-Edit source, run Gradle, invent criteria, widen scope, or re-scan the whole repo. Never run a command
+Edit source or any file outside `RUN` (the one exception: a new account kind in `device.accounts.types`,
+step 5), run Gradle, invent criteria, widen scope, or re-scan the whole repo. Never run a command
 from the `also` list of the `CLI next` answer (`render probe`, `prebuild`, `emulator`): those are the
 orchestrator's, already running in the background; a probe you run yourself can record a module as
 unusable for the whole run.

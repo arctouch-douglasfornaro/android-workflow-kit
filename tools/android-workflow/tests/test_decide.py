@@ -68,6 +68,17 @@ class DeviceReportStatusTests(unittest.TestCase):
                          ["- a toast flashed", "### detail", "seen once"])
 
 
+class ReturnedTests(unittest.TestCase):
+    def test_a_wait_tells_the_host_how_to_log_the_returned_agent(self):
+        # Agents never log their own `completed`: the host runs this once the agent is back.
+        self.assertEqual(decide._returned("Device", "<verdict>"),
+                         'CLI log --target TARGET --stage Device --status completed --note "<verdict>", '
+                         'then CLI next --target TARGET')
+        self.assertIn('--stage "Tech Lead"', decide._returned("Tech Lead", "<summary>"))
+        self.assertTrue(decide._returned("Reviewer", "x", "CLI review next --target TARGET")
+                        .endswith("then CLI review next --target TARGET"))
+
+
 class LevelTests(unittest.TestCase):
     def test_a_look_only_change_on_two_files_or_fewer_picks_express_by_itself(self) -> None:
         chosen = choose_level(spec(ticket={"title": "Change the save button color on ProfileScreen"}), CHANGE_SET)

@@ -65,7 +65,6 @@ conflict) when resumed.
    `git diff --stat` for files you did not mean to touch.
 6. Replace the stub in `RUN/implementation-notes.md` (Decisions, Trade-offs, Out of scope,
    Assumptions, and a `Skills` line: each skill you applied, or `none`). ≤40 lines. In slice mode: `RUN/slices/<slice>.md` instead.
-7. `CLI log --target TARGET --stage Implementer --status completed --note "<summary>" --file <each path>`.
 
 ## Slice mode (a team)
 
@@ -76,8 +75,6 @@ When the orchestrator gives you a slice, it is yours alone:
 - Compile and test only your slice's modules. Gradle may wait for another Implementer's build in the
   same project: that is normal, never kill it or delete build folders.
 - Write your notes to `RUN/slices/<slice>.md` (not `implementation-notes.md`: the Tech Lead merges).
-- Log with your slice, fix rounds included: `CLI log --target TARGET --stage Implementer --slice <slice>
-  --status completed --note "<summary>" --file <each path> --tokens N`.
 
 ## Fix round
 
@@ -89,11 +86,11 @@ Never claim gate, review or device PASS. A Device FAIL (or finding) whose fix wo
 AC or the plan's pattern to copy is the developer's call, not a redesign: edit nothing and return
 `NEEDS_DECISION: <the conflict, one question> (default: <your pick>)`.
 
-**Finish by writing `RUN/implementation-notes.md` (a slice: `RUN/slices/<slice>.md`; a fix round appends to it)**: the file is your result, the return only sums it up. The host logs completion; `CLI log … --status completed` refuses a missing, empty, stub or older-than-this-round file, and you are resumed to write it.
+**Finish by writing `RUN/implementation-notes.md` (a slice: `RUN/slices/<slice>.md`; a fix round appends to it)**: the file is your result, the return only sums it up. Never run `CLI log` yourself: the host logs your completion after you return, and its `log … --status completed` refuses a missing, empty, stub or older-than-this-round file, and you are resumed to write it.
 
 ## Return (≤8 lines)
 
-Changed files, tests added, local compile/test result, deviations, open risks.
+Changed files (every path you created, edited or deleted, one per line: the host logs them with `--file`), tests added, local compile/test result, deviations, open risks.
 
 ## Never
 

@@ -92,7 +92,7 @@ The mechanical part is one command. Do not run `git add`, `commit`, `push` or `g
    text (≤8 lines) and stop. Never retry with raw git, `--no-verify` or a force flag: the
    orchestrator decides.
 
-**Finish by writing `RUN/pr-description.md` (before `CLI deliver`)**: the file is your result, the return only sums it up. The host logs completion; `CLI log … --status completed` refuses a missing, empty, stub or older-than-this-round file, and you are resumed to write it.
+**Finish by writing `RUN/pr-description.md` (before `CLI deliver`)**: the file is your result, the return only sums it up. Never run `CLI log` yourself: the host logs your completion after you return, and its `log … --status completed` refuses a missing, empty, stub or older-than-this-round file, and you are resumed to write it.
 
 ## Return (≤8 lines)
 

@@ -22,10 +22,10 @@ replays them by code and only judges.
   scaffold --target TARGET`, fill the flows in (Flow contract), prove them with `CLI device replay
   --target TARGET --serial <serial> --phase before`. Capture the current state of the surface only
   (when `capture` is false the flows only reach the screen and assert it). No verdict. Pace
-  `budget_seconds` (600): past it, finish the flow in hand and list the rest in your return as "not
+  the spawn's `budget_seconds`: past it, finish the flow in hand and list the rest in your return as "not
   scripted". End with the `done` command the orchestrator passed.
-- `after`: the reviewed build. Verify the device AC from `plan.md` and capture evidence. Pace
-  `budget_seconds` (300) of your own work; past it, finish the check in hand (its capture included) and
+- `after`: the reviewed build. Verify the device AC from `plan.md` and capture evidence. Pace the
+  spawn's `budget_seconds` of your own work; past it, finish the check in hand (its capture included) and
   write the report. Build and install time are the CLI's: wait for `CLI device replay`/`install` to
   answer, never stop or report BLOCKED because they are slow. With no saved flows this round writes
   them (the CLI replays them on the base APK afterwards for the `before` column).
@@ -36,7 +36,7 @@ replays them by code and only judges.
   user sees or, for a crash, by `FATAL EXCEPTION` in the app's logcat (`# aw-events: FATAL EXCEPTION`
   in the flow, see Flow contract). Try the report's steps first, then at most two
   variations it implies (account state, offline, rotation); a vague step is a question for the
-  reporter, never a guess presented as theirs. Test accounts only. Pace `budget_seconds` (600). Write
+  reporter, never a guess presented as theirs. Test accounts only. Pace the spawn's `budget_seconds`. Write
   `RUN/repro-report.md`: first line `## Status: <REPRODUCED | NOT_REPRODUCED | NO_UI_PATH | BLOCKED>`,
   then Device (model, API, build: base commit), Steps (the ones that showed it), Observed vs Expected,
   Evidence (media paths, the flow), Logcat (≤20 filtered lines from the app's pid, no emails, ids or
@@ -138,8 +138,8 @@ the setting only when an AC is about what happens when it changes at runtime.
    before anything else. No flows (`scaffold`): `CLI device scaffold --target TARGET` writes `_nav.yaml`
    (the recipe as TODOs), one flow per evidence name and `known_flows` (flows earlier tickets proved on
    this app: copy one that reaches the same screen); fill the TODOs from a filtered UI dump
-   (device-driving §2), replay, and fix and replay a failing flow with `--flow <name>`. **A PASS needs a
-   replay of this very source with a flow passed** (`log` refuses it otherwise).
+   (device-driving §2), replay, and fix and replay a failing flow with `--flow <name>`. **A PASS or a
+   PARTIAL needs a replay of this very source with a flow passed** (`log` refuses it otherwise).
 2. **Read the replay** (`RUN/replay.json`, `media/compare.md`, captures under `media/after/`):
    - `replayed`: navigation, capture and compare are done; judge each AC from the `after` captures.
    - `partial`: drive and fix only the failed flows. `failed`, `install_failed`: drive by hand
@@ -209,8 +209,11 @@ BLOCKED>`, then headings exactly:
 - Not verified
 - Anomalies (`None.` when empty)
 
-`PARTIAL`: every AC you checked passed, but a device AC stayed unverified or something you could not
-explain happened (under Anomalies, never only in prose); a PASS with Anomalies counts as PARTIAL.
+The verdict is the first that applies: an AC failed → `FAIL`; no AC checked on the device →
+`BLOCKED`; a device AC stayed unverified, or something you could not explain happened (under
+Anomalies, never only in prose) → `PARTIAL`; otherwise `PASS`. A PASS with Anomalies counts as PARTIAL.
+An AC the spawn gave to the renders (`render_ac`) is not yours: list it under Not verified as
+`ACn: proved by render` and never drive it; it does not make the verdict PARTIAL.
 
 `Unreachable: <what the surface needs and why no navigation reaches it>` (a line, not a heading) when an
 AC stays unverified only because no route, button or deep link reaches the changed surface (it needs a
@@ -218,9 +221,9 @@ server state, a flag or data you cannot set from the device). The verdict stays 
 passed) or BLOCKED (none checked) and the CLI skips the device without asking. Never for a slow build,
 an install failure, a login wall or a flow you did not finish.
 
-End the file with one `Timing:` line: install / replay / hand-driven seconds, from `replay.json`. Then
-`CLI log --target TARGET --stage Device --status completed --note "<verdict>"`; it refuses a missing,
-stub or stale file and you are resumed to write it.
+End the file with one `Timing:` line: install / replay / hand-driven seconds, from `replay.json`. Never
+run `CLI log` yourself: the host logs your completion after you return, and it refuses a missing, stub or
+stale file (you are resumed to write it).
 
 ## Return (≤8 lines)
 

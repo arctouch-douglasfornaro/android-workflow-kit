@@ -281,6 +281,13 @@ def _answer(next_step: str, why: str, **fields: Any) -> dict[str, Any]:
     return {"next": next_step, "why": why, **{key: value for key, value in fields.items() if value not in (None, [], {})}}
 
 
+def _returned(stage: str, note: str, then: str = "CLI next --target TARGET") -> str:
+    """The host's step when the agent it waits for already returned: agents never log their own
+    `completed`, and a stage never logged leaves `next` waiting forever."""
+    shown = f'"{stage}"' if " " in stage else stage
+    return f'CLI log --target TARGET --stage {shown} --status completed --note "{note}", then {then}'
+
+
 def _spawn(agent: str, why: str, **fields: Any) -> dict[str, Any]:
     return _answer("spawn", why, agent=agent, **fields)
 
@@ -405,7 +412,8 @@ def _decide(target: Path, agent_dir: Path, no_device: bool, no_watch: bool = Fal
     if state.get("status") == "completed":
         delivery = _read(agent_dir / "delivery.json")
         if not delivery and (stages.get("T8") or {}).get("status") == "started":
-            return _answer("wait", "Delivery is writing the PR description and opening the PR", agent="aw-delivery")
+            return _answer("wait", "Delivery is writing the PR description and opening the PR", agent="aw-delivery",
+                           if_returned=_returned("Delivery", "<its first line>"))
         if not delivery and autonomy.get(target, "open_pr") == "ask" and not (state.get("approved") or {}).get("deliver"):
             return _answer("ask_user", "the run passed; autonomy open_pr=ask waits for the developer's OK",
                            question="The run is done (see the stage log and the office). Open the PR"
@@ -441,7 +449,8 @@ def _decide(target: Path, agent_dir: Path, no_device: bool, no_watch: bool = Fal
         and planner.get("status") != "started" and not spec.get("replan")
     if level != "express" and not planner_done:
         if planner.get("status") == "started":
-            return _answer("wait", "the Planner is working", agent="aw-planner")
+            return _answer("wait", "the Planner is working", agent="aw-planner",
+                           if_returned=_returned("Planner", "<n> AC"))
         if spec.get("replan"):
             answered = [q for q in spec.get("business_questions") or [] if q.get("answer") is not None]
             return _spawn("aw-planner", "the developer answered the Planner's questions: finish the plan with them",
@@ -462,7 +471,8 @@ def _decide(target: Path, agent_dir: Path, no_device: bool, no_watch: bool = Fal
                                                                for item in implementer["slices"].values())
                                                        and not implementer.get("integrated")):
         if lead.get("status") == "started":
-            return _answer("wait", "the Tech Lead is integrating", agent="aw-tech-lead")
+            return _answer("wait", "the Tech Lead is integrating", agent="aw-tech-lead",
+                           if_returned=_returned("Tech Lead", "<summary>"))
         return _spawn("aw-tech-lead", "every slice is done: integrate them before the gate", stage="Tech Lead",
                       mode="integrate", note="integrate the slices")
     working = [sid for sid, item in (implementer.get("slices") or {}).items() if (item or {}).get("status") == "started"]
@@ -474,10 +484,10 @@ def _decide(target: Path, agent_dir: Path, no_device: bool, no_watch: bool = Fal
         return _answer("wait", "the Implementer is working" + (f" ({', '.join(working)})" if working else "")
                        + ("; its notes look complete" if done else ""), agent="aw-implementer",
                        # A returned agent whose `completed` was never logged leaves `next` waiting forever.
-                       if_returned='CLI log --target TARGET --stage Implementer --status completed --note "<summary>", '
-                                   "then CLI next --target TARGET" if done else None)
+                       if_returned=_returned("Implementer", "<summary>") if done else None)
     if lead.get("status") == "started":
-        return _answer("wait", "the Tech Lead is working", agent="aw-tech-lead")
+        return _answer("wait", "the Tech Lead is working", agent="aw-tech-lead",
+                       if_returned=_returned("Tech Lead", "<n> slices"))
 
     errors = implementation_errors(target)
     if errors and implementer.get("status") != "completed":
@@ -524,7 +534,8 @@ def _decide(target: Path, agent_dir: Path, no_device: bool, no_watch: bool = Fal
         if not review_now and not reviewer_running:
             todo.append("reviewer")
         if not todo:
-            return _answer("wait", "the gate and the Reviewer are running")
+            return _answer("wait", "the gate and the Reviewer are running",
+                           if_returned=_returned("Reviewer", "<status>, N blocking") if reviewer_running else None)
         delta = bool(review_state.get("reviewed_tree")) and review_verdict in {"approved", "changes_requested"}
         tree = None
         if "reviewer" in todo:
@@ -671,7 +682,8 @@ def _decide(target: Path, agent_dir: Path, no_device: bool, no_watch: bool = Fal
             return _draft("the device check is blocked: see device-report.md", state)
         fails = failed_rounds(device_state, {"fail"}, device_verdict if device_now else None, fingerprint)
         if device_now and state.get("device_rerun") == fingerprint and device_state.get("status") == "started":
-            return _answer("wait", "the Device agent is replaying again after device errors", agent="aw-device")
+            return _answer("wait", "the Device agent is replaying again after device errors", agent="aw-device",
+                           if_returned=_returned("Device", "<verdict>"))
         rerun = replay_not_the_change(agent_dir, fingerprint) if device_now and device_verdict == "fail" else None
         if rerun and state.get("device_rerun") == fingerprint:
             return _draft(f"the device failed twice on this source on device errors, not on the change ({rerun})", state)
@@ -689,7 +701,8 @@ def _decide(target: Path, agent_dir: Path, no_device: bool, no_watch: bool = Fal
             return _fix_round(agent_dir, team, ["D1"], review, "the device check failed", fingerprint,
                               sources=["device-report.md"])
         if device_state.get("status") == "started" and not rerun:
-            return _answer("wait", "the Device agent is working", agent="aw-device")
+            return _answer("wait", "the Device agent is working", agent="aw-device",
+                           if_returned=_returned("Device", "<verdict>"))
         if no_device:
             if proof["mode"] == "both":
                 waiting_render = _render_for_both(target, agent_dir, spec, proof, team, review, fingerprint, state, record)

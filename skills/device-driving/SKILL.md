@@ -88,7 +88,7 @@ The `tr '<' '\n'` is what makes the filter work at all. Without it every pipelin
 adb exec-out uiautomator dump /dev/tty
 # or: adb shell uiautomator dump /sdcard/ui.xml && adb pull /sdcard/ui.xml ui.xml
 ```
-Find the target node, read its `bounds="[x1,y1][x2,y2]"`, and tap the center `((x1+x2)/2, (y1+y2)/2)`. Match nodes by `resource-id`, `text`, or `content-desc` so the step survives screen-size changes.
+In the adb fallback only (§9; a Maestro flow never taps coordinates): find the target node, read its `bounds="[x1,y1][x2,y2]"`, and tap the center `((x1+x2)/2, (y1+y2)/2)`. Match nodes by `resource-id`, `text`, or `content-desc` so the step survives screen-size changes.
 
 **Compose test tags are not ids by default:** Maestro's `id:` matches a `Modifier.testTag` only when the
 app sets `testTagsAsResourceId = true` in a semantics block; otherwise match the visible text or content
@@ -108,11 +108,13 @@ Driving the UI by hand — `input tap/text/swipe/keyevent`, `screencap`, `screen
 
 Reading device logs is the one driving-adjacent capability Maestro does not provide, so `logcat` **always** stays on adb — even in an otherwise 100%-Maestro run. This is not a fallback; it is the expected division of labor (Maestro drives the UI, adb reads the log). It is often the strongest objective evidence a manual test has (e.g. observing a network request fire at a specific moment), so keep using it.
 
+Never clear the log (`adb logcat -c`): a workflow replay reads logcat while its flows run, and another run may share the device. Read from a mark instead:
+
 ```bash
-adb logcat -c                                                              # clear before the action
+since=$(adb shell date '+%m-%d %H:%M:%S.000')                              # mark before the action
 # ... perform the action ...
-adb logcat -d | grep -iE "exception|fatal|http|401|403|<feature-keyword>" | tail -60
-adb logcat -d --pid $(adb shell pidof -s <pkg>) | tail -80                 # scope to the app's process
+adb logcat -d -T "$since" | grep -iE "exception|fatal|http|401|403|<feature-keyword>" | tail -60
+adb logcat -d -T "$since" --pid $(adb shell pidof -s <pkg>) | tail -80                 # scope to the app's process
 ```
 
 ---
@@ -151,13 +153,13 @@ Only what is not already stated where you would hit it — the `am start` / non-
 
 Every dump, screenshot and `logcat -d` lands in context; keep each one small:
 
-- **Reuse recorded bounds instead of re-dumping.** If the Maestro flow or `device-report.md` already has a node's `bounds="[x1,y1][x2,y2]"` for a tap target you need again, tap it directly — don't re-run `uiautomator dump` to rediscover coordinates you (or the `before` capture) already found. Only re-dump when the UI has genuinely changed (a new screen, a different app state) or the recorded bounds fail.
+- **In the adb fallback, reuse recorded bounds instead of re-dumping.** If the Maestro flow or `device-report.md` already has a node's `bounds="[x1,y1][x2,y2]"` for a tap target you need again, tap it directly — don't re-run `uiautomator dump` to rediscover coordinates you (or the `before` capture) already found. Only re-dump when the UI has genuinely changed (a new screen, a different app state) or the recorded bounds fail.
 - **Filter `uiautomator dump` at the source, splitting it into lines first** — the §2 pipeline, not a bare `grep`. Unsplit, every filter returns the whole tree.
 - **Prefer a small state check over a full screenshot for intermediate verification.** `adb shell dumpsys activity activities | grep -iE "topResumedActivity|mResumedActivity"` (a few lines) confirms "did navigation land where expected" just as well as a screenshot + visual inspection, for a fraction of the tokens. Reserve actual `screencap` calls for moments that are genuinely evidence-worthy (the final state recorded in `device-report.md`), not every intermediate tap.
   **But only when the hop crosses an activity.** `topResumedActivity` is blind to anything that happens *inside* one — a Compose destination, a bottom sheet, a dialog, a server-driven modal all leave it unchanged, so it will happily report success for a navigation that never occurred. For an in-activity hop the cheap check is the §2 pipeline reduced to text (`… | tr '<' '\n' | grep -oE 'text="[^"]+"'`), which is still two orders of magnitude smaller than a screenshot; a Maestro `assertVisible` on the expected string is cheaper still, since it costs nothing beyond the run's one-line output.
   Cheapest first, for the same question: `assertVisible` in the flow → filtered text dump → `dumpsys` (cross-activity only) → screenshot (evidence only).
-- **Scope `logcat` reads.** Always `adb logcat -c` before the action, then read with a targeted filter (`grep -iE "exception|fatal|<feature-keyword>"`) and a `tail -N` cap — never read an unscoped, unfiltered log back into context.
-- **Batch related adb calls into one Bash invocation** (e.g. a tap, a short sleep, then the next tap, chained with `&&`/`;` in one command) rather than one tool call per micro-step — fewer round trips means less repeated context overhead across a long device session.
+- **Scope `logcat` reads.** Mark the time before the action (§6), then read from it with a targeted filter (`grep -iE "exception|fatal|<feature-keyword>"`) and a `tail -N` cap — never read an unscoped, unfiltered log back into context.
+- **Batch related adb calls into one Bash invocation** (e.g. a tap and the filtered dump that confirms it, chained with `&&`/`;` in one command; never a fixed `sleep` between them) rather than one tool call per micro-step — fewer round trips means less repeated context overhead across a long device session.
 - **Script it once, replay it after.** A flow written in `before` and replayed by `CLI device replay` costs no tokens and about the flow's own run time; hand-driving the same path in `after` costs a model round trip per tap. Fixed sleeps are the other waste: wait on a visible string, never a timer. After fixing one flow, replay only it (`CLI device replay --flow <name>`): a full replay reruns every flow, while a flow that already passed on this build is reused.
 - **A clip is the evidence of a behavior.** Anything that happens over time (a tap and its result, navigation, a sheet opening, loading, an error and its retry) is recorded inside the Maestro flow (`startRecording` / `stopRecording`), as long as the behavior takes; stills are for the look of one state. In the workflow the spawn's `evidence` says which AC are clips.
 
@@ -215,6 +217,6 @@ appId: <debug-package>        # from the project profile
 **Caveats (verified on this repo/device):**
 - **`openLink` with the app's own scheme (`<app-scheme>://…`) opens the app**: that is how a flow reaches a screen the feature map links to (a workflow replay rewrites a flow that taps its way there). **`openLink: "https://…"` may open the system browser** instead (App Links aren't verified for the debug build): for an `https` link use adb with the package forced (§1), or `launchApp` + in-app taps.
 - **Recording.** Maestro's own `startRecording` uses the device's encoder (`adb screenrecord`), which many emulator images lack (`Encoder failed (err=-38)`) and which can fail with `UNASSIGNED_LAYER_STACK`. In a workflow replay on an emulator this does not matter: `CLI device replay` records through the emulator console and cuts each clip between the flow's `startRecording` and `stopRecording` steps, so keep those steps and never trade a clip for stills. Only on a physical device, or when you drive by hand outside a replay, can recording fail: then `CLI evidence capture --kind video --seconds N` (console recording on an emulator) or `adb screenrecord` ([`adb-fallback.md`](./adb-fallback.md) §3), and a still only as the last resort, said once under Anomalies.
-- **A deep link opens the app: never `launchApp` after `openLink`** (it restarts the app to home). Start from a known state (`clearState`, or undo the progress the flow leaves) so a replay does not depend on the last one.
+- **A deep link opens the app: never `launchApp` after `openLink`** (it restarts the app to home). Start from a known state (undo the progress the flow leaves) so a replay does not depend on the last one. `clearState` wipes the login and the test data: outside the login subflow, use it only where your agent's rules allow (`aw-device`: never).
 - **A replay flow that failed twice unchanged is not run again** on the same source (`replay.json` marks it `skipped`): edit the flow or its `_helper`, or delete it, before the next replay.
 - A failing `assertVisible` aborts the flow **before** any later `stopRecording`: Maestro's own clip is lost (in a replay on an emulator the CLI keeps it as `failure-<name>.mp4`). Assert after `stopRecording` what may fail.

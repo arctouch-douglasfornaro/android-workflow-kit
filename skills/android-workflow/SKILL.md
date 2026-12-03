@@ -64,6 +64,15 @@ A permission prompt or a denied tool call is not the user deciding against the P
 Keep log notes neutral (`--note "writing the PR description"`), never a list of git verbs such as
 "commit, push, open PR": a host's safety check may read those words as a destructive git command.
 
+**Autonomy.** How much `next` decides without asking is the run's autonomy policy: a level
+(`careful`, `balanced` by default, `autonomous`) plus any key set next to it, from the developer's
+config, the project's `.ai/android-workflow.json` → `autonomy`, or `start --autonomy` for one run
+(`CLI autonomy --target T` prints it and where each value came from). It covers a Planner question with
+a default, a PARTIAL device check, a critical change, an infra failure, a long device wait, opening the
+PR (`open_pr: ask` → after the developer's OK, `CLI approve --target T deliver`) and merging. Never apply
+it yourself: `next` already did, and answers with the decision or an `ask_user`. No level lets a
+credential leave the machine, force-pushes, skips hooks, or pushes a PR round the developer did not see.
+
 ## Resolve paths
 
 1. `TARGET` = `--target`, else the current workspace if it has `settings.gradle(.kts)`.
@@ -105,6 +114,17 @@ high/medium/low reasoning on Codex (`model` and `model_reasoning_effort` in `.co
 a newer model is a one-line change there and in the test that pins them); Cursor and Gemini inherit
 the session model. Setup is strong because it runs once per build configuration and every later run
 trusts what it records.
+
+### Terms
+
+- **Proof** (`--proofs`): what proves an AC: `unit | render | interaction | device | both`.
+  **Capture** (`--evidence`): the media the device keeps for it: `video | still | events | none`.
+  **Evidence name**: the name a recipe step gives one capture (``Capture `<surface>-happy` ``); it names
+  the flow and its files in `media/before` and `media/after`.
+- **Round**: a fix round the CLI counts (gate, review, device: `fix` from `next`). A **local retry** is an
+  agent's own compile or test correction inside one round (the Implementer's two); the CLI never counts it.
+- **The watch**: the `pr wait` loop of step 5. The **PR Watcher** is the agent (`aw-pr-watcher`) that
+  loop spawns for each `action`.
 
 ### How to delegate, per host
 
@@ -249,8 +269,8 @@ CLI cleanup --target T [--all] [--pr N] [--base] [--dry-run]   (worktrees of mer
    - `spawn` with `with_agent` (route `both`): spawn both in the same turn: `aw-device` for the AC that
      need a running app and the `with_agent` (`aw-media` mode `render`) for `render_ac`, the states the
      device does not reach. Tell the Device agent those AC are the renders' and not to spend its budget on them.
-   - `spawn` of `aw-media` mode `render` (route `render`, or no device): pass `ac`, `modules`, `design`,
-     `budget_seconds`; it writes `RUN/render-request.json`, runs `CLI render run`, judges the images and
+   - `spawn` of `aw-media` mode `render` (route `render`, or no device): pass `ac`, `interaction_ac`,
+     `modules`, `design`, `budget_seconds`; it writes `RUN/render-request.json`, runs `CLI render run`, judges the images and
      runs `CLI render verdict` (in the `render` route that verdict is the device report). No emulator, no APK.
    - `fetch_design`: the ticket links a Figma frame. With the Figma tool (MCP: `create_session`, then
      `get_design_context` for each `links` entry; `get_screenshot` too when the host can save it as a file)
@@ -271,15 +291,22 @@ CLI cleanup --target T [--all] [--pr N] [--base] [--dry-run]   (worktrees of mer
    - `watch` / `done`: step 5 / the Done summary; run `also` (`CLI emulator --stop`: gives the device
      back and closes the emulators the workflow started that no other run is waiting for) first.
 
-   Agent returns that `next` cannot read from files are yours: `NEEDS_INPUT` (Planner) → if `next` does
-   not already say `ask_user`, run `CLI update-spec --target TARGET --question "q1|q2"`; ask, `CLI resume` each
-   answer, then `next` (it re-runs the Planner with the answers); `NEEDS_OTHER_SLICE` → the Tech
-   Lead; `BLOCKED` from the Implementer (an environment error) → tell the user; `NEEDS_DECISION`
-   from the Implementer (a Device FAIL whose fix contradicts an AC or the plan's pattern) → ask the
-   developer that one question, then resume it with the answer (an AC change: `CLI update-spec
-   --acceptance … --proofs …` first), never a redesign fix round on your own; `NEEDS_APPROVAL`
-   (Delivery) → see *Invocation*. A red gate is never waived by hand; a gate that itself looks wrong
-   (a misclassified waiver, a parser miss) is a toolkit defect: `finish --draft`. No agent edits the
+   When an agent returns, log its `completed` yourself (agents never run `CLI log`; see *Chat log and
+   telemetry*), then act on its first word. Verdicts in files (`approved`, `PASS`, `FAIL`, `PARTIAL`, the
+   Device's `BLOCKED`) are `next`'s to read; these returns are yours:
+
+   | Return | From | You do |
+   |---|---|---|
+   | `READY`, `TEAM`, `SINGLE`, a summary | any | `next` |
+   | `NEEDS_INPUT` | Planner | unless `next` already says `ask_user`: `CLI update-spec --target TARGET --question "q1\|q2"`; ask, `CLI resume` each answer, `next` (it re-runs the Planner) |
+   | `NEEDS_DECISION` | Implementer | ask the developer that one question; resume it with the answer (an AC change: `CLI update-spec --acceptance … --proofs …` first); never a redesign round on your own |
+   | `NEEDS_OTHER_SLICE` | Implementer (slice) | resume the Tech Lead with it |
+   | `BLOCKED` | Implementer | an environment error: tell the developer and stop |
+   | `TOOLKIT_DEFECT` | Implementer | `finish --draft "<the defect>"`, then Delivery |
+   | `NEEDS_APPROVAL` | Delivery | see *Invocation* |
+
+   A red gate is never waived by hand; a gate that itself looks wrong (a misclassified waiver, a
+   parser miss) is a toolkit defect: `finish --draft`. No agent edits the
    toolkit (`~/.ai`) during a run; `start` fingerprints the code that judges a run, and a change to it
    is noted in the stage log and fingerprinted again (the run goes on; never re-run `start` for it).
    `start` on a run that is not finished resumes it: every AC, stage, verdict and metric stays; a new
@@ -442,9 +469,17 @@ skill on the same topic wins. Never copy a project's skills into the kit.
 Right before you spawn or resume an agent that `CLI next` did not already log (its answer says
 `logged`; Setup, the PR Watcher and team slices are yours), run `CLI log --stage <Role> --status
 started --note "<one line>"`: it starts that agent's clock and lights its desk in the office.
-Every `completed` passes the token total the agent's result reports (`--tokens N`), never an
-estimate; add `--wait-seconds S` when you paused to ask the user.
+You own every `completed`: when an agent returns, run `CLI log --stage <Role> --status completed
+--note "<its first line>"` (a slice: `--slice S<n>`; the Implementer and the Tech Lead: `--file` for each
+path their return lists), with the token total the host reports for that agent (`--tokens N`), never an
+estimate; add `--wait-seconds S` when you paused to ask the user. A second Reviewer (`role: second`) is
+never logged.
 Speak in role names, one line per stage: `Reviewer: approved, 0 blocking → review.json`.
+Retro notes are yours too: when something in the kit got in the way (an agent's return or the developer
+says an instruction was unclear, missing or wrong, a tool was missing, a route was wrong, the developer
+corrected the run), run `CLI retro note --target T --stage <role> --cause <cause> --text "<about the
+workflow, never the app>"` before Done; at most 5 per run (stages and causes:
+`skills/android-workflow-improve/SKILL.md` → Notes during a run).
 
 ## Stop
 

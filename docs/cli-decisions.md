@@ -370,12 +370,12 @@ Durable log: `RUN/stage-log.md`; time and tokens per stage: `RUN/stage-metrics.j
 debug runs and find improvements). Every `log` for an agent stage passes the token total that
 agent's result reports (`--tokens N`); never estimate. When the host's transcript names the agent
 (Claude Code, Codex) the CLI's own reading wins and a different `--tokens` is kept as
-`tokens_reported`; `processed_tokens` adds up every request of the round (cached input included). When the agent already logged its own
-`completed` (with `--file`), log `completed` again with `--tokens`: a second `completed` of the same
-round merges into the first, it is not counted twice (and the chat log keeps one line). A `log …
---status started` that warns the toolkit code changed since `start` → run `CLI start` for the ticket
-again before the gate (it keeps the Planner's decisions, an approved review and a PASS device report
-of the unchanged source, and archives the earlier metrics). Edits to role files or this skill never
+`tokens_reported`; `processed_tokens` adds up every request of the round (cached input included). The orchestrator owns every `completed`: agents never run `CLI log`, so one writer logs each round
+(with `--file` for the paths the Implementer or Tech Lead returned). Every `wait` on an agent carries
+`if_returned`, the exact `log` command to run once that agent is back, because a stage never logged
+leaves `next` waiting forever. A second `completed` of the same round (an older agent that still logs
+its own) merges into the first and is not counted twice. A toolkit change since `start` is noted in
+the stage log and fingerprinted again; the run goes on, and edits to role files or this skill never
 block the gate. `log` answers with a `warnings` entry
 when an agent stage has none; if the host truly exposes no count, say so once in the final
 summary. When you paused to ask the user, add `--wait-seconds S` so waiting is not counted.

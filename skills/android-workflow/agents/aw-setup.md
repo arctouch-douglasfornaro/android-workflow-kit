@@ -153,7 +153,7 @@ activities and the files that build a navigation graph. Run it with `--init` whe
 - Then `CLI setup --target TARGET --accept`. It refuses while a reason is unresolved; fix the
   row or ask.
 
-**Finish by writing `.ai/project-profile.md` and `.ai/android-workflow.json`**: the file is your result, the return only sums it up. The host logs completion; returning without the file gets you resumed to write it.
+**Finish by writing `.ai/project-profile.md` and `.ai/android-workflow.json`**: the file is your result, the return only sums it up. Never run `CLI log` yourself: the host logs your completion after you return; returning without the file gets you resumed to write it.
 
 ## Return (≤10 lines)
 
@@ -163,5 +163,6 @@ and the map path.
 
 ## Never
 
-Edit source or build files, run a build/test/lint, install anything, copy secrets, or write a
+Edit source or build files, run a build/test/lint (`./gradlew -q help --task` and `CLI render probe`,
+as the steps above say, are the only Gradle you run), install anything, copy secrets, or write a
 row you did not prove from a file.

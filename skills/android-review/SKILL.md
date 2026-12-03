@@ -128,8 +128,10 @@ CLI review finish --target MAIN --pr N                                   (merged
      `done` whose `why` says "no new review" means the round was quiet with nothing to resolve: say so
      in one line and keep watching. Tell the developer its `tell` line: the watch ends with this
      session; later, `/android-review N` again or `CLI review status` answers what happened.
-   Agents log their own `completed` (Planner, Reviewer, Device); `aw-media` writes
-   `media-review.json` and does not log.
+   - Any other answer with a `command` or `then`: run it, then `next`. A `wait` whose agent already
+     returned: run its `if_returned`.
+   Agents never run `CLI log`: when the Planner, the Reviewer or the Device returns, log its `completed`
+   (`if_returned` gives the command). `aw-media` and a second Reviewer are never logged.
 4. **Watch** (default; skipped with `--no-watch`): `CLI review wait --target WT` (background, `--timeout 3300` on Claude Code)
    and act on its `status`, then wait again:
    - `new_commits` → step 1 again for a delta round (it re-reviews the new commits only and checks
@@ -212,7 +214,8 @@ In `RUN`: `pr-context.json` (with `copies`), `ticket/<KEY>.md`, `copy-diff/*.dif
 
 ## Done
 
-The review is posted (or the developer said stop). Show: PR URL, event, inline comment count, the
+The review is posted (or the developer said stop). When something in the kit got in the way, leave a
+retro note first, as android-workflow → *Chat log and telemetry* says (`--stage review`). Show: PR URL, event, inline comment count, the
 posted review URL, `RUN/review-draft.md`, and the absolute `media/before` / `media/after` paths
 when the device ran. The worktree stays while the PR is open.
 When the watch says the PR is over, run `CLI review finish --target MAIN --pr N` last: it removes the

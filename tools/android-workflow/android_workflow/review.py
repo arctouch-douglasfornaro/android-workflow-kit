@@ -1392,7 +1392,9 @@ def _decide(target: Path, record: bool, no_device: bool) -> dict[str, Any]:
             _log_posted(agent_dir, f"no new review: {why}")
         return _done(state, context, why)
     if waiting:
-        return _answer("wait", "waiting for " + ", ".join(waiting), agents=waiting)
+        return _answer("wait", "waiting for " + ", ".join(waiting), agents=waiting,
+                       if_returned=(decide._returned("Reviewer", "<status>, N blocking", "CLI review next --target TARGET")
+                                    if "aw-reviewer" in waiting else None))
 
     # 3. Device, only for a UI change (the Reviewer may require it; it never removes it). Static UI the
     # Planner proves with `evidence: render` is rendered on the JVM instead (or alongside, in parallel).
@@ -1513,7 +1515,8 @@ def _device_step(target: Path, agent_dir: Path, record: bool,
                 return late
         return None
     if entry.get("status") in {"started", "running"}:
-        return _answer("wait", "the Device agent is working", agent="aw-device")
+        return _answer("wait", "the Device agent is working", agent="aw-device",
+                       if_returned=decide._returned("Device", "<verdict>", "CLI review next --target TARGET"))
     stop = decide.device_stop(target, agent_dir, review=True)
     if stop:  # no third round, no device time past the budget: the draft says what was verified
         if record:

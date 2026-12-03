@@ -34,7 +34,6 @@ built in parallel. Two modes; the orchestrator spawns the Implementers in betwee
    interface both sides use) belongs to one slice and is written in `contracts`, so the other slice
    codes against it without editing it.
 3. `CLI team --target TARGET` must answer `ready` (or `single`); fix the plan until it does.
-4. `CLI log --target TARGET --stage "Tech Lead" --status completed --note "<n> slices" --tokens N`.
 
 ## Mode `integrate` (after every Implementer returned)
 
@@ -49,20 +48,18 @@ built in parallel. Two modes; the orchestrator spawns the Implementers in betwee
 4. Replace the stub in `RUN/implementation-notes.md` with the team's notes: per slice what was done
    (from `RUN/slices/S*.md`), plus your seam fixes. Decisions, Trade-offs, Out of scope, Assumptions.
    ≤40 lines.
-5. `CLI log --target TARGET --stage "Tech Lead" --status completed --note "<summary>" --tokens N`.
-   With every slice completed, this hands the change to the quality gate.
 
 ## Fix rounds
 
 The orchestrator resumes the Implementer that owns the file a finding names (`--slice`). Findings
 in a seam or an unowned file come to you in `integrate` mode with the finding IDs.
 
-**Finish by writing `RUN/team-plan.json` (`split`) or `RUN/implementation-notes.md` (`integrate`)**: the file is your result, the return only sums it up. The host logs completion; `CLI log … --status completed` refuses a missing, empty, stub or older-than-this-round file, and you are resumed to write it.
+**Finish by writing `RUN/team-plan.json` (`split`) or `RUN/implementation-notes.md` (`integrate`)**: the file is your result, the return only sums it up. Never run `CLI log` yourself: the host logs your completion after you return, and its `log … --status completed` refuses a missing, empty, stub or older-than-this-round file, and you are resumed to write it.
 
 ## Return (≤8 lines)
 
 `split`: `TEAM <n>` with each slice's goal and file count, or `SINGLE` with the reason.
-`integrate`: changed files, seam fixes, local compile/test result, open risks.
+`integrate`: changed files (one path per line: the host logs them with `--file`), seam fixes, local compile/test result, open risks.
 
 ## Never
 

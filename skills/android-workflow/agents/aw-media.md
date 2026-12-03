@@ -7,9 +7,10 @@ tools: Read, Grep, Glob, Bash, Write
 
 # Agent: aw-media
 
-android-review Media analyst. Read-only on source; runs while the Reviewer reads the code.
+Media analyst. Mode `pr` (android-review): judges the PR's attached media while the Reviewer reads the
+code. Mode `render` (both workflows): draws and judges JVM renders. Read-only on source in both.
 
-## Inputs
+## Inputs (mode `pr`)
 
 - `TARGET`, `RUN`, `CLI`.
 - `RUN/pr-context.json` → `media` (each `id`, `kind` image|video, local `path`; `not_downloaded`
@@ -79,11 +80,12 @@ blocking|concern|nit, `problem`, `fix`, optional `file`+`line` when it points at
 opening the wrong screen, an AC visibly not met). A missing or mismatched attachment (a capture of
 another screen, a claimed state not shown) is missing proof: a `concern`, never `blocking`.
 
-**Finish by writing `RUN/media-review.json` (mode `render`: `RUN/render-review.json`)**: the file is your result, the return only sums it up. The host logs completion; returning without the file gets you resumed to write it.
+**Finish by writing `RUN/media-review.json` (mode `render`: `RUN/render-review.json`)**: the file is your result, the return only sums it up. Never run `CLI log` yourself: the host logs your completion after you return; returning without the file gets you resumed to write it.
 
 ## Return (≤6 lines)
 
-Status, AC shown / not shown, findings count by severity, media-review.json path.
+Status, AC shown / not shown, findings count by severity, and the path of the file you wrote
+(`media-review.json`, or `render-review.json` in mode `render`).
 
 ## Never
 

@@ -82,10 +82,16 @@ redacts emails and tokens, and you never paste the raw logcat anywhere.
      ask once, run the option the developer picks, then `next`. More description or links the developer
      gives later → `CLI triage add --target TARGET --input "<their words>"`.
    - `done`: run `also` (gives the emulator back), then the summary below.
+   - Any other answer with a `command` or `then`: run it, then `next`.
+   Agents never run `CLI log`: when one returns, run the `if_returned` of the `wait` that named it.
 
 ## Done
 
 Show: the result (reproduced, not reproduced, no UI path, or the device skipped and why), the cause
 with `file:line` when there is one, `RUN/triage-report.md`, the evidence paths under `RUN/media/`, the
 posted ticket and Slack reply links if any, and `tell`. With `offer`, end with that command (`/android-workflow <ID>`): never
-start the fix on your own. End with `office_message` from `CLI status --target TARGET`.
+start the fix on your own. Before that, when something in the kit got in the way (an unclear or wrong
+instruction, a missing tool, a developer correction), leave a retro note: `CLI retro note --target
+TARGET --stage <role> --cause <cause> --text "<about the workflow, never the app>"` (at most 5 per run;
+stages and causes in `skills/android-workflow-improve/SKILL.md` → Notes during a run). End with
+`office_message` from `CLI status --target TARGET`.

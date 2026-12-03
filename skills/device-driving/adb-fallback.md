@@ -39,9 +39,9 @@ Then `Read` the PNG to inspect it. **Scaling note:** a screenshot shown scaled i
 ```bash
 # start (background); --time-limit max 180s, default 180:
 adb shell screenrecord --time-limit 50 --bit-rate 8000000 /sdcard/demo.mp4 &
-# ... perform the flow with input taps + small sleeps ...
+# ... perform the flow with input taps, each confirmed by a filtered dump (no fixed sleeps) ...
 adb shell pkill -INT screenrecord        # graceful stop so the file finalizes (or let --time-limit elapse)
-sleep 2
+sleep 2                                  # the file finalizes after the stop (not a UI wait)
 adb pull /sdcard/demo.mp4 demo.mp4
 ls -la demo.mp4                          # sanity-check it's non-trivial in size
 ```
