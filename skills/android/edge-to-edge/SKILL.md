@@ -1,6 +1,6 @@
 ---
 name: edge-to-edge
-description: "Universal Android edge-to-edge and window insets (system bars, IME, lists, FAB, dialogs). Use when UI can sit under the status or navigation bar or the keyboard. Never bumps the SDK."
+description: "Universal Android edge-to-edge and window insets (system bars, IME, lists, FAB, dialogs). Use when a change adds or moves a screen, a top or bottom bar, a FAB, the end of a list, a dialog or sheet, or a text field the keyboard can cover, or touches enableEdgeToEdge, WindowInsets or imePadding. Never bumps the SDK."
 ---
 
 # Edge-to-edge — universal

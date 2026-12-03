@@ -27,7 +27,10 @@ not from a hand-written test. Render the stateless composable with sample data; 
 
 ## Motion / interaction
 
-The Device stage + `device-driving` (Maestro). A Preview is not proof of a swipe or IME.
+What happens within one screen (a tap expands a card, typing enables Save, a swipe reveals Delete) is
+the `interaction` proof: `CLI render` runs the steps through the Compose test rule on the JVM and keeps
+a frame per step, when the module's render probe passed. Navigation, permissions, rotation, the network
+and the IME stay on the Device stage + `device-driving` (Maestro). A Preview is proof of neither.
 
 ## Device stills (when a device is connected)
 

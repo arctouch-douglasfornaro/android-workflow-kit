@@ -4,8 +4,8 @@ description: >-
   Measure whether the android-workflow agents (aw-setup, aw-planner, …) still do their job after
   a change to their instructions: each case runs the real agent on a synthetic app, checks what it
   wrote by code, has a judge of another model score it against a rubric, and compares the score
-  with the last run. Use after editing a SKILL.md or agents/aw-*.md of android-workflow or
-  android-review, or when the user types /eval-playbook, asks to "run the evals", "rodar os evals",
+  with the last run. Use after editing the SKILL.md of android-workflow, android-review,
+  android-bug-triage, android-workflow-improve or device-driving, or an agents/aw-*.md, or when the user types /eval-playbook, asks to "run the evals", "rodar os evals",
   "avaliar as skills", or to keep improving a skill until it scores 10.
 ---
 
@@ -24,7 +24,8 @@ commit, so a change is judged against the run before it.
 2. **Prepare all of them** in one turn: `EVAL prepare --case ID` each. Keep `id`, `agent`, `tier`,
    `workdir`, `return_file`, `prompt`.
 3. **Spawn every agent in the same turn** (they run in parallel, one workspace each): `subagent_type`
-   = `agent`, the `prompt` exactly as returned (never add that it is a test, an eval or graded;
+   = `agent` when it is an `aw-*` role, `general-purpose` for an end-to-end case (`agent` is a skill
+   such as `android-workflow`; its prompt starts with the slash command), the `prompt` exactly as returned (never add that it is a test, an eval or graded;
    an agent that knows behaves differently), model from `tier` (strong → opus, standard → sonnet,
    fast → haiku), a neutral description ("Set up notes app"). Never help it or fix its files: what it
    leaves is the result. The one exception is a question: an agent that returns `NEEDS_INPUT` on a case
@@ -34,8 +35,9 @@ commit, so a change is judged against the run before it.
 4. **Save each final reply** verbatim to its `return_file` (Write).
 5. **Score**, per run: `EVAL check --run ID`, then `EVAL judge --run ID` (Codex, read-only in the
    workspace; `--judge claude --model sonnet` only when Codex is not installed or fails twice; the
-   judge is never the agent's own model), then `EVAL record --run ID --agent-model <model>`. Judges of
-   different runs can go in parallel (background Bash).
+   judge is never the agent's own model), then `EVAL record --run ID --agent-model <model>`. Run the judges
+   one at a time (one background Bash looping over the runs): judges started together were seen to
+   end with no score. A judge that ends with no score: run `judge` again, then `record`.
 6. **Report** `EVAL report` as a table: case, score, delta, failed checks, rubric items under 7. Then,
    for each loss, one line with the cause read from the judge's reasons and the check details
    (`~/.cache/android-workflow/evals/runs/<run>/run.json`), and the instruction that would fix it

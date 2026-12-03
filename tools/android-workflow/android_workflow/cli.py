@@ -133,7 +133,6 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "max_consumer_modules": 12,
     },
     "execution": {"command_timeout_seconds": 900},
-    "overrides": {},
 }
 
 

@@ -195,6 +195,13 @@ never matched by signature) is matched by path and line ±3 against findings of 
 and `before_review`, both outside the recall. Idempotent by comment URL in
 `~/.cache/android-workflow/review-precision/`; `CLI review stats` sums them per repo and mode. A run with
 no ledger (from before it existed) gets one round rebuilt from review.json and the first post.
+- **Inbox** (`review_inbox.py`): the listener never reviews and reads no PR title, body or code; it
+  launches one ordinary `/android-review N` session per PR in its own terminal tab, so every draft and
+  OK stays in that PR's session. Drafts, forks, bots and authors outside `review.inbox.author_associations`
+  are reported once, never launched (launching builds the PR's code locally). `review finish` / `pr
+  finish` stop a session by the PID its launcher recorded only when that process is older than the PID
+  file (a reused PID is not ours); a session started by hand has no PID file and is never stopped.
+- **Worktree**: the PR head is always checked out in its own worktree, never in the developer's checkout.
 
 ## android-workflow: Concurrency and devices
 

@@ -1,7 +1,7 @@
 # Android Workflow Kit
 
 A tool-agnostic kit for running Android tickets end to end with coding agents
-(Claude Code, Codex, Cursor, Gemini CLI / Antigravity and any
+(Claude Code, Codex, Cursor, Gemini CLI and any
 [Agent Skills](https://agentskills.io) host). The agent writes the code; a
 standard-library Python CLI detects the project, localizes the change, runs the
 quality gate and device checks, and refuses to finish without a real source diff.
@@ -72,7 +72,7 @@ The repository mirrors `~/.ai`, which is where every host reads it from.
 | `bin/` | `android-workflow` launcher plus the helpers the CLI calls: `feature_setup.py` (project profile), `feature_workspace.py` (ticket branch/worktree) and `android_probe.py`. |
 | `skills/eval-playbook/`, `evals/`, `bin/skill_eval.py` | Evals for the agents' instructions: cases on a synthetic app, checks, a Codex judge and a score history. |
 | `skills/android-workflow-improve/` | Plans improvements to the three workflows from the local retro records of their runs (`CLI retro`), and makes the ones you approve, proved by the evals. |
-| `AGENTS.md` | Rules for coding agents working on this kit (run the evals after changing an agent). |
+| `AGENTS.md` | Rules for coding agents changing this kit: which files change agent behavior, the evals and tests each change needs, the commit convention and keeping the kit generic. |
 
 ## Install
 
@@ -343,8 +343,8 @@ rate), how often you changed the event, caught vs missed with the recall, and to
 (`~/.cache/android-workflow/review-precision/`) keeps the comment URL and the verdict only, never its
 text, author or file.
 
-Details: [`skills/android-review/SKILL.md`](skills/android-review/SKILL.md) and the design in
-[`docs/android-review-design.md`](docs/android-review-design.md).
+Details: [`skills/android-review/SKILL.md`](skills/android-review/SKILL.md) and the decisions in
+[`docs/cli-decisions.md`](docs/cli-decisions.md) → android-review.
 
 ## Triaging a bug
 
