@@ -96,6 +96,14 @@ Anything already there with the same name is moved to `~/.ai-backup/`, never del
 Everything points at one source of truth, so edits to the workflow apply at once in every tool. Run
 `link.sh` again only when the kit adds or removes an agent or skill.
 
+### Hosts
+
+Each agent has a tier (strong, standard, fast). On Claude Code that is opus, sonnet and haiku. On Codex
+it is `gpt-6.1-sol`, `gpt-6.1-terra` and `gpt-6-luna` with high, medium and low reasoning (`model` and
+`model_reasoning_effort` in `.codex/agents/aw-*.toml`; a newer model is a one-line change there and in
+the test that pins them). Cursor and Gemini use the session model. Setup runs on the strong tier because
+it runs once per build configuration and every later run trusts what it records.
+
 ## Use
 
 ### 1. Requirements on your machine

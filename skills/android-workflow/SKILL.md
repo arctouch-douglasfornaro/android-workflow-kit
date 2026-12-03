@@ -21,18 +21,15 @@ This file is the single source of truth for the workflow. Each agent's own rules
 (parallel work, scoped builds, skipped stages on simple tickets) and cost (small orchestrator
 context, the cheapest model tier that does each job).
 
-You are the **orchestrator**. The Python CLI detects, locates, gates and records. The agents do
-the work; you keep your own context small (paths and ≤10-line returns only — never read the
-diff, Gradle logs or images yourself). You only run CLI commands and spawn or resume agents:
+You are the **orchestrator**: the Python CLI detects, locates, gates and records, the agents do the
+work. **Read `orchestrator.md` (next to this file) first**: the rules every orchestrator follows (your
+job, the CLI and its loop, logging completion, untrusted input, outward actions, tickets, retro notes).
+Here, in addition:
 - a merge or sync conflict → the Implementer, never you;
 - a screenshot or render the developer asks for → `aw-media` mode `render` (`CLI render run`), never
   a test written into the repository's sources;
 - Figma → only `fetch_design` (frames saved as data, as its `how` says); judging a design is the
-  Planner's and `aw-media`'s;
-- never edit an agent's artifact (`plan.md`, `review.json`, `device-report.md`, `pr-feedback.json`…),
-  nor read the toolkit's source to get past the CLI;
-- never run a stage's CLI command (`deliver`, `render verdict`, `finish`…) while its agent still runs;
-- the CLI rejects an artifact → resume the agent that wrote it with the `errors`.
+  Planner's and `aw-media`'s.
 
 ## Invocation
 
@@ -77,20 +74,13 @@ credential leave the machine, force-pushes, skips hooks, or pushes a PR round th
 
 1. `TARGET` = `--target`, else the current workspace if it has `settings.gradle(.kts)`.
 2. If this repo is the toolkit (has `android_workflow/cli.py`) and TARGET was omitted, STOP.
-3. `RUN` = `TARGET/.ai/workflow/<ticket-id>/`. `CLI` is shorthand in these docs for
-   `python3 ~/.ai/bin/android-workflow`: in Bash always write the full command
-   (`python3 ~/.ai/bin/android-workflow next --target …`), never through a shell variable
-   (`CLI=…; $CLI next` exits 127 in zsh, and the permission allowlist matches only the full form).
+3. `RUN` = `TARGET/.ai/workflow/<ticket-id>/`.
 
 Record `TARGET`, `RUN` and `CLI` in the first chat message, and end that message with the office
 the user opens to watch the agents: `office_message` from the `start` output, copied as is, on its
 own line (a bold `Office:` label and a `file://` link that one click, Cmd+click in a terminal, opens
-at this run; `status` prints it too). Never reword it, build that link yourself or read that page. Fetch the ticket and pass it to the Planner
-(`start` returns `ticket_source`: the key and its tracker, `linear` or `jira`):
-a key whose prefix is in `tickets.linear_prefixes` (`.ai/android-workflow.json`, default none: every key goes to Jira)
-or a linear.app link → the Linear tool (`get_issue`, then `list_comments`); any other key → the Jira
-tool (`getJiraIssue`). A Jira ticket that says it moved to Linear → read the Linear issue too. The
-acceptance criteria come from the issue and its comments.
+at this run; `status` prints it too). Never reword it, build that link yourself or read that page. Fetch the ticket (`orchestrator.md` →
+Tickets) and pass it to the Planner.
 A tracker with no GitHub autolink (Linear) gets a clickable ticket in the PR body when the project's
 `.ai/android-workflow.json` has `tickets.links`, a URL per tracker with `{key}`
 (`{"linear": "https://linear.app/<workspace>/issue/{key}", "jira": "https://<site>.atlassian.net/browse/{key}"}`):
@@ -109,11 +99,8 @@ A tracker with no GitHub autolink (Linear) gets a clickable ticket in the PR bod
 | Delivery | `aw-delivery` | fast | after `finish`, unless `--no-commit`: writes the PR body, runs `CLI deliver` |
 | PR Watcher | `aw-pr-watcher` | standard | after the PR opens, unless `--no-watch`: triages new comments and failing checks, answers on the PR |
 
-Tier maps to opus/sonnet/haiku on Claude Code and to `gpt-6.1-sol`/`gpt-6.1-terra`/`gpt-6-luna` with
-high/medium/low reasoning on Codex (`model` and `model_reasoning_effort` in `.codex/agents/aw-*.toml`;
-a newer model is a one-line change there and in the test that pins them); Cursor and Gemini inherit
-the session model. Setup is strong because it runs once per build configuration and every later run
-trusts what it records.
+Tier maps to opus/sonnet/haiku on Claude Code; Codex models per tier are in the kit README (*Hosts*);
+Cursor and Gemini inherit the session model.
 
 ### Terms
 
@@ -147,45 +134,26 @@ registrations: run `~/.ai/link.sh` once (it links every host's folder to this ki
 
 ## Commands (exact syntax; do not probe with `--help`)
 
-Never read a `gh` token into the environment (`GH_TOKEN=$(gh auth token …)`): the CLI picks the
-logged-in `gh` account that can see the repository by itself, and a token in the shell can leak into
-logs. Pass `--target` as an absolute path; the output is compact JSON, read it whole. If the host
-refuses a command (`pr merge` included), tell the developer and stop; never retry it another way.
+The commands you type yourself; the rest come whole in `next`'s answers (`command`, `how`, `then`),
+and every command is in `tools/android-workflow/README.md`.
 
 ```text
 python3 ~/.ai/bin/feature_workspace.py --repo-root T --ticket ID --title "…" [--worktree]
-CLI next     --target T [--no-device] [--no-watch] [--level express|standard] [--dry-run]   (the next action)
-CLI feature-map --target T [--init] [--learn ROWS.md]   (the shared map: path, status, uncovered entry points)
-CLI rules patterns|check|list --target T [--min N] [--base SHA]   CLI rules test --target T --rule F.yml   (the developer's local review rules)
-CLI setup    --target T [--source-repo MAIN]        CLI start    --target T --id ID --title "…" [--type bug --reproduction "…"] [--level L]
-CLI resume   --target T --question-id Q --answer "…" CLI update-spec --target T --surfaces ui --acceptance "a|b"
-CLI prebuild --target T [--wait [--timeout S]|--status] [--force]   CLI gate     --target T
-CLI emulator --target T [--wait] [--wait-free] [--stop]            CLI team     --target T [--check]
-CLI skills   --target T [--add NAME] [--drop NAME]    CLI delta    --target T   (since the last review)
-CLI finish   --target T [--skip-device "r"] [--no-device [--developer-said "quote"]] [--draft "r"] [--accept-partial "what"]
-CLI deliver  --target T [--subject "ID: …"] [--no-push|--no-pr]
-CLI log --target T --stage <Role> --status started --note "<what it is about to do>"
-CLI log --target T --stage <Role> --status completed --note "…" [--file P]… [--tokens N] [--wait-seconds S]
-CLI log … --stage Implementer --slice S2 …           (one Implementer of a team)
-CLI office --target T                               (opens the office at this run; it updates itself)
-CLI pr status|wait|merge --target T [--pr N] [--timeout S]       CLI pr sync --target T [--continue]
-CLI pr reply --target T --item ID (--body "…" | --skip "why") [--edit]   CLI pr rerequest --target T --reviewer LOGIN
-CLI pr base --target T --set BRANCH   (stack on another PR / back to the default branch)   CLI pr gh --target T -- <gh args>
-CLI pr launch --target T   (the PR Watcher continues in its own terminal tab after this session)
-CLI pr finish --target T [--pr N]   (merged/closed: worktree removed, the launched watch session stopped)
-CLI log … --stage Implementer --status completed --no-code "why"   (a round that changed no code on purpose)
-CLI pr body --target T --section "<heading>" --file F.md   (replaces only that section of the open PR's description)
-CLI pr ci --target T --check NAME --as ours|unrelated|rerun --reason "…"
-CLI finish … [--keep-device "why nothing visible changed"]     CLI deliver … [--keep-body]
-CLI evidence capture|ingest|compare|list --target T [--phase before|after] [--name N] [--file F]
-CLI device replay --target T [--serial S] [--phase before|after] [--install-base]   (runs the saved Maestro flows by code: `after` installs the current build, `before` the cached base APK)
-CLI render probe --target T --module :mod        (Setup: does a JVM render work in this module, and how fast)
-CLI render run|verdict|route --target T          (render RUN/render-request.json; record RUN/render-review.json; the route)
-CLI render prefer --target T --mode auto|device|render   CLI render design --target T --skip "why"
-CLI device launch --target T [--serial S] [--pins JSON] [--link URI]   (cold start with feature-flag pins, confirmed in logcat, then the deep link)
-CLI device scaffold|build|install|release --target T [--serial S]   (flow templates from the plan's recipe; the current APK with no device held; it installed on the device; give the device back)
-CLI status|list --target T                          CLI clean --target T [--ticket ID | --stale [HOURS]]
-CLI cleanup --target T [--all] [--pr N] [--base] [--dry-run]   (worktrees of merged/closed PRs; --all archives open runs first)
+CLI setup    --target T [--source-repo MAIN]
+CLI start    --target T --id ID --title "…" [--type bug --reproduction "…"] [--level L] [--autonomy L]
+CLI next     --target T [--no-device] [--no-watch] [--level express|standard] [--dry-run]
+CLI resume   --target T --question-id Q --answer "…"
+CLI update-spec --target T [--surfaces ui] [--acceptance "a|b"] [--question "q1|q2"]
+CLI log      --target T --stage <Role> --status started|completed --note "…" [--slice S2] [--file P]… [--tokens N] [--wait-seconds S] [--no-code "why"]
+CLI finish   --target T [--skip-device "r"] [--no-device [--developer-said "quote"]] [--draft "r"] [--accept-partial "what"] [--keep-device "why"]
+CLI deliver  --target T [--subject "ID: …"] [--keep-body] [--no-push|--no-pr]
+CLI pr wait|status|feedback|merge|sync|launch|finish --target T [--pr N] [--timeout S] [--continue]
+CLI pr reply --target T --item ID (--body "…" | --skip "why" | --approved) [--edit]
+CLI pr body  --target T --section "<heading>" --file F.md       CLI pr ci --target T --check NAME --as ours|unrelated|rerun --reason "…"
+CLI pr base  --target T --set BRANCH       CLI pr rerequest --target T --reviewer LOGIN       CLI pr gh --target T -- <gh args>
+CLI render prefer --target T --mode auto|device|render          CLI emulator --target T --stop
+CLI office|status|list --target T          CLI clean --target T [--ticket ID | --stale [HOURS]]
+CLI cleanup --target T [--all] [--pr N] [--base] [--dry-run]
 ```
 
 ## Execute
@@ -330,9 +298,8 @@ CLI cleanup --target T [--all] [--pr N] [--base] [--dry-run]   (worktrees of mer
     about to end with the watch still open (the developer leaves, "fica ouvindo", "keep watching"), run
     `CLI pr launch --target TARGET`: the watch continues in its own terminal tab
     (`/android-workflow <ID> --watch --pr N`), never twice for the same PR.
-    Every GitHub call goes through the CLI, which picks the PR author's account: fix a posted answer
-    with `pr reply --edit`, stack or unstack the PR with `pr base --set`, and anything else with
-    `pr gh -- …`, never a bare `gh` or a hand-written `GH_TOKEN=…`.
+    Fix a posted answer with `pr reply --edit`, stack or unstack the PR with `pr base --set`, and
+    anything else on GitHub with `pr gh -- …`, never a bare `gh`.
     - `respond`: `CLI log --stage "PR Watcher" --status started --note "<n> comment(s), <m> check(s)"`,
       spawn `aw-pr-watcher` mode `triage`. It answers questions on the PR itself and returns the
       `changes`, `ask_user` and CI verdicts (`RUN/pr-feedback.json`). Then run
@@ -361,18 +328,11 @@ CLI cleanup --target T [--all] [--pr N] [--base] [--dry-run]   (worktrees of mer
       red after its fix rounds: push nothing, tell the developer what is open, keep watching.
     - `sync` (`behind` or `conflict`): `CLI pr sync --target TARGET`. `synced` → wait again.
       `conflict` → the Implementer resolves the listed files (keeping both intents), the gate runs,
-      then `CLI pr sync --target TARGET --continue`; it commits the resolved files and every other
-      tracked file the round fixed (new files: `git add` them first, it says which). Never rebase or
-      force-push. The gate measures the change against the merge-base with the PR's base branch (the
-      commit being merged in while the merge is open), so the base branch's own files are never linted
-      as ours and a merge that adds nothing keeps every verdict fresh. A PR that was merged or closed
-      is never pushed to again: `deliver` refuses, and a new round needs a new branch.
-    - `merge` (only with an approval, `watch.require_review` being the default, and only into the
-      default branch: a stacked PR waits for the lower one): with `auto_merge` (the default) →
-      `CLI pr merge --target TARGET`; it reads the PR again,
-      merges with the method the repository allows (squash first) only if still ready, and never
-      bypasses branch protection. `not_ready` → wait again. Without `auto_merge` → tell the developer
-      it is ready and stop.
+      then `CLI pr sync --target TARGET --continue` (new files: `git add` them first, it says which).
+      Never rebase or force-push. A merged or closed PR is never pushed to again (`deliver` refuses).
+    - `merge`: with `auto_merge` (the default) → `CLI pr merge --target TARGET` (it reads the PR again
+      and merges only if still ready, never past branch protection); `not_ready` → wait again. Without
+      `auto_merge` → tell the developer it is ready and stop.
     - `wait` (`waiting_for`: running checks, reviewers who have not approved, a draft, branch rules):
       nothing to do; wait again. Say what it waits for once, not on every poll.
     Failing checks the CLI can classify never reach the agent: a runner or network failure (or a
@@ -383,39 +343,15 @@ CLI cleanup --target T [--all] [--pr N] [--base] [--dry-run]   (worktrees of mer
       `pr launch` started; `session.itself` → the summary in one message, nothing else runs), stop. Asked to
       delete worktrees → `CLI cleanup` (never `git worktree remove` or `rm -rf` by hand: an open PR's
       run is archived by it and `start` in a recreated worktree resumes it). `needs_user` (only when the project sets `watch.max_rounds` or `watch.max_hours`; both default to no limit) → tell the developer and stop.
-    Merge rule: the PR is approved (GitHub's review decision) and nobody may still be asking for
-    changes; a reviewer still requested who has not answered does not hold an approved PR back
-    (`watch.wait_for_requested_reviewers: true` waits for them all). Without any approval it waits
-    (`watch.require_review`, on by default); only with `require_review: false` does a PR nobody was
-    asked to review merge once green and open for `watch.unreviewed_merge_after_minutes` (default 30).
-    A stacked PR (base is not the default branch) never merges: the lower PR goes first. Required checks must pass; a
-    failing optional check blocks until the watcher calls it `unrelated`. Your own comments on the PR
-    are a review too (you checking the PR): the watcher answers them like anyone else's (`own: true`),
-    and never answers its own replies. Threads are answered, never resolved.
+    When a PR is ready to merge is the CLI's (approved and nobody asking for changes, required checks
+    green, never a stacked PR; the `watch.*` keys in `tools/android-workflow/README.md`). Your own
+    comments on the PR are answered like anyone else's (`own: true`); the watcher never answers its own
+    replies. Threads are answered, never resolved.
 
 ## Listener (no ticket id)
 
-`/android-workflow` or `/android-workflow --watch` with no ticket is a **listener** of the developer's
-own open PRs in this app's repository (`TARGET` = the main checkout): it never watches a PR itself.
-Each PR gets its own agent session in a new terminal tab running the ordinary
-`/android-workflow <ID> --watch --pr N` (step 5) in the checkout of the PR's branch (the main checkout
-on that branch, its worktree, or a new `wt-<branch>` worktree the CLI creates), until it is merged.
-
-1. First chat line: the repository and that each PR is watched in its own tab. Then
-   `CLI pr inbox --target TARGET --once`: it launches a tab for every open PR with no live watch (a PR
-   whose checkout has a running watch, or a session that worked there in the last 15 min, is left
-   alone). Relay its `summary` lines.
-2. Loop: `CLI pr inbox --target TARGET --wait` (background, `--timeout 3300` on Claude Code) and act on
-   its `status`, then wait again:
-   - `new`: run every `commands` entry (`CLI pr launch --target TARGET --pr N`) and relay its `tell` line;
-     `failed` or an error → relay it with the script path the developer can run. With a task board
-     (Terminal One), one task per PR ("Watch PR #N: <title>").
-   - `skipped`: one line per PR with its `why` (a fork; a draft when `watch.inbox.drafts` is false).
-   - `idle` / `timed_out` / `offline`: wait again silently.
-   Never `--once` again in the loop: a tab the developer closed stays closed until they start the
-   listener again or run `/android-workflow <ID> --watch`.
-3. The listener ends only with this session or when the developer says stop. The launched sessions
-   keep running and end themselves with `CLI pr finish` when their PR is merged or closed.
+`/android-workflow` or `/android-workflow --watch` with no ticket listens for the developer's own open
+PRs and launches one watch session per PR: read `listener.md` (next to this file) and follow it.
 
 Two runs at once (two tickets, two worktrees) are kept apart by the CLI: build slots, one
 device leased per run (`wait_device` names who holds each), base APKs cached by commit. With 3 or
@@ -432,31 +368,8 @@ spawn's `interaction_ac`. Both are off until `CLI render probe` passed in the mo
 
 ## Review rules (the developer's, local)
 
-Findings that keep coming back become ast-grep rules that never enter the app's repository:
-`MAIN/.ai/review-rules/*.yml` (this app; `.ai/review-rules/` is git-excluded) and `~/.ai/review-rules/`
-(every app; an app file of the same name wins). A rule's `severity: error` is `block` (gate fails,
-the Implementer fixes it), anything else `warn` (reported to the Implementer and the Reviewer, never a
-failure). They match only lines the change adds, so old code never trips them. Without `ast-grep`
-(`brew install ast-grep`) the step is skipped, never failed.
-
-When the developer asks for patterns or a new rule ("review patterns", "vira regra", "cria uma regra local"):
-
-1. `CLI rules patterns --target MAIN` groups the findings of every archived `review.json` (workflow
-   runs and PR reviews) by the code term or file they share across runs; `covered_by` names a rule
-   that already has it.
-2. For each group, decide from the findings' text whether a syntax pattern can catch it (an API
-   misuse such as `runCatching` in suspend code: yes; a double tap or a stale lambda: no, it stays
-   with the Reviewer; a stray file or a pre-existing lint failure: workflow noise, say so). Propose at
-   most 3 rules, each with the runs it comes from.
-3. On the developer's OK, write each to `MAIN/.ai/review-rules/<id>.yml` with `severity: warning`
-   and a first comment line naming the source run; `CLI rules test --target MAIN --rule F` must parse
-   and report its matches on the app (zero: the pattern is wrong; hundreds: say it will warn often).
-   Show the count. `block` (`severity: error`) only when the developer says so.
-4. **Team rule** only when the developer asks to promote one: write the repo version (a detekt
-   custom rule or a Konsist test, in the repo's existing setup) as a patch to
-   `MAIN/.ai/review-rules/promote/<id>.patch`. Never apply, commit or open a PR with it yourself.
-
-Never put user or student data in a rule; a rule's `message` names the API, not a person or PR text.
+When the developer asks for review patterns or a local rule ("review patterns", "vira regra", "cria
+uma regra local"), read `review-rules.md` (next to this file) and follow it.
 
 ## Android skills
 
@@ -469,17 +382,9 @@ skill on the same topic wins. Never copy a project's skills into the kit.
 Right before you spawn or resume an agent that `CLI next` did not already log (its answer says
 `logged`; Setup, the PR Watcher and team slices are yours), run `CLI log --stage <Role> --status
 started --note "<one line>"`: it starts that agent's clock and lights its desk in the office.
-You own every `completed`: when an agent returns, run `CLI log --stage <Role> --status completed
---note "<its first line>"` (a slice: `--slice S<n>`; the Implementer and the Tech Lead: `--file` for each
-path their return lists), with the token total the host reports for that agent (`--tokens N`), never an
-estimate; add `--wait-seconds S` when you paused to ask the user. A second Reviewer (`role: second`) is
-never logged.
-Speak in role names, one line per stage: `Reviewer: approved, 0 blocking → review.json`.
-Retro notes are yours too: when something in the kit got in the way (an agent's return or the developer
-says an instruction was unclear, missing or wrong, a tool was missing, a route was wrong, the developer
-corrected the run), run `CLI retro note --target T --stage <role> --cause <cause> --text "<about the
-workflow, never the app>"` before Done; at most 5 per run (stages and causes:
-`skills/android-workflow-improve/SKILL.md` → Notes during a run).
+Completion and retro notes: `orchestrator.md`; a slice logs with `--slice S<n>`, and a pause to ask the
+user adds `--wait-seconds S`. Speak in role names, one line per stage:
+`Reviewer: approved, 0 blocking → review.json`.
 
 ## Stop
 

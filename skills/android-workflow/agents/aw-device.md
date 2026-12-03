@@ -138,12 +138,12 @@ the setting only when an AC is about what happens when it changes at runtime.
    before anything else. No flows (`scaffold`): `CLI device scaffold --target TARGET` writes `_nav.yaml`
    (the recipe as TODOs), one flow per evidence name and `known_flows` (flows earlier tickets proved on
    this app: copy one that reaches the same screen); fill the TODOs from a filtered UI dump
-   (device-driving §2), replay, and fix and replay a failing flow with `--flow <name>`. **A PASS or a
+   (device-driving §2), replay, and fix and replay a failing flow with `--flow <name>` (a flow that already passed on this build is reused). **A PASS or a
    PARTIAL needs a replay of this very source with a flow passed** (`log` refuses it otherwise).
 2. **Read the replay** (`RUN/replay.json`, `media/compare.md`, captures under `media/after/`):
    - `replayed`: navigation, capture and compare are done; judge each AC from the `after` captures.
    - `partial`: drive and fix only the failed flows. `failed`, `install_failed`: drive by hand
-     (steps 3–4), then save the flows you drove. `no_maestro`: install Maestro (device-driving §9) and
+     (steps 3–4), then save the flows you drove. `no_maestro`: install Maestro (device-driving §3) and
      replay again.
    - A failed flow's `cause`: `step`/`timeout` (the screen is not what the flow expects: the change or
      the flow is wrong), `events` (the flow ran but its `aw-events` count is off, or the pattern is
@@ -151,9 +151,9 @@ the setting only when an AC is about what happens when it changes at runtime.
      before running, the reason says what to fix in it), `app_crash`, or
      `device` (Maestro's driver or adb). Only device errors: replay
      once more, never a FAIL. `flaky` (failed then passed with nothing changed): its captures count,
-     note it under Anomalies. `unstable` (no longer run): verify by hand or Not verified. `not_run` (a
+     note it under Anomalies. `unstable` (failed twice unchanged, no longer run): edit the flow or its `_helper` to run it again, else verify by hand or Not verified. `not_run` (a
      fix round stopped at the first real failure): judge that failure, never drive the rest by hand.
-   - Only when Maestro truly cannot run (device-driving §9) write `Maestro: unavailable — <the failure>`
+   - Only when Maestro truly cannot run (device-driving §3) write `Maestro: unavailable — <the failure>`
      in the report: the one way a PASS is recorded without a replay.
 3. **Hand-driving**, only for an AC no flow reaches or one that needs logcat: at most 12 device steps,
    never coordinates or fixed sleeps. Follow the recipe (none at express level: derive it from the

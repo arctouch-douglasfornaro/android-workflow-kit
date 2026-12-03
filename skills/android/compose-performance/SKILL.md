@@ -17,7 +17,7 @@ Sources: [Compose performance](https://developer.android.com/develop/ui/compose/
 
 Defer reads of rapidly changing state to **layout or draw**, not composition:
 
-- `Modifier.offset { IntOffset(...) }` / `drawBehind { }` reading `animatable.value` — not `Modifier.offset(x.dp)` that reads state in composition.
+- `Modifier.offset { IntOffset(...) }` / `graphicsLayer { }` / `drawBehind { }` reading `animatable.value` or a scroll offset — not `Modifier.offset(x.dp)` that reads state in composition.
 - Pass lambdas (`() -> T`) or `State<T>` into children that should not recompose when `T` changes.
 
 Do not allocate in `draw*` / `onDraw` every frame (new `Brush`, `Path`, `Paint`, string concat).
@@ -25,7 +25,9 @@ Do not allocate in `draw*` / `onDraw` every frame (new `Brush`, `Path`, `Paint`,
 ## Skipping
 
 - Parameters should be stable (immutable data, `ImmutableList`, primitives). Do not wrap unstable types in a new lambda/`List` at the call site every composition if a sibling already hoists a remembered value.
-- `key(...)` in Lazy items that move or update. `items(list, key = { it.id })`.
+- With strong skipping (the default on recent Compose compilers) an unstable parameter alone no longer stops a skip: it is compared by identity (`===`). It matters when a new instance reaches it on each composition or each state emission (a list or lambda built in the caller, a `copy()` of the state); name that mechanism.
+- A plain Kotlin `List` is read-only but still unstable to the compiler. The fix is an immutable collection the project already uses (`kotlinx.collections.immutable`), `@Immutable`/`@Stable` on a class that really never changes, or the project's stability configuration file.
+- `key(...)` in Lazy items that move or update. `items(list, key = { it.id })`, and `contentType` when rows of different kinds mix.
 - Do not read a high-frequency state (scroll, pointer, animation) in a parent that also composes a large child tree — read it in the leaf or in a layout/draw modifier.
 
 ## Lists
@@ -36,7 +38,7 @@ Do not allocate in `draw*` / `onDraw` every frame (new `Brush`, `Path`, `Paint`,
 
 ## Effects
 
-- `LaunchedEffect` keys = the values the effect uses. Missing keys = stale captures and extra work.
+- `remember` and `LaunchedEffect` keys = the values they read. Missing keys = stale captures and extra work.
 - Do not `collect` a flow in composition and again in an effect.
 
 ## How to prove

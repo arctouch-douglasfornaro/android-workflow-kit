@@ -120,6 +120,7 @@ Optional overrides read by the newer commands (all may be left out):
 | `watch.auto_merge` | `true` | `pr`: merge when ready; `false` stops at "ready to merge" |
 | `watch.post_replies` | `true` | `pr reply`: post answers on the PR; `false` holds each answer (`held`) until the developer's OK (`pr reply --item ID --approved`); fixes are still pushed |
 | `watch.require_review` | `true` | `pr`: wait for an approving review before merging |
+| `watch.wait_for_requested_reviewers` | `false` | `pr`: also wait for every requested reviewer who has not answered |
 | `watch.unreviewed_merge_after_minutes` | `30` | `pr`: with `require_review: false` and no reviewer requested, how long the PR stays open before it merges |
 | `watch.optional_check_grace_minutes` | `30` | `pr`: a pending check that is not required stops blocking this long after the last push |
 | `watch.merge_method` | first allowed of squash, merge, rebase | `pr merge` |
