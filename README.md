@@ -263,7 +263,7 @@ and the CLI reference in [`tools/android-workflow/README.md`](tools/android-work
 
 Checks the PR out in its own worktree, derives what it claims (PR body, Jira, the PR template's
 checked items), reviews the code (architecture, side effects; two reviewers on a risky diff, as above), reads the attached screenshots and
-videos, trusts CI when it passed on the PR head (else the local gate) and, when the PR changes UI,
+videos, shows the PR's CI status (read once; it never changes the verdict) and, when the PR changes UI,
 runs the device on the base APK and on the PR head. Then it shows the review it would post
 (verdict, at most 10 inline comments, `nit:` for non-blocking ones) and posts it by itself when it
 is an APPROVE or COMMENT with every check done (CI, device, each acceptance criterion). A

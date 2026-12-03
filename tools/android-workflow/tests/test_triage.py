@@ -30,15 +30,15 @@ java.lang.IllegalStateException: note is null
 
 
 class InputTests(unittest.TestCase):
-    CONFIG = {"linear_prefixes": ["LT"]}
+    CONFIG = {"linear_prefixes": ["ABC"]}
 
     def test_a_key_or_link_names_its_tracker(self) -> None:
-        self.assertEqual(triage.classify("LT-12", self.CONFIG),
-                         {"kind": "linear", "key": "LT-12", "sources": [{"id": "LT-12", "kind": "linear", "key": "LT-12"}]})
+        self.assertEqual(triage.classify("ABC-12", self.CONFIG),
+                         {"kind": "linear", "key": "ABC-12", "sources": [{"id": "ABC-12", "kind": "linear", "key": "ABC-12"}]})
         self.assertEqual(triage.classify("APP-9", self.CONFIG)["kind"], "jira")
         self.assertEqual(triage.classify("APP-9 crash when saving", self.CONFIG)["kind"], "jira")
         self.assertEqual(triage.classify("https://linear.app/acme/issue/app-3/title", self.CONFIG)["key"], "APP-3")
-        self.assertEqual(triage.classify("https://acme.atlassian.net/browse/LT-4", self.CONFIG)["kind"], "jira")
+        self.assertEqual(triage.classify("https://acme.atlassian.net/browse/ABC-4", self.CONFIG)["kind"], "jira")
 
     def test_a_stack_trace_or_free_text(self) -> None:
         source = triage.classify(STACK, self.CONFIG)
@@ -63,16 +63,16 @@ class InputTests(unittest.TestCase):
 
     def test_a_mix_lists_every_source(self) -> None:
         text = ("The deck crashes when a student opens it offline, QA saw it twice on Pixel 7 with the 9.12 build. "
-                "Thread: https://acme.slack.com/archives/C01/p1732800000123456, also LT-55 and "
+                "Thread: https://acme.slack.com/archives/C01/p1732800000123456, also ABC-55 and "
                 "https://acme.sentry.io/issues/4242/. See https://github.com/acme/app/issues/9.")
         source = triage.classify(text, self.CONFIG)
         self.assertEqual(source["kind"], "text")
         self.assertEqual([item["kind"] for item in source["sources"]], ["slack", "sentry", "github", "linear"])
-        self.assertEqual(source["sources"][-1]["id"], "LT-55")
+        self.assertEqual(source["sources"][-1]["id"], "ABC-55")
         self.assertEqual(triage.classify("https://example.com/report/1 save fails", self.CONFIG)["kind"], "web")
         # A tracker link anywhere still makes the ticket the report, and its key is not listed twice.
-        linked = triage.classify("see https://linear.app/acme/issue/LT-4/x (LT-4) and slack", self.CONFIG)
-        self.assertEqual((linked["kind"], [item["id"] for item in linked["sources"]]), ("linear", ["LT-4"]))
+        linked = triage.classify("see https://linear.app/acme/issue/ABC-4/x (ABC-4) and slack", self.CONFIG)
+        self.assertEqual((linked["kind"], [item["id"] for item in linked["sources"]]), ("linear", ["ABC-4"]))
 
     def test_redaction(self) -> None:
         text, count = triage.redact("user jane.doe@example.com, Authorization: Bearer abcdefghijklmnop1234, "
@@ -88,6 +88,10 @@ class SequenceTests(unittest.TestCase):
         self.root = self.project.__enter__()
         (self.root / ".ai").mkdir(exist_ok=True)
         (self.root / ".ai/project-profile.md").write_text("# Profile\n", encoding="utf-8")
+        # Merge into the config the fixture wrote: ABC keys are on Linear (no prefix is by default).
+        config_path = self.root / ".ai/android-workflow.json"
+        config = read_json(config_path) if config_path.exists() else {}
+        write_json(config_path, {**config, "tickets": {"linear_prefixes": ["ABC"]}})
 
     def tearDown(self) -> None:
         self.project.__exit__()
@@ -146,7 +150,11 @@ class SequenceTests(unittest.TestCase):
         self.assertIn("1 email/token", ask["redacted"])
         self.assertNotIn("jane@example.com", (agent_dir / triage.TICKET_DRAFT).read_text(encoding="utf-8"))
 
-        self.assertEqual(triage.posted(self.root, "deadbeef0000", None, None)["reason"], "stale_draft")
+        self.assertEqual(triage.approve(self.root, "deadbeef0000")["reason"], "stale_draft")
+        # Recording a post that was never approved first is refused: the check comes before the post.
+        self.assertEqual(triage.posted(self.root, ask["draft_id"], "https://linear.app/x", None)["reason"], "not_approved")
+        self.assertEqual(triage.approve(self.root, ask["draft_id"])["status"], "approved")
+        self.assertIn("triage approve", ask["options"]["post"])
         self.assertEqual(triage.posted(self.root, ask["draft_id"], "https://linear.app/x", None)["status"], "posted")
         done = self.next()
         self.assertEqual((done["next"], done["offer"]), ("done", "/android-workflow APP-77"))
@@ -197,7 +205,7 @@ class SequenceTests(unittest.TestCase):
         self.assertIn("slack_read_thread", thread["how"])
         (agent_dir / "ticket").mkdir()
         (agent_dir / f"ticket/{thread['id']}.md").write_text(
-            "reporter: the deck crashes offline, mail me at jane@example.com. Filed LT-55, "
+            "reporter: the deck crashes offline, mail me at jane@example.com. Filed ABC-55, "
             "crash at https://acme.sentry.io/issues/4242/ and a doc https://docs.google.com/d/1\n", encoding="utf-8")
 
         # One level deep: the ticket and the crash it names, not the doc.
@@ -206,11 +214,11 @@ class SequenceTests(unittest.TestCase):
         self.assertEqual(sorted((item["kind"], item["depth"]) for item in refs["sources"]), [("linear", 1), ("sentry", 1)])
         sentry = next(item["id"] for item in refs["sources"] if item["kind"] == "sentry")
         self.assertEqual(triage.ticket(self.root, "no Sentry tool here", source=sentry)["source"], sentry)
-        (agent_dir / "ticket/LT-55.md").write_text("Crash on offline deck open. See LT-56.\n", encoding="utf-8")
+        (agent_dir / "ticket/ABC-55.md").write_text("Crash on offline deck open. See ABC-56.\n", encoding="utf-8")
 
         spawn = self.next()
         self.assertEqual((spawn["agent"], spawn["mode"]), ("aw-device", "repro"))
-        self.assertIn("RUN/ticket/LT-55.md", spawn["read"])
+        self.assertIn("RUN/ticket/ABC-55.md", spawn["read"])
         self.assertNotIn("jane@example.com", (agent_dir / f"ticket/{thread['id']}.md").read_text(encoding="utf-8"))
 
         (agent_dir / triage.REPRO_FILE).write_text("## Status: NOT_REPRODUCED\n\nTried 3 times.\n", encoding="utf-8")
@@ -218,20 +226,24 @@ class SequenceTests(unittest.TestCase):
         self.assertEqual(self.next()["next"], "report")
         triage.report(self.root)
         write = self.next()
-        self.assertEqual((write["next"], write["related_tickets"]), ("write_ticket", ["LT-55"]))
+        self.assertEqual((write["next"], write["related_tickets"]), ("write_ticket", ["ABC-55"]))
         (agent_dir / triage.TICKET_DRAFT).write_text("Not reproduced.\n", encoding="utf-8")
         ask = self.next()
-        self.assertIn("LT-55", ask["question"])
-        triage.posted(self.root, ask["draft_id"], "https://linear.app/acme/issue/LT-90", None)
+        self.assertIn("ABC-55", ask["question"])
+        triage.approve(self.root, ask["draft_id"])
+        triage.posted(self.root, ask["draft_id"], "https://linear.app/acme/issue/ABC-90", None)
 
         reply = self.next()
-        self.assertEqual((reply["next"], reply["ticket_url"]), ("write_reply", "https://linear.app/acme/issue/LT-90"))
-        (agent_dir / triage.REPLY_DRAFT).write_text("Could not reproduce it yet: LT-90.\n", encoding="utf-8")
+        self.assertEqual((reply["next"], reply["ticket_url"]), ("write_reply", "https://linear.app/acme/issue/ABC-90"))
+        (agent_dir / triage.REPLY_DRAFT).write_text("Could not reproduce it yet: ABC-90.\n", encoding="utf-8")
         show = self.next()
         self.assertEqual((show["next"], show["show"], show["channel"], show["thread_ts"]),
                          ("ask_user", "RUN/slack-reply.md", "C0ABC123", "1732800000.123456"))
         self.assertEqual(triage.replied(self.root, "deadbeef0000", None, None)["reason"], "stale_draft")
         self.assertEqual(self.next()["next"], "ask_user")  # nothing posted on its own
+        # The ticket's approval does not cover the reply.
+        self.assertEqual(triage.replied(self.root, show["draft_id"], None, None)["reason"], "not_approved")
+        self.assertEqual(triage.approve(self.root, show["draft_id"], reply=True)["status"], "approved")
         self.assertEqual(triage.replied(self.root, show["draft_id"], "https://acme.slack.com/x", None)["status"], "replied")
         done = self.next()
         self.assertEqual((done["next"], done["replied"]), ("done", "https://acme.slack.com/x"))

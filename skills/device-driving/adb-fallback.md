@@ -3,7 +3,7 @@
 **You should not be reading this file in a normal run.** Maestro is the required driver
 ([`SKILL.md`](./SKILL.md) §9); these primitives exist for the two cases §9 allows:
 
-1. Maestro **genuinely cannot run** in this environment (install fails: no network, sandboxed CI, permissions) — record `Tool used: adb (Maestro unavailable — <reason>)` and drive with what follows.
+1. Maestro **genuinely cannot run** in this environment (install fails: no network, sandboxed CI, permissions) — write the line `Maestro: unavailable — <the failure>` in the report (the exact line `SKILL.md` §9 gives; the CLI accepts no other wording) and drive with what follows.
 2. A specific capability has **no working Maestro equivalent right now** — in practice, video: Maestro's `startRecording` shells out to `adb screenrecord` and can fail (`UNASSIGNED_LAYER_STACK`) depending on device/display state, so §3 below is the documented recovery.
 
 Everything else in the playbook — detecting the device (§0), launching / deep-linking (§1), `uiautomator` inspection (§2), `logcat` (§6), project specifics (§7) — stays in `SKILL.md`, because it is used in the Maestro path too. Resolve a serial once per §0 and pass `adb -s "$SERIAL"` on every command below.

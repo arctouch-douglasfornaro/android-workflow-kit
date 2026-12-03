@@ -50,6 +50,9 @@ DEFAULT_WATCH = {
     "max_rounds": 0,
     "max_hours": 0,
     "bots": [],  # bots whose top-level comments count as feedback (their inline threads always do)
+    # false: an answer is held (`pr reply` answers `held`) until the developer OKs it with `--approved`;
+    # for repositories that do not want replies posted by an agent. Fixes are still pushed.
+    "post_replies": True,
 }
 FAILED_CONCLUSIONS = {"FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED", "CANCELLED"}
 PASSED_CONCLUSIONS = {"SUCCESS", "NEUTRAL", "SKIPPED"}
@@ -751,14 +754,31 @@ def _find_item(agent_dir: Path, item_id: str) -> dict[str, Any]:
 
 
 def reply(target: Path, item_id: str, body: str | None = None, skip: str | None = None,
-          edit: bool = False) -> dict[str, Any]:
+          edit: bool = False, approved: bool = False) -> dict[str, Any]:
     """Answer one comment (a thread reply, or a PR comment that quotes it) or mark it handled with a reason.
-    `edit` rewrites the answer already posted for that comment instead of adding another one."""
+    `edit` rewrites the answer already posted for that comment instead of adding another one.
+    With `watch.post_replies` false an answer is held until the developer's OK (`approved`)."""
     agent_dir = run_dir(target)
     watch = load_watch(agent_dir)
     item = _find_item(agent_dir, item_id)
     if item.get("kind") not in {"thread", "comment", "review"}:
         raise ValueError(f"{item_id} is a check; use `CLI pr ci`")
+    held = watch.setdefault("held", {})
+    if skip is None and not watch_config(target)["post_replies"]:
+        if not approved:
+            if not (body or "").strip():
+                raise ValueError("reply needs --body")
+            held[item_id] = {"body": body, "edit": edit, "at": round(time.time(), 3)}
+            _write(agent_dir / WATCH_FILE, watch)
+            return {"item": item_id, "status": "held",
+                    "why": "watch.post_replies is false: nothing is posted before the developer's OK",
+                    "ask": f"show the developer this answer for {item_id} as is; on an explicit OK: "
+                           f"CLI pr reply --target TARGET --item {item_id} --approved"}
+        if body is None:
+            if item_id not in held:
+                raise ValueError(f"no held answer for {item_id}: `CLI pr reply --item {item_id} --body …` first")
+            body, edit = held[item_id]["body"], bool(held[item_id].get("edit"))
+        held.pop(item_id, None)
     if edit:
         return _edit_reply(target, agent_dir, watch, item_id, item, body or "")
     if skip is not None:
@@ -1363,9 +1383,11 @@ def dispatch(target: Path, args: Any) -> tuple[dict[str, Any], int]:
         return {**result, "then": next_step(result, target)}, 0
     if args.action == "reply":
         edit = bool(getattr(args, "edit", False))
-        if not args.item or (args.body is None) == (args.skip is None) or (edit and args.body is None):
-            raise ValueError("reply needs --item and either --body or --skip (--edit needs --body)")
-        result = reply(target, args.item, body=args.body, skip=args.skip, edit=edit)
+        approved = bool(getattr(args, "approved", False))
+        given = (args.body is not None) + (args.skip is not None)
+        if not args.item or given > 1 or (given == 0 and not approved) or (edit and args.body is None):
+            raise ValueError("reply needs --item and either --body, --skip or --approved (--edit needs --body)")
+        result = reply(target, args.item, body=args.body, skip=args.skip, edit=edit, approved=approved)
         return {**result, "then": "the other replies, then " + next_step({"action": "wait"}, target)}, 0
     if args.action == "inbox":
         from android_workflow import pr_inbox

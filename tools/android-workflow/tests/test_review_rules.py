@@ -137,19 +137,19 @@ class PatternTests(RepoCase):
         (folder / "review.json").write_text(json.dumps(review))
 
     def test_terms_shared_by_runs_become_patterns(self) -> None:
-        self.write_review("LT-1", {"concerns": ["`runCatching` swallows CancellationException in load()"]})
+        self.write_review("ABC-1", {"concerns": ["`runCatching` swallows CancellationException in load()"]})
         self.write_review("PR-2", {"blocking": [{"id": "B1", "file": "a/Vm.kt", "line": 4,
                                                  "problem": "runCatching around a suspend call hides cancel"}]},
                           archived=True)
-        self.write_review("LT-3", {"concerns": [{"file": "a/Vm.kt:9", "problem": "Double tap sends exit twice"}],
+        self.write_review("ABC-3", {"concerns": [{"file": "a/Vm.kt:9", "problem": "Double tap sends exit twice"}],
                                    "suggestions": ["Rename the helper"]})
         self.rule()
         result = review_rules.patterns(self.root, 2)
         self.assertEqual((result["reviews"], result["findings"]), (3, 4))
         by_term = {term: group for group in result["patterns"] for term in group["terms"]}
-        self.assertEqual(by_term["runCatching"]["runs"], ["LT-1", "PR-2"])
+        self.assertEqual(by_term["runCatching"]["runs"], ["ABC-1", "PR-2"])
         self.assertEqual(by_term["runCatching"]["covered_by"], ["runcatching-in-coroutine"])
-        self.assertEqual(by_term["Vm.kt"]["runs"], ["LT-3", "PR-2"])
+        self.assertEqual(by_term["Vm.kt"]["runs"], ["ABC-3", "PR-2"])
         self.assertNotIn("CancellationException", by_term)  # one run only
         self.assertEqual(review_rules.patterns(self.root, 3)["patterns"], [])
 

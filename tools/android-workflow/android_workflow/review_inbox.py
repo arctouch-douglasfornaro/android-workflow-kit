@@ -49,6 +49,8 @@ DEFAULT_INBOX = {
     "agent": "claude",               # claude | codex: the agent the tab runs, with its own prompt
     "agent_command": None,           # overrides the agent's command, e.g. "claude -n {name} {prompt}"
     "close_delay": 30,               # finish: seconds a session that ends itself keeps for its last message
+    "auto_post": True,               # a session this inbox launched may post a clean APPROVE/COMMENT by
+                                     # itself (review.auto_post must allow it too); false: it always asks
 }
 
 # Each agent's command and how it is asked to run a skill. {name} and {prompt} are shell-quoted.

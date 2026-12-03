@@ -86,70 +86,70 @@ class TestUsernameAttribution(RepoCase):
 
 class TestStartPoint(RepoCase):
     def test_remote_only_branch_is_detected(self) -> None:
-        run(self.dir, "checkout", "-q", "-b", "me/MF-99-thing", "master")
+        run(self.dir, "checkout", "-q", "-b", "me/XYZ-99-thing", "master")
         run(self.dir, "commit", "-q", "--allow-empty", "-m", "remote work")
-        run(self.dir, "push", "-q", "-u", "origin", "me/MF-99-thing")
+        run(self.dir, "push", "-q", "-u", "origin", "me/XYZ-99-thing")
         run(self.dir, "checkout", "-q", "master")
-        run(self.dir, "branch", "-qD", "me/MF-99-thing")
-        self.assertFalse(fw.local_branch_exists("me/MF-99-thing", self.dir))
-        self.assertTrue(fw.remote_branch_exists("me/MF-99-thing", self.dir))
+        run(self.dir, "branch", "-qD", "me/XYZ-99-thing")
+        self.assertFalse(fw.local_branch_exists("me/XYZ-99-thing", self.dir))
+        self.assertTrue(fw.remote_branch_exists("me/XYZ-99-thing", self.dir))
 
     def test_absent_branch_is_absent_on_both_sides(self) -> None:
-        self.assertFalse(fw.local_branch_exists("me/MF-1-nope", self.dir))
-        self.assertFalse(fw.remote_branch_exists("me/MF-1-nope", self.dir))
+        self.assertFalse(fw.local_branch_exists("me/XYZ-1-nope", self.dir))
+        self.assertFalse(fw.remote_branch_exists("me/XYZ-1-nope", self.dir))
 
     def test_remote_only_branch_reuses_the_remote_tip(self) -> None:
         """Branching off base instead would orphan the pushed commits and make Phase 9's
         `push -u` a rejected non-fast-forward."""
-        run(self.dir, "checkout", "-q", "-b", "me/MF-99-thing", "master")
+        run(self.dir, "checkout", "-q", "-b", "me/XYZ-99-thing", "master")
         with open(os.path.join(self.dir, "w.txt"), "w") as f:
             f.write("work\n")
         run(self.dir, "add", "w.txt")
         run(self.dir, "commit", "-qm", "remote work")
-        run(self.dir, "push", "-q", "-u", "origin", "me/MF-99-thing")
+        run(self.dir, "push", "-q", "-u", "origin", "me/XYZ-99-thing")
         remote_sha = run(self.dir, "rev-parse", "HEAD")
         run(self.dir, "checkout", "-q", "master")
-        run(self.dir, "branch", "-qD", "me/MF-99-thing")
+        run(self.dir, "branch", "-qD", "me/XYZ-99-thing")
 
-        rc = fw.main(["--ticket", "MF-99", "--title", "thing", "--username", "me",
+        rc = fw.main(["--ticket", "XYZ-99", "--title", "thing", "--username", "me",
                       "--repo-root", self.dir])
         self.assertEqual(0, rc)
         self.assertEqual(remote_sha, run(self.dir, "rev-parse", "HEAD"))
         self.assertTrue(os.path.exists(os.path.join(self.dir, "w.txt")))
 
     def test_a_remote_branch_of_the_ticket_is_reused_although_the_title_changed(self) -> None:
-        run(self.dir, "checkout", "-q", "-b", "me/MF-98-old-title", "master")
+        run(self.dir, "checkout", "-q", "-b", "me/XYZ-98-old-title", "master")
         with open(os.path.join(self.dir, "x.txt"), "w") as f:
             f.write("pr work\n")
         run(self.dir, "add", "x.txt")
         run(self.dir, "commit", "-qm", "pr work")
-        run(self.dir, "push", "-q", "-u", "origin", "me/MF-98-old-title")
+        run(self.dir, "push", "-q", "-u", "origin", "me/XYZ-98-old-title")
         run(self.dir, "checkout", "-q", "master")
-        run(self.dir, "branch", "-qD", "me/MF-98-old-title")
+        run(self.dir, "branch", "-qD", "me/XYZ-98-old-title")
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            rc = fw.main(["--ticket", "MF-98", "--title", "a new title", "--username", "me",
+            rc = fw.main(["--ticket", "XYZ-98", "--title", "a new title", "--username", "me",
                           "--repo-root", self.dir])
         self.assertEqual(0, rc)
-        self.assertEqual("me/MF-98-old-title", run(self.dir, "rev-parse", "--abbrev-ref", "HEAD"))
+        self.assertEqual("me/XYZ-98-old-title", run(self.dir, "rev-parse", "--abbrev-ref", "HEAD"))
         self.assertTrue(os.path.exists(os.path.join(self.dir, "x.txt")))
 
     def test_new_branch_starts_from_base(self) -> None:
         base_sha = run(self.dir, "rev-parse", "master")
-        rc = fw.main(["--ticket", "MF-1", "--title", "fresh", "--username", "me",
+        rc = fw.main(["--ticket", "XYZ-1", "--title", "fresh", "--username", "me",
                       "--repo-root", self.dir])
         self.assertEqual(0, rc)
-        self.assertEqual("me/MF-1-fresh", run(self.dir, "rev-parse", "--abbrev-ref", "HEAD"))
+        self.assertEqual("me/XYZ-1-fresh", run(self.dir, "rev-parse", "--abbrev-ref", "HEAD"))
         self.assertEqual(base_sha, run(self.dir, "rev-parse", "HEAD"))
 
     def test_an_earlier_branch_for_the_same_ticket_is_reported(self) -> None:
-        run(self.dir, "branch", "me/MF-1-first-try")
-        run(self.dir, "branch", "me/MF-10-other")
+        run(self.dir, "branch", "me/XYZ-1-first-try")
+        run(self.dir, "branch", "me/XYZ-10-other")
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            fw.main(["--ticket", "MF-1", "--title", "second try", "--username", "me",
+            fw.main(["--ticket", "XYZ-1", "--title", "second try", "--username", "me",
                      "--repo-root", self.dir])
-        self.assertIn("other_ticket_branches: me/MF-1-first-try\n", out.getvalue())
+        self.assertIn("other_ticket_branches: me/XYZ-1-first-try\n", out.getvalue())
 
     def test_new_branch_starts_from_the_remote_base_not_a_stale_local_one(self) -> None:
         """The fetch advances remote refs only; a stale local base silently cuts the feature branch
@@ -168,7 +168,7 @@ class TestStartPoint(RepoCase):
         run(other, "push", "-q", "origin", "master")
 
         stale_local = run(self.dir, "rev-parse", "master")
-        rc = fw.main(["--ticket", "MF-7", "--title", "fresh", "--username", "me",
+        rc = fw.main(["--ticket", "XYZ-7", "--title", "fresh", "--username", "me",
                       "--repo-root", self.dir])
         self.assertEqual(0, rc)
         head = run(self.dir, "rev-parse", "HEAD")
@@ -178,10 +178,10 @@ class TestStartPoint(RepoCase):
 
     def test_start_point_falls_back_to_local_base_without_a_remote_ref(self) -> None:
         run(self.dir, "remote", "remove", "origin")
-        rc = fw.main(["--ticket", "MF-8", "--title", "noremote", "--username", "me",
+        rc = fw.main(["--ticket", "XYZ-8", "--title", "noremote", "--username", "me",
                       "--repo-root", self.dir])
         self.assertEqual(0, rc)
-        self.assertEqual("me/MF-8-noremote", run(self.dir, "rev-parse", "--abbrev-ref", "HEAD"))
+        self.assertEqual("me/XYZ-8-noremote", run(self.dir, "rev-parse", "--abbrev-ref", "HEAD"))
 
     def test_base_is_the_local_main_when_there_is_no_remote(self) -> None:
         run(self.dir, "remote", "remove", "origin")
@@ -189,11 +189,11 @@ class TestStartPoint(RepoCase):
         self.assertEqual("main", fw.resolve_base_branch(self.dir))
 
     def test_existing_local_branch_is_reused_not_overwritten(self) -> None:
-        run(self.dir, "checkout", "-q", "-b", "me/MF-2-local", "master")
+        run(self.dir, "checkout", "-q", "-b", "me/XYZ-2-local", "master")
         run(self.dir, "commit", "-q", "--allow-empty", "-m", "local work")
         local_sha = run(self.dir, "rev-parse", "HEAD")
         run(self.dir, "checkout", "-q", "master")
-        rc = fw.main(["--ticket", "MF-2", "--title", "local", "--username", "me",
+        rc = fw.main(["--ticket", "XYZ-2", "--title", "local", "--username", "me",
                       "--repo-root", self.dir])
         self.assertEqual(0, rc)
         self.assertEqual(local_sha, run(self.dir, "rev-parse", "HEAD"))
@@ -222,48 +222,48 @@ class TestSyncWithRemote(RepoCase):
     def test_stale_local_branch_is_fast_forwarded(self) -> None:
         """Checking out a stale ref and stopping leaves the pushed work absent from the tree and
         makes Phase 9's push a rejected non-fast-forward."""
-        self._branch_pushed_from_elsewhere("me/MF-5-x")
-        rc = fw.main(["--ticket", "MF-5", "--title", "x", "--username", "me",
+        self._branch_pushed_from_elsewhere("me/XYZ-5-x")
+        rc = fw.main(["--ticket", "XYZ-5", "--title", "x", "--username", "me",
                       "--repo-root", self.dir])
         self.assertEqual(0, rc)
-        self.assertEqual(run(self.dir, "rev-parse", "origin/me/MF-5-x"),
+        self.assertEqual(run(self.dir, "rev-parse", "origin/me/XYZ-5-x"),
                          run(self.dir, "rev-parse", "HEAD"))
         self.assertTrue(os.path.exists(os.path.join(self.dir, "pushed.txt")))
 
     def test_diverged_branch_is_reported_never_resolved(self) -> None:
-        other = self._branch_pushed_from_elsewhere("me/MF-6-y")
-        run(self.dir, "checkout", "-q", "me/MF-6-y")
+        other = self._branch_pushed_from_elsewhere("me/XYZ-6-y")
+        run(self.dir, "checkout", "-q", "me/XYZ-6-y")
         run(self.dir, "commit", "-q", "--allow-empty", "-m", "local only")
         local_tip = run(self.dir, "rev-parse", "HEAD")
         run(other, "commit", "-q", "--allow-empty", "-m", "remote only")
-        run(other, "push", "-q", "origin", "me/MF-6-y")
+        run(other, "push", "-q", "origin", "me/XYZ-6-y")
         run(self.dir, "checkout", "-q", "master")
         run(self.dir, "fetch", "-q", "origin")
 
-        self.assertEqual("diverged", fw.sync_with_remote("me/MF-6-y", self.dir))
-        self.assertEqual(local_tip, run(self.dir, "rev-parse", "me/MF-6-y"),
+        self.assertEqual("diverged", fw.sync_with_remote("me/XYZ-6-y", self.dir))
+        self.assertEqual(local_tip, run(self.dir, "rev-parse", "me/XYZ-6-y"),
                          "divergence must never be resolved automatically")
 
     def test_branch_ahead_of_remote_is_left_alone(self) -> None:
-        run(self.dir, "checkout", "-q", "-b", "me/MF-7-z")
-        run(self.dir, "push", "-q", "-u", "origin", "me/MF-7-z")
+        run(self.dir, "checkout", "-q", "-b", "me/XYZ-7-z")
+        run(self.dir, "push", "-q", "-u", "origin", "me/XYZ-7-z")
         run(self.dir, "commit", "-q", "--allow-empty", "-m", "unpushed")
         tip = run(self.dir, "rev-parse", "HEAD")
-        self.assertEqual("ahead", fw.sync_with_remote("me/MF-7-z", self.dir))
+        self.assertEqual("ahead", fw.sync_with_remote("me/XYZ-7-z", self.dir))
         self.assertEqual(tip, run(self.dir, "rev-parse", "HEAD"))
 
     def test_unresolvable_ref_is_not_reported_as_current(self) -> None:
         """An empty rev-parse means the ref did not resolve, not that the branch is up to date --
         laundering it into `up-to-date` told the agent to proceed on a broken ref."""
-        run(self.dir, "checkout", "-q", "-b", "me/MF-9-ghost")
-        run(self.dir, "push", "-q", "-u", "origin", "me/MF-9-ghost")
+        run(self.dir, "checkout", "-q", "-b", "me/XYZ-9-ghost")
+        run(self.dir, "push", "-q", "-u", "origin", "me/XYZ-9-ghost")
         run(self.dir, "checkout", "-q", "master")
         # Local branch gone, remote-tracking ref still present: the state after someone deletes a
         # local branch without pruning, which is exactly when the agent must not be told "current".
-        run(self.dir, "branch", "-qD", "me/MF-9-ghost")
-        self.assertTrue(fw.remote_branch_exists("me/MF-9-ghost", self.dir))
-        self.assertFalse(fw.local_branch_exists("me/MF-9-ghost", self.dir))
-        self.assertEqual("unknown-ref", fw.sync_with_remote("me/MF-9-ghost", self.dir))
+        run(self.dir, "branch", "-qD", "me/XYZ-9-ghost")
+        self.assertTrue(fw.remote_branch_exists("me/XYZ-9-ghost", self.dir))
+        self.assertFalse(fw.local_branch_exists("me/XYZ-9-ghost", self.dir))
+        self.assertEqual("unknown-ref", fw.sync_with_remote("me/XYZ-9-ghost", self.dir))
 
     def test_lowercase_ticket_is_upper_cased_not_turned_into_LOCAL(self) -> None:
         """`mf-2333` failed TICKET_RE and fell through to a `LOCAL-<MMDD>-` id, so the ticket
@@ -271,12 +271,12 @@ class TestSyncWithRemote(RepoCase):
         rc = fw.main(["--ticket", "mf-2333", "--title", "thing", "--username", "me",
                       "--repo-root", self.dir, "--dry-run"])
         self.assertEqual(0, rc)
-        self.assertTrue(fw.is_valid_ticket("MF-2333"))
-        self.assertEqual("MF-2333-thing", fw.build_feature_id("MF-2333", "thing", None))
+        self.assertTrue(fw.is_valid_ticket("XYZ-2333"))
+        self.assertEqual("XYZ-2333-thing", fw.build_feature_id("XYZ-2333", "thing", None))
 
     def test_branch_without_a_remote_counterpart(self) -> None:
-        run(self.dir, "checkout", "-q", "-b", "me/MF-8-local")
-        self.assertEqual("no-remote", fw.sync_with_remote("me/MF-8-local", self.dir))
+        run(self.dir, "checkout", "-q", "-b", "me/XYZ-8-local")
+        self.assertEqual("no-remote", fw.sync_with_remote("me/XYZ-8-local", self.dir))
 
 
 class TestBootstrapWorktree(RepoCase):
@@ -352,22 +352,22 @@ class TestBootstrapWorktree(RepoCase):
         self.assertFalse(os.path.exists(os.path.join(os.path.dirname(self.dir), "wt", "keystore.properties")))
 
     def test_another_tickets_branch_gets_a_worktree_never_reused(self) -> None:
-        run(self.dir, "checkout", "-b", "me/MF-1-first")
-        target = os.path.join(os.path.dirname(self.dir), "wt-MF-2-second")
+        run(self.dir, "checkout", "-b", "me/XYZ-1-first")
+        target = os.path.join(os.path.dirname(self.dir), "wt-XYZ-2-second")
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            rc = fw.main(["--ticket", "MF-2", "--title", "second", "--username", "me",
+            rc = fw.main(["--ticket", "XYZ-2", "--title", "second", "--username", "me",
                           "--repo-root", self.dir, "--no-bootstrap"])
         self.assertEqual(0, rc)
-        self.assertEqual("me/MF-1-first", run(self.dir, "rev-parse", "--abbrev-ref", "HEAD"))  # untouched
-        self.assertEqual("me/MF-2-second", run(target, "rev-parse", "--abbrev-ref", "HEAD"))
-        self.assertIn("auto_worktree: this checkout is on me/MF-1-first", out.getvalue())
+        self.assertEqual("me/XYZ-1-first", run(self.dir, "rev-parse", "--abbrev-ref", "HEAD"))  # untouched
+        self.assertEqual("me/XYZ-2-second", run(target, "rev-parse", "--abbrev-ref", "HEAD"))
+        self.assertIn("auto_worktree: this checkout is on me/XYZ-1-first", out.getvalue())
 
     def test_the_same_tickets_branch_is_reused_in_place(self) -> None:
-        run(self.dir, "checkout", "-b", "me/MF-1-first")
+        run(self.dir, "checkout", "-b", "me/XYZ-1-first")
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            fw.main(["--ticket", "MF-1", "--title", "first", "--username", "me", "--repo-root", self.dir])
+            fw.main(["--ticket", "XYZ-1", "--title", "first", "--username", "me", "--repo-root", self.dir])
         self.assertIn("action: noop-non-base", out.getvalue())
         self.assertNotIn("auto_worktree", out.getvalue())
 
@@ -375,20 +375,20 @@ class TestBootstrapWorktree(RepoCase):
         import json
         import time
 
-        folder = os.path.join(self.dir, ".ai", "workflow", "MF-1")
+        folder = os.path.join(self.dir, ".ai", "workflow", "XYZ-1")
         os.makedirs(folder)
         with open(os.path.join(self.dir, ".ai", "workflow", "current.json"), "w") as f:
-            json.dump({"ticket_id": "MF-1"}, f)
+            json.dump({"ticket_id": "XYZ-1"}, f)
         state = {"status": "awaiting_host", "updated_at": time.time(), "stages": {"T3": {"status": "started"}}}
         with open(os.path.join(folder, "run-state.json"), "w") as f:
             json.dump(state, f)
-        self.assertEqual("MF-1 is still running in this checkout",
-                         fw.checkout_busy(self.dir, "MF-2", "master", "master"))
-        self.assertIsNone(fw.checkout_busy(self.dir, "MF-1", "master", "master"))
+        self.assertEqual("XYZ-1 is still running in this checkout",
+                         fw.checkout_busy(self.dir, "XYZ-2", "master", "master"))
+        self.assertIsNone(fw.checkout_busy(self.dir, "XYZ-1", "master", "master"))
         state.update({"status": "completed"})
         with open(os.path.join(folder, "run-state.json"), "w") as f:
             json.dump(state, f)
-        self.assertIsNone(fw.checkout_busy(self.dir, "MF-2", "master", "master"))
+        self.assertIsNone(fw.checkout_busy(self.dir, "XYZ-2", "master", "master"))
 
     def test_main_creates_the_worktree_and_reports_the_bootstrap(self) -> None:
         with open(os.path.join(self.dir, "local.properties"), "w") as f:

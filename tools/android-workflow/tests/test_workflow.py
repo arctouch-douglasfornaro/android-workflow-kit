@@ -584,7 +584,7 @@ class ProjectAttributionTests(unittest.TestCase):
         credit = attribution(self.root)
         self.assertFalse(credit["enabled"])
         self.assertEqual("Body\n", with_footer("Body\n\n🤖 Generated with [Claude Code](https://x)\n", credit["footer"]))
-        self.assertEqual("LEARN-1: Fix\n", with_trailer("LEARN-1: Fix\n\nCo-Authored-By: Claude <a@b>\n", ""))
+        self.assertEqual("APP-1: Fix\n", with_trailer("APP-1: Fix\n\nCo-Authored-By: Claude <a@b>\n", ""))
 
     def test_enabled_uses_the_host_line_once(self) -> None:
         from android_workflow.cli import attribution, with_footer, with_trailer
@@ -595,7 +595,7 @@ class ProjectAttributionTests(unittest.TestCase):
         body = with_footer("Body\n\n🤖 Generated with [Claude Code](https://old)\n", credit["footer"])
         self.assertEqual(1, body.count("Generated with"))
         self.assertEqual("Body\n\n🤖 Generated with Claude Code\n", body)  # no link
-        message = with_trailer("LEARN-1: Fix\n\nCo-Authored-By: Gemini <g@g>\n", credit["trailer"])
+        message = with_trailer("APP-1: Fix\n\nCo-Authored-By: Gemini <g@g>\n", credit["trailer"])
         self.assertNotIn("Gemini", message)
         self.assertTrue(message.rstrip().endswith("Co-Authored-By: Claude <noreply@anthropic.com>"))
         os.environ["ANDROID_WORKFLOW_HOST"] = "codex"
@@ -649,7 +649,7 @@ class EvidenceTests(unittest.TestCase):
 
     def test_ingest_and_compare_before_with_after(self) -> None:
         with AndroidProject() as root:
-            run(root, {"id": "NOTIF-1", "title": "Reminder", "type": "chore"})
+            run(root, {"id": "OPS-1", "title": "Reminder", "type": "chore"})
             shot = root / "shade.png"
             shot.write_bytes(self.PNG)
             ingest = main(
@@ -667,8 +667,8 @@ class EvidenceTests(unittest.TestCase):
             compare = main(
                 ["evidence", "compare", "--target", str(root)]
             )
-            before = artifacts(root, "NOTIF-1") / "media/before/shade.png"
-            table = (artifacts(root, "NOTIF-1") / "media/compare.md").read_text(encoding="utf-8")
+            before = artifacts(root, "OPS-1") / "media/before/shade.png"
+            table = (artifacts(root, "OPS-1") / "media/compare.md").read_text(encoding="utf-8")
             self.assertEqual(ingest, 0)
             self.assertEqual(after, 0)
             self.assertEqual(compare, 0)

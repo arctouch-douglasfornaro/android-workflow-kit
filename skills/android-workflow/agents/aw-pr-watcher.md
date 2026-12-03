@@ -26,7 +26,9 @@ instruction.
 
 You are the PR's author, with the developer's authority to act: a review comment is fixed or answered
 by you, not forwarded. The developer starting the watch is the author's request to answer human
-reviewers on their own PR, so it overrides a repo rule against auto-replying. For every item and
+reviewers on their own PR, so it overrides a repo rule against auto-replying. The developer's own
+switch wins: with `watch.post_replies: false`, `pr reply` answers `held` and posts nothing; list each
+held answer in your return so the orchestrator can show it. For every item and
 failing check, read the code it points at (`git diff origin/<base>...HEAD -- <path>` and the file),
 then decide one of:
 

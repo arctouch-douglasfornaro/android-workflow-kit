@@ -78,7 +78,7 @@ the user opens to watch the agents: `office_message` from the `start` output, co
 own line (a bold `Office:` label and a `file://` link that one click, Cmd+click in a terminal, opens
 at this run; `status` prints it too). Never reword it, build that link yourself or read that page. Fetch the ticket and pass it to the Planner
 (`start` returns `ticket_source`: the key and its tracker, `linear` or `jira`):
-a key whose prefix is in `tickets.linear_prefixes` (`.ai/android-workflow.json`, default `["LT"]`)
+a key whose prefix is in `tickets.linear_prefixes` (`.ai/android-workflow.json`, default none: every key goes to Jira)
 or a linear.app link → the Linear tool (`get_issue`, then `list_comments`); any other key → the Jira
 tool (`getJiraIssue`). A Jira ticket that says it moved to Linear → read the Linear issue too. The
 acceptance criteria come from the issue and its comments.
@@ -312,6 +312,8 @@ CLI cleanup --target T [--all] [--pr N] [--base] [--dry-run]   (worktrees of mer
       `CLI pr feedback --target TARGET`; `invalid` → resume the watcher with its `errors`, never pass
       them to the developer. Review comments are acted on without asking: every `change` goes into the
       fix round below with no confirmation, and is answered on its thread once pushed.
+      A `pr reply` that answers `held` (`watch.post_replies: false`) → show the developer that answer
+      as is; only on an explicit OK run its `ask` (`pr reply --item ID --approved`).
       `ask_user` (only `product`, `breaks_ac`, `large_scope` or `second_disagreement`, each with the
       watcher's `recommendation`) → one question per prompt, in the developer's language, the
       recommendation as the default choice, never merged with a permission prompt or a host problem,
@@ -441,8 +443,7 @@ Right before you spawn or resume an agent that `CLI next` did not already log (i
 `logged`; Setup, the PR Watcher and team slices are yours), run `CLI log --stage <Role> --status
 started --note "<one line>"`: it starts that agent's clock and lights its desk in the office.
 Every `completed` passes the token total the agent's result reports (`--tokens N`), never an
-estimate; add `--wait-seconds S` when you paused to ask the user. A `log … --status started` that
-warns the toolkit code changed since `start` → run `CLI start` for the ticket again before the gate.
+estimate; add `--wait-seconds S` when you paused to ask the user.
 Speak in role names, one line per stage: `Reviewer: approved, 0 blocking → review.json`.
 
 ## Stop

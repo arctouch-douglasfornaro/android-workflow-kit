@@ -65,14 +65,17 @@ redacts emails and tokens, and you never paste the raw logcat anywhere.
    - `write_ticket`: write `RUN/ticket-draft.md` as `how` says (with the `create-ticket` skill when
      `skill` names it), from `RUN/triage-report.md`; then `next`.
    - `ask_user` with `show`: print `RUN/ticket-draft.md` **as is** and ask: post, edit, or stop. Only on
-     an explicit OK for that draft: post it with the tracker's tool (a comment on the existing ticket;
+     an explicit OK for that draft: first `CLI triage approve --target TARGET --draft-id <id>`, which
+     must answer `approved` (anything else: show the draft again, never post), then post it with the
+     tracker's tool (a comment on the existing ticket;
      a new ticket in the tracker and team the developer names), then
      `CLI triage posted --target TARGET --draft-id <id> --url <link>`. An edit → change the file, then
      `next` (a new id, shown again). Stop → `CLI triage posted --target TARGET --skip "<why>"`. Never
      post on silence, a standing preference, or another draft id.
    - `write_reply`: write `RUN/slack-reply.md` as `how` says, from `read`; then `next`.
    - `ask_user` with `show` `RUN/slack-reply.md`: print it **as is** and ask: post, edit, or stop. Only on
-     an explicit OK for that draft id: `slack_send_message` to `channel` with `thread_ts`, then
+     an explicit OK for that draft id: first `CLI triage approve --target TARGET --reply --draft-id <id>`
+     (must answer `approved`), then `slack_send_message` to `channel` with `thread_ts`, then
      `CLI triage replied --target TARGET --draft-id <id> --url <link>`. Edit and stop as for the ticket
      (stop → `CLI triage replied --target TARGET --skip "<why>"`). Same rule: never post on silence.
    - `ask_user` with `question` (a Planner question, a blocked device, a report too thin to reproduce):

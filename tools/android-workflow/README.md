@@ -67,7 +67,8 @@ How the workflow runs (stages, agents, levels, stops) is described in one place 
   (up to `quality_gates.max_consumer_modules`, default 12).
 - **Feature docs.** With `feature_docs.glob` recorded, a change under a doc's `covers:` path fails
   unless that doc changed too.
-- **Toolkit integrity.** If the toolkit changes after `start`, the gate is `blocked`.
+- **Toolkit integrity.** If the toolkit changes after `start`, the gate notes it (`toolkit_changed`)
+  and the run goes on.
 
 Defaults live in `DEFAULT_CONFIG` (`android_workflow/cli.py`); per-project overrides in `TARGET/.ai/android-workflow.json`.
 
@@ -117,6 +118,7 @@ Optional overrides read by the newer commands (all may be left out):
 | `team.max_parallel` | `3` (1–3) | `team`: how many Implementers may work at once |
 | `skills.max` | `4` (1–8) | `skills`: how many skills the Implementer reads |
 | `watch.auto_merge` | `true` | `pr`: merge when ready; `false` stops at "ready to merge" |
+| `watch.post_replies` | `true` | `pr reply`: post answers on the PR; `false` holds each answer (`held`) until the developer's OK (`pr reply --item ID --approved`); fixes are still pushed |
 | `watch.require_review` | `true` | `pr`: wait for an approving review before merging |
 | `watch.unreviewed_merge_after_minutes` | `30` | `pr`: with `require_review: false` and no reviewer requested, how long the PR stays open before it merges |
 | `watch.optional_check_grace_minutes` | `30` | `pr`: a pending check that is not required stops blocking this long after the last push |
@@ -129,6 +131,7 @@ Optional overrides read by the newer commands (all may be left out):
 | `review.inbox.drafts` | `false` | `review inbox`: start draft PRs too |
 | `review.inbox.author_associations` | `["OWNER", "MEMBER", "COLLABORATOR"]` | `review inbox`: authors whose PRs are built automatically; others are only reported |
 | `review.inbox.skip_authors` | `["dependabot", "renovate", "github-actions"]` | `review inbox`: authors never started (bots always skipped) |
+| `review.inbox.auto_post` | `true` | `review inbox`: a session the inbox launched may post a clean APPROVE/COMMENT by itself; `false`: it always waits for the OK in its tab |
 | `review.inbox.max_parallel` | `5` | `review inbox`: sessions still reviewing at once; a session that only watches its PR does not count |
 | `review.inbox.terminal` | `auto` (iTerm when it runs there, else Terminal.app) | `review launch`: `terminal`, `iterm`, or `command` |
 | `review.inbox.command` | none | `review launch`: with `terminal: command`, a shell command with `{script}` that opens a tab running it |

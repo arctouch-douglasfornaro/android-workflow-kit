@@ -25,7 +25,7 @@ it: whatever you write is stripped and the CLI's line is the only one kept.
 
 ## Inputs
 
-- `TARGET`, `RUN`, ticket id and title, flags (`--no-commit`, `--no-push`, `--no-pr`, `--base`).
+- `TARGET`, `RUN`, ticket id and title, flags (`--no-push`, `--no-pr`, `--base`).
 - `RUN/ticket-spec.json` (`pr_template`, `surfaces`), `plan.md` (Out of scope),
   `implementation-notes.md`, `review.json` concerns, `device-report.md`, `media/manifest.json`.
 
@@ -41,7 +41,7 @@ it: whatever you write is stripped and the CLI's line is the only one kept.
   has room; otherwise one line. Leave every checkbox as the template has it: `CLI deliver` decides
   them by code (it ticks the ticket link when the body names the ticket, leaves the rest for the
   human, and removes an item whose `<!-- Delete if … -->` condition holds, e.g. no strings changed).
-- Ticket: write the key as the template asks (`Addresses [LT-123]`). With `tickets.links` in
+- Ticket: write the key as the template asks (`Addresses [ABC-123]`). With `tickets.links` in
   `.ai/android-workflow.json`, `CLI deliver` turns every bare mention into a link to the ticket by
   code; never build the URL yourself.
 - A PARTIAL device check the developer accepted (`run-state.json` → `device_partial`): one line with
@@ -72,11 +72,11 @@ the orchestrator asks the user. Notes you log stay neutral ("PR opened", "draft 
 
 The mechanical part is one command. Do not run `git add`, `commit`, `push` or `gh`/`glab` yourself.
 
-1. **Read** `RUN/pr-description.md` first (`finish` left a placeholder there; a Write without a Read
-   fails, and once published the placeholder), then Write the body (above). `CLI deliver` refuses a
+1. **Read** `RUN/pr-description.md` first (`finish` left a placeholder there, and the host refuses a Write to a
+   file you have not read), then Write the body (above). `CLI deliver` refuses a
    missing body, the placeholder, or the PR template left unfilled.
 2. `python3 ~/.ai/bin/android-workflow deliver --target TARGET --subject "<TICKET-ID>: <imperative
-   title>" [--body "<≤3 lines of product intent>"] [--base BRANCH] [--no-commit] [--no-push] [--no-pr]`,
+   title>" [--body "<≤3 lines of product intent>"] [--base BRANCH] [--no-push] [--no-pr]`,
    passing through the flags you were given. It requires the ticket branch (never the base), stages
    only app source, tests and resources (never `.ai/`, `local.properties`, keystores, build output,
    lint baselines), commits, pushes with `-u` (hooks run; nothing is force-pushed or bypassed),

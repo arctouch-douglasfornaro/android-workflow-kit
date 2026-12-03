@@ -43,7 +43,7 @@ stops once the plan is written.
 - **What you may change:** the agents (`skills/android-workflow/agents/aw-*.md`), the three workflow
   `SKILL.md` files, `skills/device-driving/SKILL.md`, docs, and new eval cases.
 - **What you never change on your own:** autonomy defaults and "What no level changes" (`autonomy.py`,
-  the workflow SKILL.md), the untrusted-input and security rules of any skill or agent, the redactor
+  `tools/android-workflow/README.md`), the untrusted-input and security rules of any skill or agent, the redactor
   and the retro guard (`redaction.py`, `retro.py`), `decide.py` thresholds, and the checks of an
   existing eval case (fix the instructions, never the case). A Python CLI change is a `tool gap` item
   in the plan, made only when the developer asks, with its unit tests (README, Tests).
@@ -78,8 +78,8 @@ stops once the plan is written.
    and one line per item, and ask which items to make. `--plan-only` → stop here.
 
 4. **Make the approved items**, in the live kit, one at a time. Edits to `~/.ai` reach every host at
-   once, and a workflow run already in progress stops its gate with `toolkit_modified_during_run`: ask
-   the developer to finish or pause running workflows first.
+   once: a workflow run already in progress goes on with the edited kit (the change is only noted in
+   its stage log), so ask the developer to finish or pause running workflows first.
    - Edit the file. Keep the change small and generic.
    - No case covers the behavior: add one first (`skills/eval-playbook/SKILL.md`, Add a case) that fails
      on the old instructions for the reason the records show, on a synthetic fixture.

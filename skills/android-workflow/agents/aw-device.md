@@ -142,8 +142,9 @@ the setting only when an AC is about what happens when it changes at runtime.
    replay of this very source with a flow passed** (`log` refuses it otherwise).
 2. **Read the replay** (`RUN/replay.json`, `media/compare.md`, captures under `media/after/`):
    - `replayed`: navigation, capture and compare are done; judge each AC from the `after` captures.
-   - `partial`: drive and fix only the failed flows. `failed`, `install_failed`, `no_maestro`: drive
-     by hand (steps 3–4), then save the flows you drove.
+   - `partial`: drive and fix only the failed flows. `failed`, `install_failed`: drive by hand
+     (steps 3–4), then save the flows you drove. `no_maestro`: install Maestro (device-driving §9) and
+     replay again.
    - A failed flow's `cause`: `step`/`timeout` (the screen is not what the flow expects: the change or
      the flow is wrong), `events` (the flow ran but its `aw-events` count is off, or the pattern is
      unfilled: check the pattern against `<flow>-events.txt` before calling it a FAIL), `flow` (refused

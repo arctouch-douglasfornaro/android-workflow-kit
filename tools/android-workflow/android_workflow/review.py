@@ -68,7 +68,7 @@ DEFAULT_REVIEW = {
     # The highest event the CLI picks by itself: "COMMENT" makes REQUEST_CHANGES the developer's call
     # (`CLI review edit --event REQUEST_CHANGES`). Unset: no cap.
     "max_event": None,
-    # An APPROVE or COMMENT draft with nothing left unchecked (CI, device, every AC, no security finding)
+    # An APPROVE or COMMENT draft with nothing left unchecked (device, every AC, no security finding)
     # is posted without asking; REQUEST_CHANGES or any gap still waits for the developer's OK.
     "auto_post": True,
 }
@@ -255,7 +255,7 @@ def template_items(body: str) -> list[dict[str, Any]]:
 
 
 NOT_TICKETS = ("PR-", "HTTP-", "UTF-", "ISO-", "NOTICKET-", "NO-TICKET-")
-DEFAULT_TICKETS = {"linear_prefixes": ["LT"]}
+DEFAULT_TICKETS = {"linear_prefixes": []}
 
 
 def jira_keys(*texts: str) -> list[str]:
@@ -1226,6 +1226,21 @@ def next_action(target: Path, record: bool = True, no_device: bool = False) -> d
     return answer
 
 
+def _inbox_post_blocked(state: dict[str, Any]) -> bool:
+    """True when the inbox launched this PR's session and `review.inbox.auto_post` is false: no one
+    is watching that session, so the developer can keep its reviews from posting by themselves."""
+    from android_workflow import review_inbox
+
+    main, number = state.get("main"), state.get("pr")
+    if not main or not number:
+        return False
+    try:
+        launched = review_inbox.session_alive(Path(main), int(number))
+        return launched and not review_inbox.inbox_config(Path(main))["auto_post"]
+    except (OSError, TypeError, ValueError):
+        return True  # unreadable config: ask rather than post
+
+
 def _decide(target: Path, record: bool, no_device: bool) -> dict[str, Any]:
     try:
         agent_dir = agent_dir_for(target)
@@ -1427,7 +1442,8 @@ def _decide(target: Path, record: bool, no_device: bool) -> dict[str, Any]:
                                 "keep one open → CLI review edit --target TARGET --keep-open T1, then show it again",
                                 "post a review anyway → CLI review edit --target TARGET --event APPROVE, then show it again",
                                 "stop → resolve nothing"])
-    if (review_config(target)["auto_post"] and draft.get("event") in {"APPROVE", "COMMENT"}
+    if (review_config(target)["auto_post"] and not _inbox_post_blocked(state)
+            and draft.get("event") in {"APPROVE", "COMMENT"}
             and draft.get("gaps") == [] and not draft.get("edited") and not draft.get("touched")):
         return _answer("post", f"{draft['event']} with every check done (device, each AC), comments and nits included: posted without "
                                "asking; print the draft, then post it",

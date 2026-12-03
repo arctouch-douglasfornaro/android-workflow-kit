@@ -120,9 +120,9 @@ class PureRuleTests(unittest.TestCase):
         self.assertEqual([(i["text"], i["checked"]) for i in items],
                          [("Tests added", True), ("Dark mode", False), ("Screenshots", True)])
         self.assertEqual(review.jira_keys("APP-12 fix", "see MOB-3 and APP-12"), ["APP-12", "MOB-3"])
-        self.assertEqual(review.jira_keys("NOTICKET-0 tweak", "LT-578 follow-up"), ["LT-578"])
-        config = {"linear_prefixes": ["LT"]}
-        self.assertEqual([review.ticket_source(key, config) for key in ("LT-578", "LEARN-4021")], ["linear", "jira"])
+        self.assertEqual(review.jira_keys("NOTICKET-0 tweak", "ABC-578 follow-up"), ["ABC-578"])
+        config = {"linear_prefixes": ["ABC"]}
+        self.assertEqual([review.ticket_source(key, config) for key in ("ABC-578", "APP-4021")], ["linear", "jira"])
 
     def test_only_github_attachment_urls_are_media(self) -> None:
         body = ("![a](https://github.com/user-attachments/assets/1a2b-3c) "
@@ -1105,6 +1105,19 @@ class AutoPostTests(unittest.TestCase):
                                          "acceptance": [{"id": "AC1", "status": "met"}]}, config={"auto_post": False})
         self.assertEqual(out["next"]["next"], "ask_user")
 
+    def test_a_session_the_inbox_launched_asks_when_inbox_auto_post_is_off(self) -> None:
+        from android_workflow import review_inbox
+
+        clean = {"status": "approved", "blocking": [], "acceptance": [{"id": "AC1", "status": "met"}]}
+        for launched, inbox_auto_post, expected in ((True, False, "ask_user"), (True, True, "post"),
+                                                    (False, False, "post")):
+            with Project({REPO: "package com.example\n\nclass ProfileRepository\n"}) as project, \
+                    mock.patch.object(review_inbox, "session_alive", return_value=launched), \
+                    mock.patch.object(review_inbox, "inbox_config",
+                                      return_value={**review_inbox.DEFAULT_INBOX, "auto_post": inbox_auto_post}):
+                out = self.drafted(project, clean)
+            self.assertEqual(out["next"]["next"], expected, (launched, inbox_auto_post))
+
 
 class CarryOverTests(unittest.TestCase):
     """A delta round reuses what the new commits cannot have changed: the device PASS and the media review."""
@@ -1343,7 +1356,7 @@ class FollowUpTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             agent_dir = Path(folder)
             (agent_dir / review.SPEC_FILE).write_text(json.dumps({"acceptance": [
-                {"id": "AC7", "text": "icons per mode", "follow_up": "LT-990 adds the icons"},
+                {"id": "AC7", "text": "icons per mode", "follow_up": "ABC-990 adds the icons"},
                 {"id": "AC1", "text": "highlight"}]}), encoding="utf-8")
             (agent_dir / "review.json").write_text(json.dumps({"acceptance": [
                 {"id": "AC7", "status": "unmet"}, {"id": "AC1", "status": "met"}]}), encoding="utf-8")
@@ -1353,7 +1366,7 @@ class FollowUpTests(unittest.TestCase):
             rows = review._acceptance(agent_dir)
             findings = review._findings(agent_dir)
         self.assertEqual([(row["id"], row["status"]) for row in rows], [("AC7", "follow_up"), ("AC1", "met")])
-        self.assertEqual(rows[0]["follow_up"], "LT-990 adds the icons")
+        self.assertEqual(rows[0]["follow_up"], "ABC-990 adds the icons")
         self.assertEqual([item["severity"] for item in findings], ["concern", "blocking"])
 
 

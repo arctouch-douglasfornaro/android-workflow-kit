@@ -405,7 +405,7 @@ def _drop_condition(comment: str, visual: bool, changed: list[str]) -> bool | No
 
 
 def link_ticket(body: str, key: str | None, url: str | None) -> tuple[str, int]:
-    """Every bare mention of the ticket key (`LT-12` or `[LT-12]`) becomes `[LT-12](url)`, outside HTML
+    """Every bare mention of the ticket key (`ABC-12` or `[ABC-12]`) becomes `[ABC-12](url)`, outside HTML
     comments and links: a tracker without a GitHub autolink (Linear) still gets a clickable ticket."""
     if not key or not url:
         return body, 0

@@ -4623,6 +4623,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     pr_parser.add_argument("--body", help="reply: the answer to post")
     pr_parser.add_argument("--skip", metavar="REASON", help="reply: mark the comment handled without posting")
     pr_parser.add_argument("--edit", action="store_true", help="reply: rewrite the answer already posted for --item")
+    pr_parser.add_argument("--approved", action="store_true",
+                           help="reply: post the answer held for --item (watch.post_replies false) after the developer's OK")
     pr_parser.add_argument("--set", dest="set_base", metavar="BRANCH", help="base: the PR's new base branch")
 
     pr_parser.add_argument("--reviewer", action="append", default=[], help="rerequest: a login (repeatable)")
@@ -4663,8 +4665,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     review_parser.add_argument("--repo", help="stats: only this repository (owner/name)")
     review_parser.add_argument("--since-days", type=float, dest="since_days", help="stats: only PRs measured in the last N days")
     triage_parser = subparsers.add_parser("triage", help="android-bug-triage: reproduce a bug, find its cause, draft the ticket")
-    triage_parser.add_argument("triage_action", choices=("start", "next", "report", "posted", "replied", "repro",
-                                                          "ticket", "add"))
+    triage_parser.add_argument("triage_action", choices=("start", "next", "report", "approve", "posted",
+                                                          "replied", "repro", "ticket", "add"))
     triage_parser.add_argument("--target", required=True, type=Path)
     triage_parser.add_argument("--input", help="start / add: anything that reports the bug: a ticket key or link, a "
                                                 "Slack thread, any other link, a stack trace, a description, or a mix")
@@ -4673,7 +4675,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                                help="add: reproduce from the thin report as it is")
     triage_parser.add_argument("--no-device", action="store_true", dest="no_device")
     triage_parser.add_argument("--dry-run", action="store_true", dest="dry_run")
-    triage_parser.add_argument("--draft-id", dest="draft_id", help="posted / replied: the draft id the developer approved")
+    triage_parser.add_argument("--draft-id", dest="draft_id",
+                               help="approve / posted / replied: the draft id the developer approved")
+    triage_parser.add_argument("--reply", action="store_true",
+                               help="approve: the Slack reply draft, not the ticket draft")
     triage_parser.add_argument("--url", help="posted / replied: the comment, ticket or Slack message link")
     triage_parser.add_argument("--skip", help="posted / replied / repro / ticket: go on without it, and why")
     triage_parser.add_argument("--again", action="store_true", help="repro: reproduce again")

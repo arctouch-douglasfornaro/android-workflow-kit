@@ -33,7 +33,7 @@ may be installing its build on it), and never `gradlew install…` (use `CLI dev
 device replay`). Save logcat filtered to the lines a check needs, never the full log: it carries
 user ids and tokens.
 **Otherwise, resolve a serial once and use it everywhere.** "Exactly one device" is an assumption that breaks the moment an emulator is running alongside a phone, and every subsequent `adb` call then fails with `more than one device/emulator` — which, piped through `2>/dev/null`, looks like an empty screen rather than an error. Capture `SERIAL=$(adb devices | awk '/device$/{print $1}' | head -1)` at the start of the session and pass `adb -s "$SERIAL"` from then on.
-If none is connected, do not fail the phase — degrade per your agent's rules (recipe `unverified` / manual-test `BLOCKED` / video `pending`). Multiple devices → target one with `adb -s <serial> ...`.
+If none is connected, do not fail the phase — follow your agent's rule for a missing device (`aw-device`: `BLOCKED`). Multiple devices → target one with `adb -s <serial> ...`.
 
 Once a device is confirmed, **ensure Maestro is installed (§9) before driving** — it is the required driver, so the install/availability check is part of setup, not an afterthought.
 
@@ -171,15 +171,18 @@ Maestro drives the device with a declarative YAML **flow** — built-in implicit
 ```bash
 command -v maestro || ls ~/.maestro/bin/maestro 2>/dev/null   # on PATH, or at the default install path?
 ```
-If neither resolves, install it once (official installer, no separate download step):
+If neither resolves, install the pinned version once (official installer; `MAESTRO_VERSION` fixes the
+release it downloads, so a new Maestro never lands mid-run unreviewed):
 ```bash
+export MAESTRO_VERSION=2.8.0
 curl -Ls "https://get.maestro.mobile.dev" | bash                # installs to ~/.maestro/bin
 ~/.maestro/bin/maestro --version                                 # confirm it landed
 ```
 **Fallback rule (the only time you drive with adb instead).** Installing Maestro is mandatory whenever a device is connected — a device being present but Maestro simply "not tried" is not acceptable. The single permitted reason to drive the UI with the [`adb-fallback.md`](./adb-fallback.md) primitives instead is that Maestro **genuinely cannot run here**: the install truly fails (no network, sandboxed CI, permissions) or a required capability has no Maestro equivalent. In that case write the line `Maestro: unavailable — <the specific failure>` in `device-report.md` (the android-workflow CLI records a PASS without a replay only with that line, and the PR discloses it), and drive the rest with adb. This is an escape hatch for a real blocker, not a shortcut. Do the check/install **once per run** — `aw-device` owns recipe, AC and evidence in one session, so it probes once and reuses the result (installed path, or the recorded unavailability reason) for the whole pass. (`logcat` on adb per §6 is **not** covered by this rule — it always stays adb regardless of Maestro.)
 
-- CLI: `~/.maestro/bin/maestro` (or wherever the setup check above resolves it — no version pinned, whatever the installer lands is fine). No Maestro MCP — agents shell out via `Bash`.
-- Flows: reusable ones live in **`.maestro/`** (committed; see `.maestro/README.md` + `.maestro/_template.yaml`). In an android-workflow run they live in the run's **`media/flows/`**: `CLI device scaffold` writes them from the plan's recipe (and lists flows earlier tickets proved, to copy), the Device agent fills the selectors once, and `CLI device replay` runs them by code from then on; the rules that make them replayable are the *Flow contract* in `skills/android-workflow/agents/aw-device.md` (capture name = evidence name, no fixed pauses, `_nav.yaml` helpers, each flow from its own `launchApp`, `# aw-events` lines for a logcat proof, a `<flow>.sh` only for what Maestro cannot do).
+- CLI: `~/.maestro/bin/maestro` (or wherever the setup check above resolves it). The kit pins 2.8.0; a version change is a kit
+  commit, never an agent's choice. No Maestro MCP — agents shell out via `Bash`.
+- Flows: in an android-workflow run they live in the run's **`media/flows/`**: `CLI device scaffold` writes them from the plan's recipe (and lists flows earlier tickets proved, to copy), the Device agent fills the selectors once, and `CLI device replay` runs them by code from then on; the rules that make them replayable are the *Flow contract* in `skills/android-workflow/agents/aw-device.md` (capture name = evidence name, no fixed pauses, `_nav.yaml` helpers, each flow from its own `launchApp`, `# aw-events` lines for a logcat proof, a `<flow>.sh` only for what Maestro cannot do).
 
 **Run:**
 ```bash

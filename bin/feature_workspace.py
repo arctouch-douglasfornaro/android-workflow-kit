@@ -47,7 +47,7 @@ def slugify(title):
 
 
 def is_valid_ticket(ticket):
-    """True for ids like MF-1234 / PLATFORM-42 (matches ^[A-Z][A-Z0-9]*-\\d+$)."""
+    """True for ids like XYZ-1234 / PLATFORM-42 (matches ^[A-Z][A-Z0-9]*-\\d+$)."""
     return bool(ticket and TICKET_RE.match(ticket))
 
 
@@ -364,7 +364,7 @@ def emit(result):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Create the ticket's working branch/worktree")
-    parser.add_argument("--ticket", required=True, help="Ticket id, e.g. MF-1234 (LOCAL- fallback if invalid)")
+    parser.add_argument("--ticket", required=True, help="Ticket id, e.g. XYZ-1234 (LOCAL- fallback if invalid)")
     parser.add_argument("--title", required=True, help="Short ticket title/description")
     parser.add_argument("--username", help="Override the derived `<username>` branch prefix")
     parser.add_argument("--base", help="Override the detected base/default branch")

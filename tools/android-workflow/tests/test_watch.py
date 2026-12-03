@@ -336,6 +336,28 @@ class ReplyTests(unittest.TestCase):
         self.assertTrue(body.startswith("> Can you add a screenshot?\n\n@ana Added"))
         self.assertEqual(call.call_args.kwargs["subject"], "PR_1")
 
+    def test_post_replies_off_holds_the_answer_until_the_developer_approves(self) -> None:
+        with AndroidProject() as root:
+            finished_run(root)
+            self.inbox(root)
+            config = root / ".ai" / "android-workflow.json"
+            current = json.loads(config.read_text(encoding="utf-8")) if config.exists() else {}
+            config.write_text(json.dumps({**current, "watch": {"post_replies": False}}), encoding="utf-8")
+            posted = {"addPullRequestReviewThreadReply": {"comment": {"id": "C2", "url": "u2"}}}
+            with mock.patch.object(watch, "github_env", return_value={}), \
+                    mock.patch.object(watch, "_graphql", return_value=posted) as call:
+                held = watch.reply(root, "C1", body="Renamed in abc123.")
+                call.assert_not_called()
+                self.assertEqual(held["status"], "held")
+                self.assertIn("--approved", held["ask"])
+                with self.assertRaises(ValueError):
+                    watch.reply(root, "IC3", approved=True)  # nothing held for it
+                done = watch.reply(root, "C1", approved=True)
+            state = watch.load_watch(run_dir(root))
+        self.assertEqual(done["status"], "replied")
+        self.assertEqual(call.call_args.kwargs["body"], "Renamed in abc123.")
+        self.assertEqual(state["held"], {})
+
     def test_skip_marks_it_handled_without_posting(self) -> None:
         with AndroidProject() as root:
             finished_run(root)

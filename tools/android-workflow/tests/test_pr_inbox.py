@@ -23,8 +23,8 @@ from android_workflow.paths import cache_dir, run_dir, set_current
 
 
 def pr(number: int, **fields: object) -> dict:
-    value = {"number": number, "title": f"LT-{number}: thing", "url": f"https://github.com/o/r/pull/{number}",
-             "isDraft": False, "isCrossRepository": False, "headRefName": f"dev/LT-{number}-thing",
+    value = {"number": number, "title": f"ABC-{number}: thing", "url": f"https://github.com/o/r/pull/{number}",
+             "isDraft": False, "isCrossRepository": False, "headRefName": f"dev/ABC-{number}-thing",
              "headRefOid": "a" * 40}
     value.update(fields)
     return value
@@ -99,31 +99,31 @@ class CheckoutTest(unittest.TestCase):
         git(self.main, "add", ".")
         git(self.main, "commit", "-m", "a")
         git(self.main, "push", "origin", "HEAD:main")
-        git(self.main, "push", "origin", "HEAD:refs/heads/dev/LT-7-thing")
+        git(self.main, "push", "origin", "HEAD:refs/heads/dev/ABC-7-thing")
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
 
     def test_a_branch_with_no_checkout_gets_its_own_worktree_tracking_origin(self) -> None:
-        self.assertIsNone(pr_inbox.checkout_for(self.main, "dev/LT-7-thing"))
-        path, report = pr_inbox.add_worktree(self.main, "dev/LT-7-thing")
-        self.assertEqual(path.name, "wt-LT-7-thing")
-        self.assertEqual(pr_inbox.checkout_for(self.main, "dev/LT-7-thing"), path.resolve())
-        self.assertEqual(git(path, "rev-parse", "--abbrev-ref", "@{u}"), "origin/dev/LT-7-thing")
+        self.assertIsNone(pr_inbox.checkout_for(self.main, "dev/ABC-7-thing"))
+        path, report = pr_inbox.add_worktree(self.main, "dev/ABC-7-thing")
+        self.assertEqual(path.name, "wt-ABC-7-thing")
+        self.assertEqual(pr_inbox.checkout_for(self.main, "dev/ABC-7-thing"), path.resolve())
+        self.assertEqual(git(path, "rev-parse", "--abbrev-ref", "@{u}"), "origin/dev/ABC-7-thing")
         self.assertIn("bootstrap", report)
 
     def test_the_main_checkout_on_that_branch_is_used_as_is(self) -> None:
-        git(self.main, "checkout", "-b", "dev/LT-8")
-        self.assertEqual(pr_inbox.checkout_for(self.main, "dev/LT-8"), self.main.resolve())
+        git(self.main, "checkout", "-b", "dev/ABC-8")
+        self.assertEqual(pr_inbox.checkout_for(self.main, "dev/ABC-8"), self.main.resolve())
 
     def test_the_ticket_comes_from_the_run_then_the_branch_then_the_title(self) -> None:
-        set_current(self.main, "LT-9")
-        (run_dir(self.main, "LT-9")).mkdir(parents=True)
-        (run_dir(self.main, "LT-9") / "run-state.json").write_text("{}")
-        self.assertEqual(pr_inbox.ticket_for(self.main, pr(9)), ("LT-9", True))
-        (run_dir(self.main, "LT-9") / "pr-watch.json").write_text(json.dumps({"pr": {"number": 5}}))
-        self.assertEqual(pr_inbox.ticket_for(self.main, pr(9)), ("LT-9", False))  # another PR's run: the branch
-        self.assertEqual(pr_inbox.ticket_for(None, pr(3, headRefName="dev/fix", title="mf-12 crash")), ("MF-12", False))
+        set_current(self.main, "ABC-9")
+        (run_dir(self.main, "ABC-9")).mkdir(parents=True)
+        (run_dir(self.main, "ABC-9") / "run-state.json").write_text("{}")
+        self.assertEqual(pr_inbox.ticket_for(self.main, pr(9)), ("ABC-9", True))
+        (run_dir(self.main, "ABC-9") / "pr-watch.json").write_text(json.dumps({"pr": {"number": 5}}))
+        self.assertEqual(pr_inbox.ticket_for(self.main, pr(9)), ("ABC-9", False))  # another PR's run: the branch
+        self.assertEqual(pr_inbox.ticket_for(None, pr(3, headRefName="dev/fix", title="xyz-12 crash")), ("XYZ-12", False))
         self.assertEqual(pr_inbox.ticket_for(None, pr(3, headRefName="fix", title="crash")), ("PR-3", False))
 
 
@@ -137,22 +137,22 @@ class OpenWatchTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_a_pr_with_no_run_gets_its_title_in_the_prompt(self) -> None:
-        found = review_inbox.open_watch(self.target, 4, "LT-4", title='Fix "the" crash', dry_run=True)
-        self.assertEqual(found["prompt"], "/android-workflow LT-4 \"Fix 'the' crash\" --watch --pr 4")
+        found = review_inbox.open_watch(self.target, 4, "ABC-4", title='Fix "the" crash', dry_run=True)
+        self.assertEqual(found["prompt"], "/android-workflow ABC-4 \"Fix 'the' crash\" --watch --pr 4")
         script = Path(found["script"]).read_text()
         self.assertIn("WATCH-4.pid", script)
         self.assertIn(shlex.quote(found["prompt"]), script)
-        plain = review_inbox.open_watch(self.target, 4, "LT-4", dry_run=True)
-        self.assertEqual(plain["prompt"], "/android-workflow LT-4 --watch --pr 4")
+        plain = review_inbox.open_watch(self.target, 4, "ABC-4", dry_run=True)
+        self.assertEqual(plain["prompt"], "/android-workflow ABC-4 --watch --pr 4")
 
     def test_a_worktree_watch_script_lives_in_the_main_checkout(self) -> None:
         main = Path(self.tmp.name) / "app"
         main.mkdir()
         git(main, "init", "-q")
         git(main, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init")
-        tree = Path(self.tmp.name) / "wt-LT-4"
-        git(main, "worktree", "add", "-q", "-b", "dev/LT-4", str(tree))
-        found = review_inbox.open_watch(tree, 4, "LT-4", dry_run=True)
+        tree = Path(self.tmp.name) / "wt-ABC-4"
+        git(main, "worktree", "add", "-q", "-b", "dev/ABC-4", str(tree))
+        found = review_inbox.open_watch(tree, 4, "ABC-4", dry_run=True)
         script = Path(found["script"])
         self.assertEqual(script.parent, review_inbox.launch_dir(main.resolve()))  # Terminal One: same project
         text = script.read_text()

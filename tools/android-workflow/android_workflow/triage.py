@@ -474,8 +474,9 @@ def _decide(target: Path, record: bool, no_device: bool) -> dict[str, Any]:
     return _answer("ask_user", "show the draft; nothing is posted before the developer's OK",
                    question=f"Post this {where}?", show=f"RUN/{TICKET_DRAFT}", draft_id=current,
                    redacted=f"{hits} email/token value(s) replaced" if hits else None,
-                   options={"post": "post it with the tracker's tool (Linear: save_comment / save_issue; Jira: "
-                                    "addCommentToJiraIssue / createJiraIssue), then "
+                   options={"post": f"CLI triage approve --target TARGET --draft-id {current} (it must answer "
+                                    "approved), then post it with the tracker's tool (Linear: save_comment / "
+                                    "save_issue; Jira: addCommentToJiraIssue / createJiraIssue), then "
                                     f"CLI triage posted --target TARGET --draft-id {current} --url <link>",
                             "edit": f"edit RUN/{TICKET_DRAFT} as asked, then CLI triage next --target TARGET (new id)",
                             "stop": 'CLI triage posted --target TARGET --skip "<why>"'})
@@ -606,7 +607,8 @@ def _reply_step(agent_dir: Path, bug: dict[str, Any], state: dict[str, Any], rec
                    question="Reply in the Slack thread with this?", show=f"RUN/{REPLY_DRAFT}", draft_id=current,
                    channel=thread.get("channel"), thread_ts=thread.get("thread_ts"),
                    redacted=f"{hits} email/token value(s) replaced" if hits else None,
-                   options={"post": f"the Slack tool: slack_send_message to channel {thread.get('channel')} with "
+                   options={"post": f"CLI triage approve --target TARGET --reply --draft-id {current} (it must "
+                                    f"answer approved), then the Slack tool: slack_send_message to channel {thread.get('channel')} with "
                                     f"thread_ts {thread.get('thread_ts')} and the file's text as is, then "
                                     f"CLI triage replied --target TARGET --draft-id {current} --url <message link>",
                             "edit": f"edit RUN/{REPLY_DRAFT} as asked, then CLI triage next --target TARGET (new id)",
@@ -723,6 +725,35 @@ def report(target: Path) -> dict[str, Any]:
             **({"redacted": hits} if hits else {})}
 
 
+def _check_draft(agent_dir: Path, state: dict[str, Any], draft: str | None, reply: bool) -> dict[str, Any] | None:
+    """Refusal when `draft` is not the current draft the developer was shown, else None."""
+    current = draft_id(agent_dir, REPLY_DRAFT if reply else TICKET_DRAFT)
+    what = "reply" if reply else "draft"
+    if not draft or draft != current:
+        return {"status": "refused", "reason": "stale_draft",
+                "detail": f"the {what} is {current}, not {draft}: show it again (CLI triage next) and ask for the OK"}
+    if state.get("reply_shown" if reply else "shown") != current:
+        return {"status": "refused", "reason": "not_shown", "detail": f"this {what} was never shown to the developer"}
+    return None
+
+
+def approve(target: Path, draft: str | None, reply: bool = False) -> dict[str, Any]:
+    """The developer's explicit OK for one draft, checked BEFORE anything is posted.
+
+    Posting goes through another tool (tracker, Slack) the CLI cannot see, so the check that the id is
+    the current, shown draft must come first: `posted` / `replied` only record what this approved.
+    """
+    agent_dir = _agent_dir(target)
+    state = _read(agent_dir / STATE_FILE)
+    refused = _check_draft(agent_dir, state, draft, reply)
+    if refused:
+        return refused
+    state["reply_approved" if reply else "approved"] = draft
+    _write(agent_dir / STATE_FILE, state)
+    return {"status": "approved", "draft_id": draft, "next": "post it now, then CLI triage "
+            + ("replied" if reply else "posted") + f" --target TARGET --draft-id {draft} --url <link>"}
+
+
 def posted(target: Path, draft: str | None, url: str | None, skip: str | None) -> dict[str, Any]:
     """Record the developer's decision: the draft they approved was posted (its id must match), or nothing."""
     from android_workflow.cli import append_stage_log
@@ -734,12 +765,13 @@ def posted(target: Path, draft: str | None, url: str | None, skip: str | None) -
         _write(agent_dir / STATE_FILE, state)
         append_stage_log(agent_dir, "T8", "skipped", "host", f"triage ticket not posted: {skip}")
         return {"status": "skipped", "why": skip}
-    current = draft_id(agent_dir)
-    if not draft or draft != current:
-        return {"status": "refused", "reason": "stale_draft",
-                "detail": f"the draft is {current}, not {draft}: show it again (CLI triage next) and ask for the OK"}
-    if state.get("shown") != current:
-        return {"status": "refused", "reason": "not_shown", "detail": "this draft was never shown to the developer"}
+    refused = _check_draft(agent_dir, state, draft, reply=False)
+    if refused:
+        return refused
+    current = draft
+    if state.get("approved") != current:
+        return {"status": "refused", "reason": "not_approved",
+                "detail": "run CLI triage approve with this draft id before posting"}
     state["posted"] = {"draft_id": current, "url": url, "at": int(time.time())}
     _write(agent_dir / STATE_FILE, state)
     append_stage_log(agent_dir, "T8", "completed", "host", f"triage posted: {url or 'no link'}")
@@ -774,12 +806,13 @@ def replied(target: Path, draft: str | None, url: str | None, skip: str | None) 
         _write(agent_dir / STATE_FILE, state)
         append_stage_log(agent_dir, "T8", "skipped", "host", f"triage Slack reply not posted: {skip}")
         return {"status": "skipped", "why": skip}
-    current = draft_id(agent_dir, REPLY_DRAFT)
-    if not draft or draft != current:
-        return {"status": "refused", "reason": "stale_draft",
-                "detail": f"the reply is {current}, not {draft}: show it again (CLI triage next) and ask for the OK"}
-    if state.get("reply_shown") != current:
-        return {"status": "refused", "reason": "not_shown", "detail": "this reply was never shown to the developer"}
+    refused = _check_draft(agent_dir, state, draft, reply=True)
+    if refused:
+        return refused
+    current = draft
+    if state.get("reply_approved") != current:
+        return {"status": "refused", "reason": "not_approved",
+                "detail": "run CLI triage approve --reply with this draft id before posting"}
     state["replied"] = {"draft_id": current, "url": url, "at": int(time.time())}
     _write(agent_dir / STATE_FILE, state)
     append_stage_log(agent_dir, "T8", "completed", "host", f"triage Slack reply posted: {url or 'no link'}")
@@ -861,6 +894,9 @@ def dispatch(target: Path, args: Any) -> tuple[dict[str, Any], int]:
         return answer, 0
     if action == "report":
         return report(target), 0
+    if action == "approve":
+        result = approve(target, args.draft_id, reply=args.reply)
+        return result, 0 if result["status"] == "approved" else 1
     if action == "posted":
         result = posted(target, args.draft_id, args.url, args.skip)
         if result["status"] in {"posted", "skipped"}:
