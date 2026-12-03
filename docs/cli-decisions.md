@@ -339,6 +339,10 @@ on the device.
   developer decides (the developer's rule: performance reports, never blocks). The Device copies the table
   under Evidence and lists the regressions under Anomalies; the Reviewer gets a performance checklist on a
   performance ticket; the Planner writes performance AC as an interaction plus what must not get worse.
+- **Valid base.** A base flow that did not pass stopped early, so its numbers measure another path; a base
+  measured on another serial than the new build compares two devices. Either way that flow (or the cold
+  start) has no Base: `perf_no_base` in `replay.json`, `no valid base: …` in the table, never a regression.
+  Each replay result records its `serial` (a reused one keeps the device it ran on).
 - **Device.** `perf_device` says emulator or physical; emulator numbers compare base and new build on that
   emulator only. A physical device is used only as the run's lease allows (`device.dedicated: false`).
 

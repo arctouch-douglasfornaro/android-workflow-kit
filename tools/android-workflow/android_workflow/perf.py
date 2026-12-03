@@ -653,6 +653,42 @@ def regressions(comparison: dict[str, Any] | None, limits: dict[str, dict[str, f
     return found
 
 
+def base_problems(before: dict[str, Any], after: dict[str, Any]) -> dict[str, str]:
+    """Per flow of the `after` replay (and `_cold_start`), why the `before` replay cannot be its Base: the
+    base flow did not pass (it stopped early, so its numbers measure another path), or it ran on another
+    device than the new build (numbers from two devices never compare)."""
+    problems: dict[str, str] = {}
+    before_serial, after_serial = before.get("serial"), after.get("serial")
+    base = {item.get("flow"): item for item in before.get("flows") or [] if isinstance(item, dict)}
+    for item in after.get("flows") or []:
+        if not isinstance(item, dict) or item.get("flow") not in base:
+            continue
+        was = base[item.get("flow")]
+        if was.get("status") not in (None, "passed"):
+            problems[str(item.get("flow"))] = "base flow failed"
+        elif _other_device(was.get("serial") or before_serial, item.get("serial") or after_serial):
+            problems[str(item.get("flow"))] = "base from another device"
+    if before.get("cold_start") and after.get("cold_start") and _other_device(before_serial, after_serial):
+        problems["_cold_start"] = "base from another device"
+    return problems
+
+
+def _other_device(before: Any, after: Any) -> bool:
+    return bool(before) and bool(after) and before != after
+
+
+def _valid_comparison(agent_dir: Path, after: dict[str, Any]) -> tuple[dict[str, Any], dict[str, str]]:
+    """`perf_vs_before` without the flows whose base is not valid (`base_problems`), and those reasons."""
+    problems = dict(after.get("perf_no_base") or {})
+    try:
+        problems.update(base_problems(json.loads((agent_dir / "replay-before.json").read_text(encoding="utf-8")),
+                                      after))
+    except (OSError, ValueError, AttributeError):
+        pass
+    comparison = {flow: value for flow, value in (after.get("perf_vs_before") or {}).items() if flow not in problems}
+    return comparison, problems
+
+
 def _shown(key: str, value: Any) -> str:
     if not isinstance(value, (int, float)):
         return "—"
@@ -677,7 +713,7 @@ def report(agent_dir: Path, device_config: dict[str, Any] | None = None) -> dict
         stability = json.loads((agent_dir / STABILITY_FILE).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         stability = {}
-    comparison = after.get("perf_vs_before") or {}
+    comparison, problems = _valid_comparison(agent_dir, after)
     measured = {item.get("flow"): (item.get("perf") or {}) for item in after.get("flows") or []
                 if isinstance(item, dict) and item.get("perf")}
     if not comparison and not measured and stability.get("status") != "ok":
@@ -702,15 +738,20 @@ def report(agent_dir: Path, device_config: dict[str, Any] | None = None) -> dict
                 change = value.get("change_percent")
                 rows.append(f"| {_flow_name(flow)} | {LABELS[key]} | {_shown(key, value.get('before'))} | "
                             f"{_shown(key, value.get('after'))}{flag} | "
-                            + (f"{change:+g}%" if isinstance(change, (int, float)) else "—") + " |")
-    for key, value in (comparison.get("_cold_start") or {}).items():
+                            + (f"{change:+g}%" if isinstance(change, (int, float))
+                               else f"no valid base: {problems[flow]}" if flow in problems else "—") + " |")
+    starts = comparison.get("_cold_start") or (
+        {key: {"after": value.get("median")} for key, value in (after.get("cold_start") or {}).items()
+         if isinstance(value, dict)} if "_cold_start" in problems else {})
+    for key, value in starts.items():
         flag = " ⚠️" if any(r["flow"] == "app" and r["metric"] == key for r in found) else ""
         change = value.get("change_percent")
         rows.append(f"| app | {LABELS.get(key, key)} | {_shown(key, value.get('before'))} | {_shown(key, value.get('after'))}{flag} | "
-                    + (f"{change:+g}%" if isinstance(change, (int, float)) else "—") + " |")
+                    + (f"{change:+g}%" if isinstance(change, (int, float))
+                       else f"no valid base: {problems['_cold_start']}" if "_cold_start" in problems else "—") + " |")
     if rows:
         lines += ["", "| Flow | Metric | Base | This change | Change |", "|---|---|---|---|---|", *rows]
-    if not comparison and measured:
+    if not comparison and measured and not problems:
         lines += ["", "_No base run yet: the base build's column fills in once its replay ran._"]
     changes = stability.get("changes") or [] if stability.get("status") == "ok" else []
     if stability.get("status") == "ok":
@@ -757,4 +798,4 @@ def device_regressions(agent_dir: Path) -> list[dict[str, Any]]:
         after = json.loads((agent_dir / "replay.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return []
-    return regressions(after.get("perf_vs_before"), thresholds(config.get("device") or {}))
+    return regressions(_valid_comparison(agent_dir, after)[0], thresholds(config.get("device") or {}))

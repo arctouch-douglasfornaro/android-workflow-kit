@@ -249,6 +249,37 @@ class ComparisonTests(unittest.TestCase):
                                                                   "before_range": [1, 2], "after_range": [1, 2]})
         self.assertEqual(found["_cold_start"]["cold_start_ms"]["change_percent"], -25.0)
 
+    def test_a_failed_or_other_device_base_never_feeds_the_comparison(self) -> None:
+        from android_workflow import replay
+
+        agent_dir = Path(tempfile.mkdtemp(prefix="aw-cmp-"))
+        def run(serial: str, numbers: dict, statuses: dict) -> dict:
+            metric = lambda value: {"median": value, "min": value, "max": value, "runs": 5}
+            return {"serial": serial,
+                    "flows": [{"flow": name, "status": status, "serial": serial,
+                               "perf": {"runs": 5, "metrics": {"recompositions": metric(numbers[name])}}}
+                              for name, status in statuses.items()],
+                    "cold_start": {"cold_start_ms": metric(numbers["start"])}}
+        after = run("emulator-5554", {"open.yaml": 50, "scroll.yaml": 50, "list.yaml": 50, "start": 300},
+                    {"open.yaml": "passed", "scroll.yaml": "passed", "list.yaml": "passed"})
+        before = run("emulator-5554", {"open.yaml": 10, "scroll.yaml": 10, "list.yaml": 10, "start": 100},
+                     {"open.yaml": "passed", "scroll.yaml": "failed", "list.yaml": "passed"})
+        before["flows"][2]["serial"] = "emulator-5556"  # kept from an earlier base replay on another device
+        (agent_dir / "replay-before.json").write_text(json.dumps(before))
+        (agent_dir / "replay.json").write_text(json.dumps(after))
+        found = replay._compose_comparison(agent_dir)
+        self.assertEqual(set(found), {"open.yaml", "_cold_start"})
+        written = json.loads((agent_dir / "replay.json").read_text())
+        self.assertEqual(written["perf_no_base"], {"scroll.yaml": "base flow failed",
+                                                   "list.yaml": "base from another device"})
+
+    def test_a_base_replay_on_another_device_has_no_base_at_all(self) -> None:
+        before = {"serial": "tablet-1", "flows": [{"flow": "open.yaml", "status": "passed"}], "cold_start": {"x": {}}}
+        after = {"serial": "phone-1", "flows": [{"flow": "open.yaml", "status": "passed"}], "cold_start": {"x": {}}}
+        self.assertEqual(perf.base_problems(before, after), {"open.yaml": "base from another device",
+                                                              "_cold_start": "base from another device"})
+        self.assertEqual(perf.base_problems({**before, "serial": "phone-1"}, after), {})
+
 
 if __name__ == "__main__":
     unittest.main()
@@ -296,6 +327,17 @@ class ReportTests(unittest.TestCase):
         self.assertTrue(filled.rstrip().endswith("Keep me."))
         self.assertEqual(perf.pr_section(filled, self.dir), filled)
         self.assertIn("### Performance", perf.pr_section("## What\nText\n", self.dir))
+
+    def test_a_flow_without_a_valid_base_shows_no_base_and_never_regresses(self) -> None:
+        self.write({"scroll.yaml": {"recompositions": {"before": 10, "after": 40, "change_percent": 300.0}}})
+        (self.dir / "replay-before.json").write_text(json.dumps({"serial": "emulator-5554", "flows": [
+            {"flow": "scroll.yaml", "status": "failed", "cause": "step"}]}))
+        result = perf.report(self.dir, {})
+        self.assertEqual(result["status"], "ok")
+        self.assertIn("| scroll | Recompositions | — | 40 | no valid base: base flow failed |", result["markdown"])
+        self.assertNotIn("Regressions past the limits", result["markdown"])
+        self.assertNotIn("No base run yet", result["markdown"])
+        self.assertEqual(perf.device_regressions(self.dir), [])
 
     def test_nothing_measured_says_so(self) -> None:
         self.assertEqual(perf.report(self.dir, {})["status"], "none")

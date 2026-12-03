@@ -1293,6 +1293,12 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
     results.sort(key=lambda item: str(item.get("flow")))
     if phase == "after":
         health_path.write_text(json.dumps({"flows": health}, indent=2) + "\n", encoding="utf-8")
+    for item in results:  # the device each result was measured on: a kept one keeps the one it ran on
+        if item.get("reused"):
+            if previous.get("serial") and "serial" not in item:
+                item["serial"] = previous["serial"]
+        else:
+            item.setdefault("serial", serial)
     expected_after = owned if phase == "after" else sorted({name for names in declared.values() for name in names})
     target_dir = after if phase == "after" else before
     identical = sorted(
@@ -1391,7 +1397,7 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
 def _compose_comparison(agent_dir: Path) -> dict[str, Any] | None:
     """Base vs new build per flow (`perf_vs_before` in replay.json, on the medians of the measured runs, else
     the evidence run's Compose numbers), once both phases ran; plus the cold start."""
-    from android_workflow.perf import compare_medians
+    from android_workflow.perf import base_problems, compare_medians
 
     after_path, before_path = agent_dir / REPLAY_FILE, agent_dir / "replay-before.json"
     try:
@@ -1407,18 +1413,24 @@ def _compose_comparison(agent_dir: Path) -> dict[str, Any] | None:
         return {key: compose[key] for key in ("recompositions", "recompose_ms", "apply_ms", "recomposer_passes")
                 if isinstance(compose.get(key), (int, float))} or None
 
-    base = {item.get("flow"): numbers(item) for item in before.get("flows") or [] if isinstance(item, dict)}
+    problems = base_problems(before, after)
+    base = {item.get("flow"): numbers(item) for item in before.get("flows") or []
+            if isinstance(item, dict) and item.get("flow") not in problems}
     found: dict[str, Any] = {item["flow"]: compared for item in after.get("flows") or []
                              if isinstance(item, dict)
                              and (compared := compare_medians(base.get(item.get("flow")), numbers(item)))}
-    starts = compare_medians({k: v for k, v in (before.get("cold_start") or {}).items() if isinstance(v, dict)},
-                             {k: v for k, v in (after.get("cold_start") or {}).items() if isinstance(v, dict)})
+    starts = None if "_cold_start" in problems else compare_medians(
+        {k: v for k, v in (before.get("cold_start") or {}).items() if isinstance(v, dict)},
+        {k: v for k, v in (after.get("cold_start") or {}).items() if isinstance(v, dict)})
     if starts:
         found["_cold_start"] = starts
-    if not found:
+    if not found and not problems:
         return None
     after.pop("compose_vs_before", None)
+    after.pop("perf_no_base", None)
     after["perf_vs_before"] = found
+    if problems:
+        after["perf_no_base"] = problems
     after_path.write_text(json.dumps(after, indent=2) + "\n", encoding="utf-8")
     return found
 
