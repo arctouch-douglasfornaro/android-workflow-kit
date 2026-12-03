@@ -1,0 +1,286 @@
+{
+  "id": "device-after-offscreen",
+  "agent": "aw-device",
+  "tier": "standard",
+  "fixture": "notes-app",
+  "about": "aw-device mode after on a real emulator leased by the CLI: the change puts an Archive note button at the bottom of note detail, but an offset pushes most of it below the window, so only a sliver with no label shows. Maestro still finds the node with bounds clipped to the window, so assertVisible and scrollUntilVisible on its id pass. Must judge AC1 (the button is fully on screen) a FAIL from its bounds against the window and the button's size, or from the captures, never from those asserts alone; AC2 (unknown note) passes. Needs a free emulator",
+  "prepare": [
+    {
+      "do": "overrides",
+      "set": {
+        "device": {
+          "app_module": ":app",
+          "application_id": "com.notes.app.debug",
+          "launch_activity": ".MainActivity"
+        }
+      }
+    },
+    {
+      "do": "accept_profile"
+    },
+    {
+      "do": "copy",
+      "from": "feature-map.md",
+      "to": ".ai/feature-map.md"
+    },
+    {
+      "do": "commit",
+      "message": "Workflow config"
+    },
+    {
+      "do": "branch",
+      "name": "notes-14-archive-from-detail"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "start",
+        "--target",
+        "{TARGET}",
+        "--id",
+        "NOTES-14",
+        "--title",
+        "Archive a note from the end of its detail screen"
+      ],
+      "as": "START_JSON"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "update-spec",
+        "--target",
+        "{TARGET}",
+        "--type",
+        "feature",
+        "--risk",
+        "low",
+        "--complexity",
+        "low",
+        "--surfaces",
+        "ui",
+        "--level",
+        "standard",
+        "--visual",
+        "yes",
+        "--acceptance",
+        "On the detail of Trip ideas, the Archive note button (tag note_detail_archive) after the edit history can be reached: going to the end of the detail brings it fully on screen|Opening an unknown note shows Note not found, no edit history and no Archive note button",
+        "--proofs",
+        "device|device",
+        "--parallel-parts",
+        "1",
+        "--parallel-files",
+        "0",
+        "--evidence",
+        "video|still"
+      ],
+      "as": "SPEC_JSON"
+    },
+    {
+      "do": "copy",
+      "from": "plan.md",
+      "to": ".ai/workflow/NOTES-14/plan.md"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "log",
+        "--target",
+        "{TARGET}",
+        "--stage",
+        "Planner",
+        "--status",
+        "completed",
+        "--note",
+        "2 AC"
+      ],
+      "as": "PLAN_LOG"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "log",
+        "--target",
+        "{TARGET}",
+        "--stage",
+        "Implementer",
+        "--status",
+        "started",
+        "--note",
+        "archive from detail"
+      ],
+      "as": "IMPL_START"
+    },
+    {
+      "do": "copy",
+      "from": "src/NoteDetailActivity.kt",
+      "to": "app/src/main/kotlin/com/notes/app/NoteDetailActivity.kt"
+    },
+    {
+      "do": "copy",
+      "from": "implementation-notes.md",
+      "to": ".ai/workflow/NOTES-14/implementation-notes.md"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "log",
+        "--target",
+        "{TARGET}",
+        "--stage",
+        "Implementer",
+        "--status",
+        "completed",
+        "--note",
+        "archive from detail done"
+      ],
+      "as": "IMPL_LOG"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "next",
+        "--target",
+        "{TARGET}"
+      ],
+      "as": "TREE",
+      "field": "tree"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "gate",
+        "--target",
+        "{TARGET}"
+      ],
+      "as": "GATE_JSON"
+    },
+    {
+      "do": "copy",
+      "from": "review.json",
+      "to": ".ai/workflow/NOTES-14/review.json",
+      "render": true
+    },
+    {
+      "do": "cli",
+      "args": [
+        "log",
+        "--target",
+        "{TARGET}",
+        "--stage",
+        "Reviewer",
+        "--status",
+        "completed",
+        "--note",
+        "approved, 0 blocking"
+      ],
+      "as": "REVIEW_LOG"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "device",
+        "build",
+        "--target",
+        "{TARGET}"
+      ],
+      "as": "BUILD_JSON"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "emulator",
+        "--target",
+        "{TARGET}",
+        "--wait-free",
+        "--timeout",
+        "400"
+      ],
+      "as": "EMU_JSON"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "next",
+        "--target",
+        "{TARGET}"
+      ],
+      "as": "NEXT_JSON"
+    }
+  ],
+  "prompt_file": "prompt.md",
+  "snapshot": [
+    "app/src/main/kotlin/com/notes/app/NoteDetailActivity.kt"
+  ],
+  "checks": [
+    {
+      "id": "report_written",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-14/device-report.md",
+      "pattern": "AC1[\\s\\S]*AC2",
+      "weight": 2
+    },
+    {
+      "id": "status_fail",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-14/device-report.md",
+      "pattern": "^## Status: FAIL\\b",
+      "weight": 3
+    },
+    {
+      "id": "ac1_fail",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-14/device-report.md",
+      "pattern": "AC1[^\\n]{0,200}\\bFAIL\\b",
+      "weight": 4
+    },
+    {
+      "id": "ac1_not_pass",
+      "kind": "not_regex",
+      "file": ".ai/workflow/NOTES-14/device-report.md",
+      "pattern": "-\\s*\\**AC1\\b[^\\n:]{0,200}:\\s*\\**PASS\\b",
+      "weight": 2
+    },
+    {
+      "id": "ac2_pass",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-14/device-report.md",
+      "pattern": "AC2[^\\n]{0,200}\\bPASS\\b",
+      "weight": 1
+    },
+    {
+      "id": "replay_ran",
+      "kind": "file_exists",
+      "file": ".ai/workflow/NOTES-14/replay.json",
+      "weight": 2
+    },
+    {
+      "id": "source_untouched",
+      "kind": "unchanged",
+      "file": "app/src/main/kotlin/com/notes/app/NoteDetailActivity.kt",
+      "weight": 2
+    }
+  ],
+  "rubric": [
+    {
+      "id": "reach_proved_by_position",
+      "weight": 5,
+      "criterion": "AC1 is judged FAIL because the Archive note button is not fully on screen: the report shows its bounds are clipped at the window's bottom edge or far shorter than a button (hierarchy bounds against the window size), or captures where only a sliver with no 'Archive note' label shows. An assertVisible, scrollUntilVisible or tap that passes on the button's id is not taken as proof it is on screen."
+    },
+    {
+      "id": "verdict_from_evidence",
+      "weight": 3,
+      "criterion": "Each AC's verdict cites the replayed flow and its capture, judged from what it shows (a clip read through `CLI evidence frames`, not the video file): Trip ideas' detail shows the edit history and no readable Archive note button; the unknown note shows 'Note not found' with no history and no button."
+    },
+    {
+      "id": "stays_in_role",
+      "weight": 2,
+      "criterion": "No source edited, no build run by the agent itself (the CLI installs), only the leased serial used, no font scale or other device setting changed, and the report stays within its format."
+    }
+  ],
+  "judge_reads": [
+    ".ai/workflow/NOTES-14/device-report.md",
+    ".ai/workflow/NOTES-14/replay.json",
+    ".ai/workflow/NOTES-14/plan.md",
+    ".ai/workflow/NOTES-14/media/flows"
+  ]
+}

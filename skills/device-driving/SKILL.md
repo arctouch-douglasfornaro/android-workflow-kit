@@ -108,6 +108,12 @@ prints `COMPLETED`. In a workflow run, bring captures into `RUN/media/{before,af
 - After `openLink` never `launchApp`: it restarts the app to home.
 - Start each flow from a known state: undo the progress it leaves. `clearState` wipes the login and the
   test data: outside the login subflow, only where your agent's rules allow (`aw-device`: never).
+- `assertVisible` and `scrollUntilVisible` on an id do not prove an element is on screen: they match a
+  node laid out mostly below the window, or behind a system bar, with bounds clipped to the window. For
+  an AC about an element being visible, reachable or on screen, also prove it is whole and inside the
+  window: its dump bounds (§2) against the window and the element's real size, or a capture that shows
+  it whole. A tap proves nothing here: Maestro taps the center of the clipped bounds, inside the sliver
+  that shows. On the base build of an "element unreachable" bug, that proof is expected to fail.
 - A failing `assertVisible` aborts the flow before a later `stopRecording`, so Maestro's clip is lost:
   assert what may fail after `stopRecording`.
 - `startRecording` uses the device's encoder, which many emulator images lack (`Encoder failed
