@@ -298,5 +298,94 @@ class OpenWithAttachTests(unittest.TestCase):
         self.assertEqual(body.read_text(encoding="utf-8"), "a | `before/a.png` | `after/a.png`\n")
 
 
+class KeepBodyUploadsNewCapturesTests(unittest.TestCase):
+    PROSE = "### What has changed in this PR and why?\nThe developer's own words.\n\n"
+
+    def open_pr(self, root: Path, live: str, local: dict[str, bytes]) -> tuple[dict, list[str], Path]:
+        from android_workflow.delivery import open_pull_request
+
+        for relative, data in local.items():
+            path = root / "media" / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        bin_dir = root / "fakebin"
+        bin_dir.mkdir()
+        calls = root / "gh-calls.txt"
+        (root / "live.json").write_text(__import__("json").dumps(
+            {"state": "OPEN", "isDraft": False, "url": "https://github.com/o/r/pull/7", "body": live}), encoding="utf-8")
+        (bin_dir / "gh").write_text(
+            "#!/bin/sh\n"
+            f"echo \"$@\" >> {calls}\n"
+            f'[ "$2" = view ] && case "$*" in *--jq*) cat {root / "sent.md"}; exit 0;; *) cat {root / "live.json"}; exit 0;; esac\n'
+            f'[ "$2" = edit ] && cp "$5" {root / "sent.md"}\n'
+            "exit 0\n", encoding="utf-8")
+        (bin_dir / "gh").chmod(0o755)
+        body = root / "pr-description.md"
+        body.write_text("local copy\n", encoding="utf-8")
+        with mock.patch.dict("os.environ", {"PATH": f"{bin_dir}:/usr/bin:/bin"}), \
+                mock.patch("android_workflow.watch.github_env", return_value={}):
+            result = open_pull_request(
+                root, "github", "git@github.com:o/r.git", "b", "main", "S", body, 30, keep_body=True, attach=True,
+                refresh_media=lambda text: pr_media.apply(root, text, {"surfaces": ["ui"]}, upload=True)[0])
+        return result, calls.read_text(encoding="utf-8").splitlines(), body
+
+    def uploaded_after(self, root: Path) -> str:
+        url = "https://github.com/user-attachments/assets/a1"
+        (root / "media/after").mkdir(parents=True, exist_ok=True)
+        (root / "media/after/flow.mp4").write_bytes(b"after clip")
+        (root / pr_media.LEDGER).write_text(__import__("json").dumps(
+            {"after/flow.mp4": {"sha256": pr_media._sha(root / "media/after/flow.mp4"), "url": url}}), encoding="utf-8")
+        return (self.PROSE + "### Screenshots\n\nScreen | Before | After\n---|---|---\n"
+                f"flow | — | {pr_media.video_tag(url)}\n")
+
+    def test_a_new_capture_is_uploaded_and_only_the_media_section_changes(self) -> None:
+        root = Path(tempfile.mkdtemp(prefix="aw-keep-"))
+        live = self.uploaded_after(root)
+        result, calls, body = self.open_pr(root, live, {"before/flow.mp4": b"before clip"})
+        edits = [line for line in calls if line.startswith("pr edit")]
+        self.assertEqual(result["body"], "kept")
+        self.assertTrue(result["media_refreshed"])
+        self.assertEqual(result["attached"], 1)
+        self.assertEqual(len(edits), 1)
+        self.assertIn("--attach " + str((root / "media/before/flow.mp4").resolve()), edits[0])
+        self.assertNotIn("after/flow.mp4", edits[0])
+        sent = (root / "sent.md").read_text(encoding="utf-8")
+        self.assertTrue(sent.startswith(self.PROSE))
+        self.assertIn("flow | [flow before (video)](media/before/flow.mp4) | <video src=", sent)
+        self.assertEqual(body.read_text(encoding="utf-8"), sent)
+
+    def test_a_changed_capture_goes_up_again(self) -> None:
+        root = Path(tempfile.mkdtemp(prefix="aw-keep-"))
+        live = self.uploaded_after(root)
+        result, calls, _ = self.open_pr(root, live, {"after/flow.mp4": b"re-recorded clip"})
+        edits = [line for line in calls if line.startswith("pr edit")]
+        self.assertTrue(result["media_refreshed"])
+        self.assertIn("--attach " + str((root / "media/after/flow.mp4").resolve()), edits[0])
+
+    def test_nothing_new_leaves_the_pr_untouched(self) -> None:
+        root = Path(tempfile.mkdtemp(prefix="aw-keep-"))
+        live = self.uploaded_after(root)
+        result, calls, body = self.open_pr(root, live, {})
+        self.assertEqual(result["body"], "kept")
+        self.assertNotIn("media_refreshed", result)
+        self.assertFalse(any(line.startswith("pr edit") for line in calls))
+        self.assertEqual(body.read_text(encoding="utf-8"), live)
+
+    def test_deliver_keep_body_still_hands_the_captures_to_upload(self) -> None:
+        with AndroidProject() as root:
+            finished_run(root, body=TEMPLATE)
+            media(run_dir(root), {"before/a.png": "", "after/a.png": ""})
+            with mock.patch("android_workflow.delivery.remote_host", return_value=("github", "x")), \
+                    mock.patch("android_workflow.delivery.shutil.which", return_value="/bin/gh"), \
+                    mock.patch("android_workflow.delivery.gh_can_attach", return_value=True), \
+                    mock.patch("android_workflow.delivery.open_pull_request",
+                               return_value={"status": "updated", "url": "u", "body": "kept"}) as opened:
+                result = deliver(root, keep_body=True)
+                refreshed = opened.call_args.kwargs["refresh_media"]("### Screenshots\n")
+        self.assertTrue(opened.call_args.kwargs["attach"])
+        self.assertTrue(result["media"]["upload"])
+        self.assertIn("![a before](media/before/a.png)", refreshed)
+
+
 if __name__ == "__main__":
     unittest.main()

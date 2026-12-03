@@ -15,7 +15,7 @@ import shutil
 import subprocess
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from android_workflow.paths import run_dir
 
@@ -222,10 +222,13 @@ def upload_media_enabled(target: Path) -> bool:
 def open_pull_request(
     target: Path, host: str, remote: str, branch: str, base: str, subject: str, body_file: Path,
     timeout: int, draft: bool = False, keep_body: bool = False, attach: bool = False,
+    refresh_media: Callable[[str], str] | None = None,
 ) -> dict[str, Any]:
     """Open the PR (or update the open one). `attach`: upload the captures the body references locally
     (`media/...`) with `gh --attach`; when that fails before anything went up, the references become file
-    names to drag and the PR is opened without them. With uploads, the local body mirrors the PR after."""
+    names to drag and the PR is opened without them. With uploads, the local body mirrors the PR after.
+    `keep_body` keeps the open PR's description, except that `refresh_media` (the live body → the body with
+    its screenshot section rebuilt) still uploads a capture that is new or changed since its last upload."""
     cli = {"github": "gh", "gitlab": "glab"}.get(host)
     if not cli or not shutil.which(cli):
         return {"status": "manual", "compare_url": compare_url(remote, branch, base),
@@ -287,9 +290,34 @@ def open_pull_request(
             was_draft, url = bool(found.get("isDraft")), found.get("url")
             live = str(found.get("body") or "")
             result: dict[str, Any] = {"status": "updated", "url": url}
+
+            def publish(final: str) -> str:
+                body_file.write_text(final, encoding="utf-8")
+                attached = attach_args(final)
+                edited = run("pr", "edit", branch, "--body-file", str(body_file), *attached)
+                if edited.returncode != 0 and attached:
+                    now = live_body()
+                    if now is not None and now.strip() != live.strip():
+                        uploads["warning"] = "some captures were not uploaded: " + tail(edited.stderr, 3)
+                        edited = subprocess.CompletedProcess(edited.args, 0, "", "")
+                    else:
+                        without_uploads(edited)
+                        final = body_file.read_text(encoding="utf-8")
+                        edited = run("pr", "edit", branch, "--body-file", str(body_file))
+                if edited.returncode != 0:
+                    result["warning"] = tail(edited.stderr, 5)
+                    return live
+                if uploads.get("files"):
+                    return live_body() or final  # the asset URLs gh wrote in place of `media/...`
+                return final
+
             if keep_body:
                 result["body"] = "kept"
                 final = live  # kept as it is on the PR, and mirrored locally below
+                refreshed = refresh_media(live) if refresh_media and attach and live.strip() else live
+                if refreshed.strip() != live.strip() and pr_media.pending(agent_dir, refreshed):
+                    result["media_refreshed"] = True
+                    final = publish(refreshed)
             else:
                 # The description on the PR now wins: edits made there after the last post are kept, and only
                 # the sections the workflow itself changed (and nobody touched on the PR) are replaced.
@@ -302,23 +330,7 @@ def open_pull_request(
                 if live.strip() and final.strip() == live.strip():
                     result["body"] = "unchanged"
                 else:
-                    body_file.write_text(final, encoding="utf-8")
-                    attached = attach_args(final)
-                    edited = run("pr", "edit", branch, "--body-file", str(body_file), *attached)
-                    if edited.returncode != 0 and attached:
-                        now = live_body()
-                        if now is not None and now.strip() != live.strip():
-                            uploads["warning"] = "some captures were not uploaded: " + tail(edited.stderr, 3)
-                            edited = subprocess.CompletedProcess(edited.args, 0, "", "")
-                        else:
-                            without_uploads(edited)
-                            final = body_file.read_text(encoding="utf-8")
-                            edited = run("pr", "edit", branch, "--body-file", str(body_file))
-                    if edited.returncode != 0:
-                        result["warning"] = tail(edited.stderr, 5)
-                        final = live
-                    elif uploads.get("files"):
-                        final = live_body() or final  # the asset URLs gh wrote in place of `media/...`
+                    final = publish(final)
             # RUN/pr-description.md mirrors the PR: the next update starts from what is there.
             if final.strip():
                 body_file.write_text(final, encoding="utf-8")
@@ -533,7 +545,8 @@ def deliver(
 
     host, remote = remote_host(target)
     # Captures go up with `gh --attach` only when this delivery opens or edits the PR body on GitHub.
-    upload = (not no_push and not no_pr and not keep_body and host == "github" and shutil.which("gh") is not None
+    # `--keep-body` keeps the prose, yet a capture that is new or changed since its upload still goes up.
+    upload = (not no_push and not no_pr and host == "github" and shutil.which("gh") is not None
               and upload_media_enabled(target) and gh_can_attach())
     text, media = pr_media.apply(agent_dir, strip_agent_attribution(text), spec, upload=upload)
     from android_workflow import perf
@@ -651,18 +664,21 @@ def deliver(
     pr = open_pull_request(
         target, host, remote, branch, base_name, subject, body_file, timeout=300, draft=draft, keep_body=keep_body,
         attach=upload,
+        refresh_media=(lambda live: pr_media.apply(agent_dir, live, spec, upload=True)[0])
+        if keep_body and upload and media else None,
     )
     result["pr"] = pr
     if media and pr.get("attached"):
         media["uploaded"] = len(pr_media.record(agent_dir, body_file.read_text(encoding="utf-8")))
-    if media and host == "github" and pr.get("status") in {"created", "updated"} and pr.get("body") != "kept":
+    body_sent = pr.get("body") != "kept" or bool(pr.get("media_refreshed"))
+    if media and host == "github" and pr.get("status") in {"created", "updated"} and body_sent:
         shown = _videos_as_players(target, agent_dir, body_file, branch)
         if shown:
             media["video_players"] = shown
     if pr.get("attach_warning"):
         warnings.append(pr["attach_warning"])
     uploaded_all = media and media.get("upload") and not pr.get("attach_warning")
-    if media and not uploaded_all and pr.get("status") in {"created", "updated"} and pr.get("body") != "kept":
+    if media and not uploaded_all and pr.get("status") in {"created", "updated"} and body_sent:
         media["opened"] = pr_media.reveal(media["folder"])  # one drag away for the Before/After cells
     result["warnings"] = warnings
     result["duration_seconds"] = round(time.monotonic() - started, 1)

@@ -297,6 +297,10 @@ on the device.
   asset link in a table cell as a player). `record` learns the URL from the link or, when `gh` wrote a
   bare URL, from the row's cell; one more `pr edit` then writes `<video src=… controls></video>`, and later
   deliveries write the tag directly.
+- **Feedback rounds.** `deliver --keep-body` keeps the PR's prose, but a capture new or changed since its
+  upload (`RUN/media-uploads.json`, by SHA-256) still goes up, or the PR would show the old clip after a
+  fix. When one does, the whole screenshot section is rebuilt, so a hand edit to that section on the PR
+  is lost; the rest of the body is left alone. Nothing new: no `pr edit` at all.
 
 ## android-workflow: Performance tickets
 
