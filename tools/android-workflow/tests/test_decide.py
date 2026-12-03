@@ -574,6 +574,13 @@ class RunTests(unittest.TestCase):
         self.assertIn('the developer said: "skip the device, I tested it"',
                       (self.rundir / "stage-log.md").read_text(encoding="utf-8"))
 
+    def test_the_developer_said_may_be_the_flag_itself(self) -> None:
+        # The developer typed `--no-device`: their verbatim words start with a dash, and stay a value.
+        self.visual_run()
+        cli("finish", "--target", self.target, "--no-device", "--developer-said", "--no-device")
+        state = read_json(self.rundir / "run-state.json")
+        self.assertEqual(state["stages"]["T7"]["reason"], 'the developer said: "--no-device"')
+
     def test_start_no_device_is_recorded_and_lets_finish_skip(self) -> None:
         self.start("--level", "express", "--no-device")
         cli("update-spec", "--target", self.target, "--acceptance", "a", "--surfaces", "ui")

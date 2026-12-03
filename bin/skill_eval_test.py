@@ -92,6 +92,24 @@ class SkillEvalTests(unittest.TestCase):
         self.assertEqual(result["score"], round((10 * 3 + 4 * 3) / 6, 2))
         self.assertEqual(result["missing"], ["reply"])
 
+    def test_a_judge_runs_with_stdin_closed_and_is_asked_again_after_a_timeout(self):
+        prepared = skill_eval.prepare("setup-app-id")
+        verdict = {"scores": [{"id": "evidence", "score": 9, "reason": "x"}], "summary": "ok"}
+        calls = []
+
+        def flaky(command, **kwargs):
+            calls.append(kwargs)
+            if len(calls) == 1:  # the first judge hangs on its stdin until the timeout
+                raise skill_eval.subprocess.TimeoutExpired(command, kwargs["timeout"])
+            Path(command[command.index("-o") + 1]).write_text(json.dumps(verdict))
+            return skill_eval.subprocess.CompletedProcess(command, 0, "", "")
+
+        with patch.object(skill_eval.subprocess, "run", side_effect=flaky):
+            result = skill_eval.judge(prepared["id"])
+        self.assertEqual(result["score"], 9)
+        self.assertEqual(len(calls), 2)
+        self.assertTrue(all(call["stdin"] is skill_eval.subprocess.DEVNULL for call in calls))
+
 
     def test_a_codex_agent_is_judged_by_claude_and_compared_with_its_own_host(self):
         prepared = skill_eval.prepare("setup-app-id")

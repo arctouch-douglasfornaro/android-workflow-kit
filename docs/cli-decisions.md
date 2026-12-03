@@ -237,7 +237,9 @@ Implementers of a team with each other (one owner per file).
 
 ## android-workflow: JVM renders
 
-Decided by code in `CLI next` (`android_workflow/render.py`), zero tokens. A **render** draws a
+Decided by code in `CLI next` (`android_workflow/render.py`), zero tokens. `--no-device` turns the
+device off, never the renders: the module probes still run while the Planner reads, so a `render` or
+`interaction` AC is proved on the JVM in a run with no device. A **render** draws a
 composable with Android's real graphics in the unit-test JVM (Robolectric `GraphicsMode.NATIVE` +
 `captureToImage`), in 1–3 minutes, with no emulator: the generated test lives in `RUN/render/` and joins
 the module's test sources through a Gradle init script for that one call, so the repository is never

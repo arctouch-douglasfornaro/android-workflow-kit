@@ -461,7 +461,7 @@ def _decide(target: Path, agent_dir: Path, no_device: bool, no_watch: bool = Fal
                       also=_background(spec, no_device) + ([
                           f"CLI render probe --target TARGET --module {module} (background: a static AC can then be "
                           "rendered on the JVM instead of driven on the device)"
-                          for module in render.probes_wanted(target, agent_dir, spec)] if not no_device else []))
+                          for module in render.probes_wanted(target, agent_dir, spec)]))
 
     implementer = stages.get("T4") or {}
     lead = stages.get("T4L") or {}

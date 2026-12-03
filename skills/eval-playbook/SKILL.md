@@ -35,9 +35,9 @@ commit, so a change is judged against the run before it.
 4. **Save each final reply** verbatim to its `return_file` (Write).
 5. **Score**, per run: `EVAL check --run ID`, then `EVAL judge --run ID` (Codex, read-only in the
    workspace; `--judge claude --model sonnet` only when Codex is not installed or fails twice; the
-   judge is never the agent's own model), then `EVAL record --run ID --agent-model <model>`. Run the judges
-   one at a time (one background Bash looping over the runs): judges started together were seen to
-   end with no score. A judge that ends with no score: run `judge` again, then `record`.
+   judge is never the agent's own model), then `EVAL record --run ID --agent-model <model>`. Judges of
+   different runs can go in parallel (background Bash); `judge` asks once more when an answer has no
+   JSON, and a judge that still ends with no score is run again before `record`.
 6. **Report** `EVAL report` as a table: case, score, delta, failed checks, rubric items under 7. Then,
    for each loss, one line with the cause read from the judge's reasons and the check details
    (`~/.cache/android-workflow/evals/runs/<run>/run.json`), and the instruction that would fix it

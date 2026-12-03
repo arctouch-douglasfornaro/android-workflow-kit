@@ -4372,6 +4372,27 @@ def validate_artifact(name: str, value: dict[str, Any], schema_path: Path | None
     return errors
 
 
+# A verbatim quote is data, never an option: the developer's words may be `--no-device` itself.
+QUOTE_OPTIONS = ("--developer-said",)
+
+
+def _join_quotes(argv: list[str] | None) -> list[str] | None:
+    """`--developer-said --no-device` → `--developer-said=--no-device`, which argparse reads as a value."""
+    if argv is None:
+        argv = sys.argv[1:]
+    joined: list[str] = []
+    index = 0
+    while index < len(argv):
+        item = argv[index]
+        if item in QUOTE_OPTIONS and index + 1 < len(argv) and argv[index + 1].startswith("-"):
+            joined.append(f"{item}={argv[index + 1]}")
+            index += 2
+            continue
+        joined.append(item)
+        index += 1
+    return joined
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="android-workflow")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -4724,6 +4745,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         # `pr gh --target T -- <gh arguments>`: everything after `--` goes to gh untouched.
         cut = argv.index("--")
         argv, passthrough = argv[:cut], argv[cut + 1:]
+    argv = _join_quotes(argv)
     args = parser.parse_args(argv)
     args.gh_args = passthrough
     return args

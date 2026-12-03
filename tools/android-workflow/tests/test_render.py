@@ -336,6 +336,17 @@ class RenderTests(unittest.TestCase):
         self.assertEqual((answer["agent"], answer["mode"]), ("aw-media", "render"))
         self.assertIn("no device", answer["why"])
 
+    def test_no_device_still_probes_while_the_planner_reads(self) -> None:
+        # --no-device turns the device off, not the JVM renders: the probe a render AC needs still runs.
+        cli("start", "--target", self.target, "--id", "R-4", "--title", "Change ProfileScreen title", "--type", "chore",
+            "--level", "standard", "--surfaces", "ui")
+        (self.rundir / "change-set-map.json").write_text(json.dumps({"candidate_files": [{"path": SCREEN}]}),
+                                                         encoding="utf-8")
+        answer = cli("next", "--target", self.target, "--no-device", "--level", "standard")
+        self.assertEqual(answer["agent"], "aw-planner")
+        self.assertTrue(any("render probe" in item and "--module :app" in item for item in answer.get("also") or []),
+                        answer.get("also"))
+
     def test_with_no_probe_nothing_changes(self) -> None:
         self.ready("render")
         answer = cli("next", "--target", self.target)

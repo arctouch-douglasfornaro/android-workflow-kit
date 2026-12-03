@@ -217,6 +217,10 @@ def prepare(case_id: str) -> dict[str, Any]:
         path = workdir / relative
         snapshots[relative] = path.read_text(encoding="utf-8") if path.is_file() else None
     run_id = dt.datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + case_id
+    suffix = 2
+    while (runs_dir() / run_id).exists():  # two prepares of one case in the same second keep apart
+        run_id = dt.datetime.now().strftime("%Y%m%d-%H%M%S") + f"-{suffix}-" + case_id
+        suffix += 1
     run_folder = runs_dir() / run_id
     prompt = Path(case["_dir"], case["prompt_file"]).read_text(encoding="utf-8")
     for key, value in values.items():
@@ -472,7 +476,34 @@ def answer_questions(workdir: Path, answer: str) -> list[str]:
     return answered
 
 
+def _judge_call(command: list[str], cwd: str | None) -> subprocess.CompletedProcess[str]:
+    """One judge call. stdin is closed: a judge started in the background inherits a stdin that `codex exec`
+    waits on until the timeout, so it ended with no score. A timeout comes back as an empty answer."""
+    try:
+        return subprocess.run(command, text=True, capture_output=True, check=False, cwd=cwd, timeout=JUDGE_TIMEOUT_SECONDS,
+                              stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(command, 124, "", f"the judge timed out after {JUDGE_TIMEOUT_SECONDS} s")
+
+
+JUDGE_TIMEOUT_SECONDS = 900
+JUDGE_ATTEMPTS = 2  # a judge with no JSON answer is asked once more before `judge` fails
+
+
 def judge(run_id: str, engine: str | None = None, model: str | None = None) -> dict[str, Any]:
+    error: ValueError | None = None
+    for _ in range(JUDGE_ATTEMPTS):
+        try:
+            return _judge_once(run_id, engine, model)
+        except ValueError as exc:
+            if "returned no JSON" not in str(exc):
+                raise
+            error = exc
+    assert error is not None
+    raise error
+
+
+def _judge_once(run_id: str, engine: str | None = None, model: str | None = None) -> dict[str, Any]:
     run = load_run(run_id)
     # The judge is never the agent's own model: a Codex agent gets Claude, a Claude agent gets Codex.
     engine = engine or ("claude" if host_of(run) == "codex" else "codex")
@@ -486,14 +517,15 @@ def judge(run_id: str, engine: str | None = None, model: str | None = None) -> d
     if engine == "codex":
         schema = folder / "judge-schema.json"
         write_json(schema, JUDGE_SCHEMA)
+        out.unlink(missing_ok=True)  # an earlier answer is never read as this one
         command = ["codex", "exec", "-s", "read-only", "-C", run["workdir"], "--skip-git-repo-check", "--ephemeral",
                    "--output-schema", str(schema), "-o", str(out)] + (["-m", model] if model else []) + [prompt]
-        done = subprocess.run(command, text=True, capture_output=True, check=False, timeout=900)
+        done = _judge_call(command, cwd=None)
         text = out.read_text(encoding="utf-8") if out.is_file() else done.stdout
     elif engine == "claude":
         command = ["claude", "-p", "--output-format", "text", "--permission-mode", "plan",
                    "--allowedTools", "Read,Grep,Glob"] + (["--model", model] if model else []) + ["--", prompt]
-        done = subprocess.run(command, text=True, capture_output=True, check=False, cwd=run["workdir"], timeout=900)
+        done = _judge_call(command, cwd=run["workdir"])
         text = done.stdout
     else:
         raise ValueError("judge must be codex or claude")
