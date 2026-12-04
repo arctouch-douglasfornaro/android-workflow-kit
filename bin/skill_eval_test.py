@@ -35,6 +35,17 @@ class SkillEvalTests(unittest.TestCase):
         self.assertNotIn(str(skill_eval.EVALS), prepared["prompt"])
         self.assertNotRegex(Path(prepared["workdir"]).joinpath(".ai/project-profile.md").read_text(), r"(?i)\beval")
 
+    def test_check_gives_back_the_device_the_case_run_still_leases(self):
+        prepared = skill_eval.prepare("setup-app-id")
+        from android_workflow import locks  # on the path once a case is prepared
+
+        run = Path(prepared["workdir"]) / ".ai/workflow/NOTES-1"
+        run.mkdir(parents=True)
+        (run / "run-state.json").write_text("{}")
+        self.assertIsNotNone(locks.acquire("emulator-5554", run))
+        skill_eval.check(prepared["id"])
+        self.assertIsNone(locks.lease_of("emulator-5554"))
+
     def test_checks_score_what_the_agent_wrote_and_record_keeps_the_delta(self):
         prepared = skill_eval.prepare("setup-app-id")
         first = skill_eval.check(prepared["id"])

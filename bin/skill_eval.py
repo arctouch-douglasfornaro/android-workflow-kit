@@ -374,6 +374,19 @@ def _forget_device_wants(workdir: Path) -> None:
         locks.unwant(run.parent)
 
 
+def _release_devices(workdir: Path) -> list[str]:
+    """Give back every device a run of this case still leases: the case ends without the `CLI next` that
+    would release it, and a lease left behind blocks every later device case and real run for good."""
+    sys.path.insert(0, str(KIT / "tools" / "android-workflow"))
+    from android_workflow import locks  # noqa: PLC0415
+
+    released: list[str] = []
+    for run in (workdir / ".ai" / "workflow").glob("*/run-state.json"):
+        released.extend(locks.release(run.parent))
+        locks.unwant(run.parent)
+    return released
+
+
 # ---------------------------------------------------------------- checks
 
 def map_rows(workdir: Path) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
@@ -471,6 +484,7 @@ def dated(value: Any, run: dict[str, Any]) -> Any:
 
 def check(run_id: str) -> dict[str, Any]:
     run = load_run(run_id)
+    _release_devices(Path(run["workdir"]))  # the agent is done: its device goes back before anything else
     case = cases()[run["case"]]
     results = []
     for item in case.get("checks", []):
@@ -793,6 +807,8 @@ def run_case(case_id: str, host: str = "claude", model: str | None = None) -> di
         row.update({key: entry.get(key) for key in ("score", "delta", "failed_checks", "low_rubric")})
     except (ValueError, OSError, subprocess.SubprocessError) as exc:
         row["error"] = str(exc)[-500:]
+        if row.get("run"):
+            _release_devices(Path(load_run(row["run"])["workdir"]))  # an agent that failed may still hold one
     return row
 
 
