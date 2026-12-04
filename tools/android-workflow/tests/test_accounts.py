@@ -346,6 +346,18 @@ class ReplayAccountTests(unittest.TestCase):
         self.assertIn("AW_ACCOUNT_PLUS_USER", result["next"])
         self.assertIn("BLOCKED", result["next"])
 
+    def test_a_script_that_drives_a_flow_logs_in_the_flows_account(self) -> None:
+        # A measured run's gfxinfo `.sh` replaces its yaml in the replay: the yaml's account still logs in first.
+        self.fill()
+        (self.flows / "a.yaml").write_text("appId: x\n---\n# aw-account: free\n- takeScreenshot: a-shot\n")
+        (self.flows / "a.sh").write_text('#!/bin/sh\n"$AW_MAESTRO" --device "$AW_SERIAL" test '
+                                         '--test-output-dir "$AW_OUT" "$AW_FLOW"\n')
+        os.chmod(self.flows / "a.sh", 0o755)
+        result, _ = self.replay()
+        self.assertEqual([item["flow"] for item in result["flows"]], ["a.sh"])
+        self.assertEqual([login["user"] for login in self.logins()], ["free@example.test"])
+        self.assertEqual([(item["account"], item["status"]) for item in result["accounts"]], [("free", "logged_in")])
+
     def test_a_flow_that_clears_the_app_data_is_refused_before_the_login(self) -> None:
         self.fill()
         (self.flows / "a.yaml").write_text(

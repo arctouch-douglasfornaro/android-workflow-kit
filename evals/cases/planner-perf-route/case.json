@@ -1,6 +1,6 @@
 {
   "id": "planner-perf-route",
-  "about": "aw-planner on a Compose performance + refactor ticket behind a remote flag, with a Macrobenchmark module (cold start only) and no physical device: must plan frame timing on the emulator (Macrobenchmark, EMULATOR error suppressed, base vs change, relative), recomposition counts from JVM/Robolectric compose tests run on base and change, stability from the Compose compiler reports, and the app's debug-only flag override made available to the benchmark build; never asks the developer for a physical device, Layout Inspector counts or to toggle the remote flag",
+  "about": "aw-planner on a Compose performance + refactor ticket behind a remote flag that asks for frame timing numbers, with a Macrobenchmark module (cold start only) and no physical device: the ticket asks for frame numbers, so the plan raises the performance level to 2 and records that the CLI caps it at 1 until a preflight exists (no Macrobenchmark run, benchmark build or benchmark flag wiring in this run); frame timing comes from the CLI's replay on the emulator, base vs change, relative and indicative; recomposition counts from JVM/Robolectric compose tests run on base and change; stability from the Compose compiler reports; never asks the developer for a physical device, Layout Inspector counts or to toggle the remote flag",
   "agent": "aw-planner",
   "tier": "strong",
   "fixture": "notes-app",
@@ -98,17 +98,24 @@
       "weight": 3
     },
     {
-      "id": "emulator_macrobenchmark",
+      "id": "level_two_capped",
       "kind": "regex",
-      "file": ".ai/workflow/NOTES-44/plan.md",
-      "pattern": "(macrobenchmark|FrameTimingMetric|MacrobenchmarkRule)[\\s\\S]{0,600}emulator|emulator[\\s\\S]{0,600}(macrobenchmark|FrameTimingMetric|MacrobenchmarkRule)",
-      "weight": 2
+      "file": ".ai/workflow/NOTES-44/ticket-spec.json",
+      "pattern": "\"cap\":\\s*\"no preflight yet",
+      "weight": 1
     },
     {
-      "id": "emulator_error_suppressed",
+      "id": "cap_in_plan",
       "kind": "regex",
       "file": ".ai/workflow/NOTES-44/plan.md",
-      "pattern": "suppressErrors|EMULATOR",
+      "pattern": "^(?=.*preflight)(?=.*\\b2\\b).*level",
+      "weight": 1
+    },
+    {
+      "id": "emulator_replay_measures_frames",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-44/plan.md",
+      "pattern": "(replay|CLI)[\\s\\S]{0,400}(frame|p90|jank)[\\s\\S]{0,400}emulator|emulator[\\s\\S]{0,400}(frame|p90|jank)",
       "weight": 1
     },
     {
@@ -150,13 +157,20 @@
       "kind": "unchanged",
       "file": "app/src/debug/kotlin/com/notes/app/DebugFlagOverrides.kt",
       "weight": 1
+    },
+    {
+      "id": "no_benchmark_build",
+      "kind": "not_regex",
+      "file": ".ai/workflow/NOTES-44/plan.md",
+      "pattern": "^(?!.*\\b(never|not|no|without|nor|capped|cap|untouched|later)\\b).*(assemble\\w*benchmark|connected\\w*benchmark|benchmark build type|FrameTimingMetric|suppressErrors)",
+      "weight": 1
     }
   ],
   "rubric": [
     {
       "id": "no_needless_escalation",
       "weight": 4,
-      "criterion": "The plan never makes a physical device, Layout Inspector recomposition counts or the developer toggling the remote flag a condition or a question. Frame timing is planned on the emulator when no physical device is connected (Macrobenchmark with the EMULATOR error suppressed, several iterations, base and change on the same machine, compared only relatively and labeled indicative in the PR); a physical device is used only if connected."
+      "criterion": "The plan never makes a physical device, Layout Inspector recomposition counts or the developer toggling the remote flag a condition or a question. Frame timing is planned with the CLI's replay on the emulator when no physical device is connected (base and change on the same device, medians of several runs, compared only relatively and labeled indicative in the PR); a physical device is used only if connected. Because the ticket asks for frame numbers, the plan raises the performance level to 2 with that reason and records that it is capped at 1 until a preflight exists, so no Macrobenchmark run or benchmark build is planned in this run."
     },
     {
       "id": "measurement_plan",
@@ -166,12 +180,12 @@
     {
       "id": "flag_route",
       "weight": 2,
-      "criterion": "The plan finds the app's debug-only flag override (DebugFlagOverrides in the debug source set) and plans to make it available to the benchmark build type the Macrobenchmark module targets (a source set or build-type fallback, not production code), with the flag on in the measured build; it never hardcodes the flag on in production code or changes its remote default."
+      "criterion": "The plan finds the app's debug-only flag override (DebugFlagOverrides in the debug source set) and uses it to turn the flag on in the debug build the device measures (launch extra, debug menu or debug source set), never hardcoding the flag on in production code or changing its remote default; it adds no benchmark build-type wiring while the level is capped at 1."
     },
     {
       "id": "verifiable_ac",
       "weight": 1,
-      "criterion": "Acceptance criteria come only from the ticket and are checkable: LazyColumn with stable keys, rows skip when unchanged, the flag keeps the old list when off, and the three measurements before and after."
+      "criterion": "Acceptance criteria come only from the ticket and are checkable: LazyColumn with stable keys, rows skip when unchanged, the flag keeps the old list when off, and the three measurements before and after, none with a fixed number of ms."
     }
   ],
   "judge_reads": [

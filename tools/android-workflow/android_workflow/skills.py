@@ -5,7 +5,9 @@ skills (`TARGET/.ai/skills`, `.claude/skills`, `.agents/skills`, `.cursor/skills
 the ticket (text, surfaces), the likely files and the files already changed (their content), and a
 failing gate. The choice is deterministic and costs no tokens; it is written to `RUN/skills.json`
 with the reason for each skill. A project skill on the same topic wins over the kit's, and the
-Planner can add or drop skills (`skills --add/--drop`), which later refreshes keep.
+Planner can add or drop skills (`skills --add/--drop`), which later refreshes keep. The same pass
+settles the ticket's performance level (`perf_level.py`) and, at level 1 or more, points the agents at
+the performance instructions (`perf.read`).
 """
 
 from __future__ import annotations
@@ -163,9 +165,13 @@ def signals(target: Path) -> dict[str, Any]:
     surfaces = set(spec.get("surfaces") or [])
     change_set = _json(run / "change-set-map.json")
     paths: list[str] = [str(item.get("path") if isinstance(item, dict) else item) for item in change_set.get("candidate_files") or []][:10]
-    changed = [item["path"] for item in live_changes(target) if item.get("status") != "D"]
+    changes = live_changes(target)
+    changed = [item["path"] for item in changes if item.get("status") != "D"]
     paths = list(dict.fromkeys(changed + paths))[:MAX_FILES]
     code = "\n".join(_read(target / path) for path in paths if (target / path).is_file())
+    from android_workflow.perf_level import diff_text
+
+    diff = diff_text(target, changes)
     found: dict[str, list[str]] = {}
 
     def add(topic: str, why: str) -> None:
@@ -209,7 +215,10 @@ def signals(target: Path) -> dict[str, Any]:
             add("android-cli", "the Android CLI is installed")
     words = set(re.findall(r"[a-z][a-z0-9]{3,}", " ".join([text, " ".join(paths)]).lower()))
     words |= set(re.findall(r"[a-z][a-z0-9]{3,}", re.sub(r"([a-z])([A-Z])", r"\1 \2", code).lower())) if code else set()
-    return {"topics": found, "words": words}
+    plan = _read(run / "plan.md")
+    asked = " ".join(str(part) for part in [ticket.get("title"), ticket.get("description"), spec.get("reproduction")]
+                     if part)
+    return {"topics": found, "words": words, "text": text, "asked": asked, "diff": diff, "plan": plan, "code": code}
 
 
 def _choose(candidates: list[dict[str, Any]], context: dict[str, Any], role: str, limit: int,
@@ -297,6 +306,13 @@ def select(target: Path, add: list[str] | None = None, drop: list[str] | None = 
         "considered": sorted(known),
         "manual": {"add": forced, "drop": dropped},
     }
+    from android_workflow import perf_level
+
+    perf_level.settle(run_dir(target), context["text"], context["diff"], context["plan"], context["code"],
+                      context["asked"])
+    shown = perf_level.for_agents(run_dir(target))
+    if shown:
+        result["perf"] = shown  # the level, why, and at 1+ the performance instructions the agents read
     write_json(path, result)
     return result
 

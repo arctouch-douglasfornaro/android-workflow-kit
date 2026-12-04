@@ -1,6 +1,6 @@
 """Performance checks of a performance ticket: Compose recompositions at runtime and stability at compile time.
 
-Only a performance ticket runs them (`flows._perf_ticket`: the Planner picked a performance skill).
+Only a run at performance level 1 or more runs them (`perf_level.py`; `flows._perf_ticket` reads it).
 Nothing is added to the app: no dependency, no build file edit.
 
 **Recompositions (runtime).** While a replay flow runs, `atrace` on the device records the app's own
@@ -345,7 +345,7 @@ def stability(target: Path) -> dict[str, Any]:
     from android_workflow.flows import _perf_ticket
 
     if not _perf_ticket(agent_dir):
-        return {"status": "skipped", "reason": "not a performance ticket (no performance skill picked)"}
+        return {"status": "skipped", "reason": "performance level below 1 (ticket-spec.json → perf)"}
     config_path = cache_dir(target) / "project-config.json"
     config = read_json(config_path) if config_path.is_file() else {}
     repo = base_build.repository(target)
@@ -836,14 +836,22 @@ def report(agent_dir: Path, device_config: dict[str, Any] | None = None) -> dict
     comparison, problems = _valid_comparison(agent_dir, after)
     measured = {item.get("flow"): (item.get("perf") or {}) for item in after.get("flows") or []
                 if isinstance(item, dict) and item.get("perf")}
+    from android_workflow import perf_level
+
+    level_line = perf_level.line(agent_dir)  # the level and why (drops included): the PR says what was measured
     if not comparison and not measured and stability.get("status") != "ok":
-        return {"status": "none", "reason": "nothing measured: not a performance ticket, or no replay yet"}
+        if level_line and perf_level.current(agent_dir).get("drops"):
+            text = f"### Performance\n\n{level_line}\n"
+            (agent_dir / REPORT_FILE).write_text(text, encoding="utf-8")
+            return {"status": "none", "reason": "nothing measured: the level dropped", "file": str(agent_dir / REPORT_FILE),
+                    "markdown": text}
+        return {"status": "none", "reason": "nothing measured: performance level below 1, or no replay yet"}
     found = regressions(comparison, thresholds(device_config))
     no_frames = frame_problem(_read_before(agent_dir), after)
     if no_frames:
         measured = {flow: {**value, "metrics": _without_frames(value.get("metrics") or {})}
                     for flow, value in measured.items()}
-    lines = ["### Performance", ""]
+    lines = ["### Performance", ""] + ([level_line, ""] if level_line else [])
     device = after.get("perf_device") or {}
     runs = max((int(item.get("runs") or 0) for item in measured.values()), default=0)
     drawn = {"gpu": "GPU rendering", "software": "software rendering"}.get(str(device.get("renderer")))

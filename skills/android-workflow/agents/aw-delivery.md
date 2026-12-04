@@ -45,9 +45,11 @@ A project that opts in (`attribution.enabled`) gets that line from `CLI deliver`
   events` table, one row per event in the order the flow fires them: `Event | How to trigger | Key
   fields | Screenshot` (the capture's file name from `media/manifest.json` when one shows it, else
   `—`). Event names and fields come from the diff, never from memory.
-- Performance ticket: the `Performance` line of `implementation-notes.md` (composition counts,
-  Macrobenchmark) as base → change rows next to the CLI's `### Performance` table; numbers measured on an
-  emulator are labeled indicative (relative to the base on the same machine).
+- Performance ticket (`ticket-spec.json` → `perf.level` 1 or more, or a level the CLI dropped): the
+  `### Performance` section opens with `Performance level N: <perf.reason>` (the CLI's table already has
+  it), then the `Performance` line of `implementation-notes.md` (composition counts, Macrobenchmark) as
+  base → change rows next to the CLI's table; numbers measured on an emulator are labeled indicative
+  (relative to the base on the same machine).
 - `plan.md` has an Out of scope list: one line `Follow-up / out of scope: <items>`.
 - Device skipped (`finish --skip-device`): state the reason in one line.
 - Draft (`run-state.json` → `draft.issues`): one line "Not ready for review: <reason>" and the

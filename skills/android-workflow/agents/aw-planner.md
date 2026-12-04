@@ -132,23 +132,16 @@ unit test or a render proves. An `interaction` AC keeps `video`: the device reco
 probe passed in its module. On doubt between video and still, `video`: a reviewer understands a
 behavior from a clip, not from two stills. `update-spec` answers `evidence_warnings` for a behavior AC
 marked `still`: change it to `video` unless the AC really is one static state.
-A performance ticket (jank, scroll, slow screen, startup, memory, recomposition): each performance AC
-names the interaction a flow repeats (scroll the list to its end, type a query, open the screen) and
-what must improve or not get worse against the base build: recompositions, frame p90/p99 or janky
-frames, screen open, cold start or memory. Proof `device`, capture `video`; never a fixed number of ms
-measured on an emulator (the CLI compares base and change on the same device, medians of several runs).
-An agent measures all of it; never ask the developer for a device, a tool or a flag toggle to measure:
-- **Frame timing:** a physical device is used when connected; none is never a blocker or a question.
-  On an emulator the CLI's replay measures it, and when the project has a Macrobenchmark module the plan
-  adds a scenario for the interaction run with
-  `-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR`, 5+ iterations,
-  base then change on the same machine, compared only relatively and labeled indicative in the PR.
-- **Recompositions:** a JVM or Robolectric Compose test that counts compositions of the composables
-  under test, run on base and change (never Layout Inspector). **Stability:** the Compose compiler
-  reports diffed base vs change (`CLI perf stability`, run by the Reviewer).
-- **Flags:** a remote flag the measured build needs on comes from the app's debug-only override (grep
-  the debug source set, debug menu or launch extras for it); plan to make it available to the benchmark
-  build type (source set or fallback), never hardcode it in production code. None exists → ask.
+Performance: the CLI computes a level from the ticket, its surfaces and the code, and settles it again
+after your `update-spec`: that answer's `perf` (`level`, `reason`, and at 1+ `read`) is the one to plan
+with (`RUN/skills.json` → `perf` holds the same). At `perf.level` 1 or more, read the file `perf.read`
+names and follow its Planner part (performance AC, what is measured, the level's line under
+Verification, and how to correct the level). Below 1, plan no performance measuring. The CLI reads only
+the ticket's title and your AC: a ticket whose text names jank, slowness or frames is level 1 or more,
+and one that asks for frame, startup or benchmark numbers or names Macrobenchmark is level 2. When the
+level is lower, raise it first (`CLI update-spec --target TARGET --perf-level N --perf-reason "<the
+ticket's words>"`), then plan with the level its answer gives (a 2 is capped at 1 until the kit has a
+preflight: say so under Verification).
 Put under Verification: AC table (AC → proof: unit | render | interaction | device | both → capture: video | still | events | none), `device_required`,
 `visual`, navigation recipe, affected modules, and a `Parallel work` line (`single` or the parts
 with their files). ≤80 lines.

@@ -26,7 +26,6 @@ from android_workflow.paths import media_dir, run_dir, state_home, workflow_root
 EVIDENCE_LINE = re.compile(r"(?i)\b(capture|evidence|screenshot|clip|record)\b")
 EVIDENCE_NAME = re.compile(r"`([a-z0-9]+(?:-[a-z0-9]+)+)`")
 RECIPE_HEADING = re.compile(r"(?i)\b(?:navigation|device) recipe")
-PERF_TOPICS = frozenset({"performance", "compose-performance"})
 KNOWN_LIMIT = 30
 
 
@@ -79,17 +78,11 @@ def accounts_named(lines: list[str], names: list[str]) -> dict[str, str]:
 
 
 def _perf_ticket(agent_dir: Path) -> bool:
-    import json
+    """The run measures performance: its level (`perf_level.py`) is 1 or more. A run from before levels
+    falls back to the old rule (a performance skill picked)."""
+    from android_workflow.perf_level import measures
 
-    try:
-        picked = json.loads((agent_dir / "skills.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return False
-    for items in picked.values():
-        if isinstance(items, list) and any(set(item.get("topics") or []) & PERF_TOPICS
-                                           for item in items if isinstance(item, dict)):
-            return True
-    return False
+    return measures(agent_dir)
 
 
 NAV = """appId: {app_id}

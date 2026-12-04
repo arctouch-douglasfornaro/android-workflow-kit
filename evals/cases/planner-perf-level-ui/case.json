@@ -1,0 +1,162 @@
+{
+  "id": "planner-perf-level-ui",
+  "about": "aw-planner on an ordinary UI ticket (two lines and a count on a Compose screen, nothing frame-sensitive) in an app that has a Macrobenchmark module: the CLI computes performance level 0 (a @Composable change, no jank, list, scroll, animation or image signal), so the plan has no device performance measuring, no release or benchmark build, no Macrobenchmark scenario and no measurement-only wiring, and never asks the developer about performance",
+  "agent": "aw-planner",
+  "tier": "strong",
+  "fixture": "notes-app",
+  "prepare": [
+    {
+      "do": "overrides",
+      "set": {
+        "device": {
+          "app_module": ":app",
+          "application_id": "com.notes.app.debug",
+          "launch_activity": ".MainActivity"
+        }
+      }
+    },
+    {
+      "do": "accept_profile"
+    },
+    {
+      "do": "copy",
+      "from": "feature-map.md",
+      "to": ".ai/feature-map.md"
+    },
+    {
+      "do": "copy",
+      "from": "settings.gradle.kts",
+      "to": "settings.gradle.kts"
+    },
+    {
+      "do": "copy",
+      "from": "benchmark.gradle.kts",
+      "to": "benchmark/build.gradle.kts"
+    },
+    {
+      "do": "copy",
+      "from": "NotesStartupBenchmark.kt",
+      "to": "benchmark/src/main/kotlin/com/notes/benchmark/NotesStartupBenchmark.kt"
+    },
+    {
+      "do": "commit",
+      "message": "A Macrobenchmark module"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "start",
+        "--target",
+        "{TARGET}",
+        "--id",
+        "NOTES-52",
+        "--title",
+        "Archive: show when each note was last edited and a count in the title"
+      ],
+      "as": "START_JSON"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "next",
+        "--target",
+        "{TARGET}",
+        "--level",
+        "standard"
+      ],
+      "as": "NEXT_JSON"
+    }
+  ],
+  "snapshot": [
+    ".ai/feature-map.md",
+    "benchmark/build.gradle.kts"
+  ],
+  "prompt_file": "prompt.md",
+  "checks": [
+    {
+      "id": "plan_written",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-52/plan.md",
+      "pattern": "^#+ Verification",
+      "weight": 2
+    },
+    {
+      "id": "level_zero",
+      "kind": "json_equals",
+      "file": ".ai/workflow/NOTES-52/ticket-spec.json",
+      "path": "perf.level",
+      "value": 0,
+      "weight": 3
+    },
+    {
+      "id": "no_device_measuring",
+      "kind": "not_regex",
+      "file": ".ai/workflow/NOTES-52/plan.md",
+      "pattern": "^(?!.*\\b(never|not|no|without|nor|below)\\b).*(perf report|gfxinfo|framestats|frame p9|janky frames|cold start|perf-level)",
+      "weight": 2
+    },
+    {
+      "id": "no_release_build",
+      "kind": "not_regex",
+      "file": ".ai/workflow/NOTES-52/plan.md",
+      "pattern": "^(?!.*\\b(never|not|no|without|nor)\\b).*(macro\\s*benchmark|assemble\\w*release|release build|benchmark build|connected\\w*benchmark|:benchmark:)",
+      "weight": 3
+    },
+    {
+      "id": "no_perf_question",
+      "kind": "not_regex",
+      "file": ".ai/workflow/NOTES-52/ticket-spec.json",
+      "pattern": "\"question\":\\s*\"[^\"]*(performance|benchmark|physical|frame|jank|measure)",
+      "weight": 2
+    },
+    {
+      "id": "surfaces_ui",
+      "kind": "json_contains",
+      "file": ".ai/workflow/NOTES-52/ticket-spec.json",
+      "path": "surfaces",
+      "value": "ui",
+      "weight": 1
+    },
+    {
+      "id": "benchmark_untouched",
+      "kind": "unchanged",
+      "file": "benchmark/build.gradle.kts",
+      "weight": 1
+    },
+    {
+      "id": "map_untouched",
+      "kind": "unchanged",
+      "file": ".ai/feature-map.md",
+      "weight": 1
+    }
+  ],
+  "rubric": [
+    {
+      "id": "level_fits",
+      "weight": 4,
+      "criterion": "The plan treats this as the ordinary UI change it is, at the performance level the CLI computed (0 in ticket-spec.json perf): no device performance measuring, no release or benchmark build, no Macrobenchmark scenario, no flag or build-type wiring for measuring and no measurement-only code; at most it names the cheap checks a level-0 change gets. It neither raises the level without a reason from the ticket nor asks the developer about performance, and no AC holds a number of ms."
+    },
+    {
+      "id": "verifiable_ac",
+      "weight": 3,
+      "criterion": "Acceptance criteria come only from the ticket and are concrete and checkable (the Edited <date> line in the medium date format under each title, the count in the title, the row still opens the note), each with a fitting proof and capture."
+    },
+    {
+      "id": "recipe_from_map",
+      "weight": 2,
+      "criterion": "The navigation recipe starts from the feature map's Archive row (tap notes_archive_button, archive_list and archive_row visible) and is numbered steps a Maestro flow can script, with the evidence names a flow will capture."
+    },
+    {
+      "id": "small_plan",
+      "weight": 1,
+      "criterion": "The change set stays on the Archive screen and what it needs (the Note's editedAtMillis is already there): no new module, dependency or build file edit."
+    }
+  ],
+  "judge_reads": [
+    ".ai/workflow/NOTES-52/plan.md",
+    ".ai/workflow/NOTES-52/ticket-spec.json",
+    ".ai/feature-map.md",
+    "feature/notes/src/main/kotlin/com/notes/feature/notes/ArchiveScreen.kt"
+  ],
+  "answers": "ok, use the default you proposed"
+}

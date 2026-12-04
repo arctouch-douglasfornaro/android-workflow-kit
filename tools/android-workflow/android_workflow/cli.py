@@ -133,6 +133,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "max_consumer_modules": 12,
     },
     "execution": {"command_timeout_seconds": 900},
+    # Device minutes of performance measuring per level (0, 1, 2): past it the level drops by one.
+    "perf": {"budget_minutes": [10, 10, 60]},
 }
 
 
@@ -2901,6 +2903,12 @@ def update_spec(target: Path, args: argparse.Namespace) -> dict[str, Any]:
         evidence_warnings = evidence_plan(spec).get("warnings") or []
     elif args.acceptance is not None:
         spec.pop("evidence", None)  # new AC: their captures are inferred again until the Planner restates them
+    if getattr(args, "perf_level", None) is not None:
+        from android_workflow.perf_level import override as perf_override
+
+        perf_override(agent_dir, spec, args.perf_level, getattr(args, "perf_reason", None))
+    elif getattr(args, "perf_reason", None):
+        raise ValueError("--perf-reason goes with --perf-level")
     if getattr(args, "parallel_parts", None) is not None:
         spec["parallel_parts"] = max(int(args.parallel_parts), 1)
         spec["parallel_files"] = max(int(args.parallel_files or 0), 0)
@@ -4574,6 +4582,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     spec_parser.add_argument("--parallel-parts", type=int, help="independent parts of the Parallel work (1 = single)")
     spec_parser.add_argument("--parallel-files", type=int, help="files across those parts")
     spec_parser.add_argument("--question", help="the Planner's NEEDS_INPUT, questions separated by |: pauses the run")
+    spec_parser.add_argument("--perf-level", dest="perf_level", choices=("0", "1", "2", "none"),
+                             help="raise or lower the performance level the CLI computed (with --perf-reason)")
+    spec_parser.add_argument("--perf-reason", dest="perf_reason", help="why the level differs from the CLI's")
     spec_parser.add_argument("--proofs", help="one proof per AC, in --acceptance order, separated by |: "
                                               "unit | render | interaction | device | both")
     spec_parser.add_argument("--evidence", help="one capture per AC, in --acceptance order, separated by |: "
@@ -4989,9 +5000,13 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
         return result, 0
     if args.command == "update-spec":
         result = update_spec(target, args)
+        from android_workflow.perf_level import current as perf_current, for_agents
         from android_workflow.skills import refresh as refresh_skills
 
-        refresh_skills(target)
+        refresh_skills(target)  # the surfaces and AC just set may move the performance level
+        settled = perf_current(run_dir(target))
+        if not settled.get("legacy"):
+            result = {**result, "perf": {**settled, **(for_agents(run_dir(target)) or {})}}
         return result, 0
     if args.command == "list":
         runs = list_runs(target)

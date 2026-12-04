@@ -1090,8 +1090,21 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
     from android_workflow.flows import _perf_ticket
 
     # A performance ticket traces Compose in every flow, each run alone so one flow's numbers are its own.
-    trace = app if app and _perf_ticket(agent_dir) and device_config.get("perf_trace", True) is not False else None
+    measuring = _perf_ticket(agent_dir)
+    trace = app if app and measuring and device_config.get("perf_trace", True) is not False else None
     perf_runs = max(int(device_config.get("perf_runs", 5) or 0), 0) if trace else 0
+    from android_workflow import perf_level
+
+    if measuring and not app:
+        perf_level.drop(agent_dir, "no application id to trace (device.application_id)")  # a precondition failed
+
+    def perf_budget_left() -> bool:
+        """The level's budget (`perf.budget_minutes`) still has time; past it the level drops by one, once."""
+        why = perf_level.over_budget(agent_dir, config)
+        if why:
+            perf_level.drop(agent_dir, why)
+            append_stage_log(agent_dir, "T7", "perf_budget", "cli", f"performance measuring stopped: {why}")
+        return not why
     clean_prepared(media_dir(target) / "flows")  # a copy an interrupted replay left behind
     for folder in out.iterdir():  # a flow that runs again starts from an empty folder
         if folder.is_dir() and folder.name not in {Path(name).stem for name in kept}:
@@ -1115,7 +1128,15 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
 
     device_config = overlay(target, device_config)
 
-    needs = {flow.name: account_of(flow, device_config) if flow.suffix != ".sh" else None for flow in saved}
+    def account_source(flow: Path) -> Path | None:
+        """The yaml whose `# aw-account:` a flow follows: itself, or the yaml a same-name `.sh` (the gfxinfo
+        wrapper of a measured run) drives; a `.sh` with no yaml logs in by itself."""
+        if flow.suffix != ".sh":
+            return flow
+        return next((flow.with_suffix(ext) for ext in (".yaml", ".yml") if flow.with_suffix(ext).is_file()), None)
+
+    needs = {flow.name: account_of(source, device_config) if (source := account_source(flow)) else None
+             for flow in saved}
     logins: list[dict[str, Any]] = []
     refused: dict[tuple[str, str], dict[str, Any]] = {}
 
@@ -1191,7 +1212,7 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
                             "captured": [], "attempts": 0, "seconds": 0.0, "reason": unsafe})
             continue
         kind = needs.get(flow.name)
-        if kind and clears_state(flow):
+        if kind and clears_state(account_source(flow) or flow):
             results.append({"flow": flow.name, "status": "failed", "cause": "flow", "digest": digest, "captured": [],
                             "attempts": 0, "seconds": 0.0, "account": kind,
                             "reason": "clearState logs the account out before the flow starts: drop it (the CLI "
@@ -1252,8 +1273,14 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
         from android_workflow.perf import read_compose
 
         compose = read_compose(folder) if trace else None
-        measured = _measure_runs(flow, maestro, serial, folder, target, phase, flow_timeout, trace, perf_runs) \
-            if trace and perf_runs and code == 0 else None
+        measured = None
+        if trace and perf_runs and code == 0:
+            if perf_budget_left():
+                measure_started = time.monotonic()
+                measured = _measure_runs(flow, maestro, serial, folder, target, phase, flow_timeout, trace, perf_runs)
+                perf_level.spend(agent_dir, time.monotonic() - measure_started)
+            else:
+                perf_runs = 0  # the budget is spent: the other flows keep only their evidence run
         events = events or _event_count(folder, flow.stem)
         status = "passed" if code == 0 and (captured or metrics or events or compose or phase == "before" and not allowed) else \
             "partial" if phase == "before" and captured else "failed"
@@ -1373,7 +1400,10 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
         from android_workflow.emulator import fit_note
         from android_workflow.perf import cold_starts, device_kind, device_renderer
 
-        result["cold_start"] = cold_starts(serial, app, perf_runs)
+        if perf_budget_left():
+            measure_started = time.monotonic()
+            result["cold_start"] = cold_starts(serial, app, perf_runs)
+            perf_level.spend(agent_dir, time.monotonic() - measure_started)
         drawn = device_renderer(serial, _adb(target))  # software: its frame times never compare
         note = fit_note(agent_dir) if drawn.get("renderer") == "software" else None
         result["perf_device"] = {"serial": serial, "kind": device_kind(serial), "renderer": drawn.get("renderer"),

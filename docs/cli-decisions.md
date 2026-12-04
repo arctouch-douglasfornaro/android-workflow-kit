@@ -306,9 +306,47 @@ on the device.
 
 ## android-workflow: Performance tickets
 
-- A performance ticket is one whose `skills.json` picked a performance skill (`flows._perf_ticket`, the
-  same signal that already adds the gfxinfo `.sh`). Only it pays for these checks; nothing is added to
-  the app (no dependency, no build file edit).
+- **Levels (`perf_level.py`).** One mode measured everything or nothing: a performance skill picked meant
+  atrace, framestats, cold start, memory, medians and `perf stability`. A real performance ticket spent
+  about 3 h on a release/Macrobenchmark build that never measured anything (an 11 min build, an anti-bot
+  check that refused login in that build, emulators below the benchmark module's minSdk) and grew the PR
+  with measurement-only wiring, while the cheap checks (a recomposition-count test, `perf stability`)
+  found the cause. So the CLI now decides a level per ticket, at the point the spec and skills settle
+  (`skills.select`, run by `start`, `update-spec` and each Implementer `started`), from the ticket text,
+  the diff's changed lines, `plan.md` and the files touched: none (no `@Composable` change, no
+  performance signal: nothing new runs), 0 (`@Composable` code with nothing frame-sensitive: cheap
+  checks, wired later), 1 (the ticket names jank, scrolling, slowness or frames, or the diff or plan has
+  a lazy list or grid, a pager, scroll/fling/nestedScroll, `animate*`/Animatable/transitions or image
+  loading or decoding: today's full replay measurement and `perf stability`), 2 (the ticket asks for frame, startup or benchmark numbers or
+  names Macrobenchmark). Level 2 needs a preflight (login in the benchmark build, the device's API level)
+  that does not exist yet, so the effective level is capped at 1 and the reason says "no preflight
+  yet". A first version gave level 1 to every UI, navigation or interaction ticket: on the last 20 real
+  runs that was 16 measured runs instead of 4, up to 30 device minutes each, for tickets whose cause the
+  cheap checks find. Level 1 now needs a frame-sensitive signal, read from the diff's changed lines (a
+  whole screen file that holds a LazyColumn the change never touches does not count), and its budget is
+  10 minutes. Level 2 reads only the ticket's own words (title, description, reproduction): the Planner's
+  AC name frame p90 or janky frames on every performance ticket, and would otherwise make each one a
+  benchmark ticket; the Planner raises the level with a reason when the ticket really asks for numbers.
+  The level and its reason live in `ticket-spec.json` → `perf`; `flows._perf_ticket` is now
+  "level ≥ 1", so every gate that used it (the gfxinfo `.sh`, the replay's trace and repeated runs,
+  `perf stability`, the GPU device choice and the ask-before-creating-an-AVD question) follows the level.
+- **Override and budget.** The Planner sets the level with `update-spec --perf-level N --perf-reason`
+  (a reason is required; refreshes keep it, the way `skills --add/--drop` stay). Each level has a
+  budget of device minutes (`perf.budget_minutes`, default 10/10/60): the replay adds what its repeated
+  runs and cold starts took to `perf.spent_seconds`, and once the budget is spent it stops measuring and
+  drops the level by one; a missing application id drops it too. The drop and its reason go in the
+  perf report's first line and so in the PR. It never asks and never blocks, like the rest of
+  performance.
+- **Accounts on measured flows.** Level 1 reaches tickets that sign in, so the gfxinfo `.sh` that
+  replaces a flow in a measured replay now meets flows with `# aw-account:`; the replay logs in the
+  account of the yaml the `.sh` drives (an eval of a two-account ticket ran both flows as the last
+  account logged in before this).
+- **Old runs.** A spec with no `perf` (a run started before levels) keeps the old rule: a performance
+  skill in `skills.json` is level 1, and no budget applies to it.
+- **Instructions by level.** The long performance rules left the Planner's and Implementer's base prompts
+  for `skills/android-workflow/performance.md`, which `skills.json` → `perf.read` names only at level 1+,
+  so a ticket below it pays no tokens for them. Its Macrobenchmark and flag-override rules apply only
+  at an effective level 2. Nothing is added to the app (no dependency, no build file edit).
 - **Runtime.** `atrace --async_start -a <application id> view gfx am` around each flow, `--async_stop -z`
   after; the text is parsed in Python (no trace_processor on the host). Compose's own sections
   (`Compose:recompose`, `Compose:applyChanges`, `Recomposer:recompose`…) are paired begin/end per thread.

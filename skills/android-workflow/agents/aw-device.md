@@ -171,9 +171,10 @@ the setting only when an AC is about what happens when it changes at runtime.
    flow's `# aw-events` lines (pattern = the profile's event source plus the event name;
    `aw-events-count: 1` for "exactly once"); the replay counts it (`replay.json` → `events`). Never the
    full logcat (user ids, tokens): name the source and pattern in the report. A
-   performance ticket (the replay's flows carry `perf`: the CLI ran each flow alone several times with the
-   Compose trace, frame stats and memory): run `CLI perf report --target TARGET` after the replays and
-   paste its table under Evidence as it is (the markdown lines of `RUN/perf-report.md`, never a summary
+   performance ticket (`RUN/ticket-spec.json` → `perf.level` 1 or more; the replay's flows carry `perf`: the
+   CLI ran each flow alone several times with the Compose trace, frame stats and memory): run `CLI perf
+   report --target TARGET` after the replays and paste its table under Evidence as it is, its
+   `Performance level N: <reason>` line included (a level the CLI dropped, its budget spent, says why there) (the markdown lines of `RUN/perf-report.md`, never a summary
    in prose: the PR and the developer read the table); each regression it lists goes under Anomalies (the CLI already turns
    such a PASS into a PARTIAL). Judge performance only from those medians, base against this change on
    the same device, never from one run, a feeling while driving, or another device's numbers; on an
