@@ -929,6 +929,27 @@ class SetupTests(unittest.TestCase):
         self.assertIn("./gradlew :app:compileDebugKotlin", commands)
         self.assertFalse(any(":core:domain:lintDebug" in command for command in commands))
 
+    def test_android_test_modules_compile_their_own_variant_and_skip_tests_and_lint(self) -> None:
+        from android_workflow.cli import gate_commands
+
+        with AndroidProject() as root:
+            (root / "baselineprofile").mkdir()
+            (root / "baselineprofile/build.gradle.kts").write_text(
+                'plugins {\n    id("com.android.test")\n    alias(libs.plugins.androidx.baselineprofile)\n}\n',
+                encoding="utf-8")
+            (root / "benchmark").mkdir()
+            (root / "benchmark/build.gradle.kts").write_text(
+                'plugins {\n    alias(libs.plugins.android.test)\n}\n', encoding="utf-8")
+            config = configure(root)
+            commands = gate_commands(config, {"affected_modules": [":app", ":baselineprofile", ":benchmark"],
+                                              "public_api_changed": False}, False)
+        self.assertIn("./gradlew :baselineprofile:compileNonMinifiedReleaseKotlin", commands)
+        self.assertIn("./gradlew :benchmark:compileDebugKotlin", commands)
+        self.assertIn("./gradlew :app:testDebugUnitTest", commands)
+        for module in (":baselineprofile", ":benchmark"):
+            self.assertFalse(any(f"{module}:testDebugUnitTest" in c or f"{module}:lintDebug" in c for c in commands))
+        self.assertFalse(any(":baselineprofile:compileDebugKotlin" in c for c in commands))
+
     def test_jvm_convention_plugin_alias_is_jvm(self) -> None:
         from android_workflow.cli import detect_jvm_modules
 

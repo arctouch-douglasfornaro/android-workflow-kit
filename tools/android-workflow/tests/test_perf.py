@@ -163,6 +163,23 @@ class StabilityTests(unittest.TestCase):
 DATA = Path(__file__).resolve().parent / "data"
 
 
+class ChangedModulesTests(unittest.TestCase):
+    def test_absolute_recorded_paths_become_gradle_paths_and_test_modules_are_dropped(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for module, build in (("features/list", 'plugins { id("com.android.library") }\n'),
+                                  ("baselineprofile", 'plugins { id("com.android.test") }\n')):
+                (root / module / "src/main/kotlin").mkdir(parents=True)
+                (root / module / "build.gradle.kts").write_text(build, encoding="utf-8")
+            recorded = [str(root / "features/list/src/main/kotlin/ListScreen.kt"),
+                        str(root / "baselineprofile/src/main/kotlin/ListBenchmark.kt")]
+            with mock.patch("android_workflow.cli.fingerprint_paths", return_value=recorded), \
+                    mock.patch("android_workflow.perf.subprocess.run") as run:
+                run.return_value.stdout = "features/list/src/main/kotlin/ListScreen.kt\n"
+                modules, _ = perf.changed_modules(root, "base")
+        self.assertEqual(modules, [":features:list"])
+
+
 class MeasureTests(unittest.TestCase):
     def test_framestats_splits_ui_and_render_thread_and_skips_flagged_frames(self) -> None:
         stats = perf.framestats((DATA / "framestats.txt").read_text())

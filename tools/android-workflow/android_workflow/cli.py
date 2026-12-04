@@ -365,6 +365,27 @@ def detect_jvm_modules(root: Path, modules: list[str]) -> list[str]:
     return found
 
 
+ANDROID_TEST_PLUGIN = re.compile(
+    r"""com\.android\.test\b|alias\(\s*libs\.plugins\.[\w.]*\bandroid[\w.]*\.test\s*\)"""
+)
+BASELINE_PROFILE_PLUGIN = re.compile(r"androidx\.baselineprofile|libs\.plugins\.[\w.]*baselineprofile")
+
+
+def detect_android_test_modules(root: Path, modules: list[str]) -> dict[str, str]:
+    """`com.android.test` modules (Macrobenchmark, Baseline Profile) → the compile task they have.
+
+    They have no unit tests or Android lint, and the baseline-profile plugin leaves no debug variant
+    (`benchmarkRelease`, `nonMinifiedRelease`), so `compileDebugKotlin` would fail the whole batch.
+    """
+    found: dict[str, str] = {}
+    for module in modules:
+        directory = module_dir(root, module)
+        text = text_if_exists(directory / "build.gradle.kts") or text_if_exists(directory / "build.gradle")
+        if ANDROID_TEST_PLUGIN.search(text):
+            found[module] = "compileNonMinifiedReleaseKotlin" if BASELINE_PROFILE_PLUGIN.search(text) else "compileDebugKotlin"
+    return found
+
+
 def detect_module_graph(root: Path, modules: list[str]) -> dict[str, list[str]]:
     known = set(modules)
     graph: dict[str, list[str]] = {}
@@ -1629,13 +1650,17 @@ def gate_commands(
         unknown = [module for module in consumers or [] if module not in known and module not in jvm]
         if unknown and config.get("target_root"):
             jvm.update(detect_jvm_modules(Path(config["target_root"]), unknown))
+        android_tests = (detect_android_test_modules(Path(config["target_root"]), [*modules, *(consumers or [])])
+                         if config.get("target_root") else {})
         for name in ("compile", "unit_tests", "android_lint"):
             for module in [*modules, *(consumers if name != "android_lint" and consumers else [])]:
                 table = config.get("jvm_module_commands", {}) if module in jvm else config["module_commands"]
                 template = table.get(name)
-                if not template:
+                if not template or (module in android_tests and name != "compile"):
                     continue
                 command = template.format(module=module)
+                if module in android_tests:
+                    command = re.sub(rf"{re.escape(module)}:compile\w*Kotlin\b", f"{module}:{android_tests[module]}", command)
                 parsed = gradle_task_args(command)
                 if (name == "unit_tests" and module not in modules and consumer_tests is not None and module in consumer_tests
                         and parsed and len(parsed[1]) == 1):

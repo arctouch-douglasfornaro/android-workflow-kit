@@ -274,6 +274,11 @@ def changed_modules(target: Path, base_sha: str) -> tuple[list[str], list[str]]:
     files = sorted(set(diffed) | set(fingerprint_paths(target)))
     modules = []
     for name in files:
+        if Path(name).is_absolute():  # the recorded files may be absolute; a Gradle path is relative to the root
+            try:
+                name = Path(name).resolve().relative_to(target.resolve()).as_posix()
+            except ValueError:
+                continue
         if not name.endswith(".kt") or "/src/" not in name:
             continue
         root = name.split("/src/", 1)[0]
@@ -281,7 +286,10 @@ def changed_modules(target: Path, base_sha: str) -> tuple[list[str], list[str]]:
             module = ":" + root.replace("/", ":")
             if module not in modules:
                 modules.append(module)
-    return modules, files
+    from android_workflow.cli import detect_android_test_modules
+
+    tests = detect_android_test_modules(target, modules)  # Macrobenchmark / Baseline Profile: no app composables
+    return [module for module in modules if module not in tests], files
 
 
 def _variant(config: dict[str, Any]) -> str:

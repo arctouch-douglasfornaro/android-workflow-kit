@@ -110,6 +110,7 @@ Every key of `.ai/android-workflow.json` (all may be left out; Setup writes the 
 | `commands.ktlint`, `commands.format_check`, `commands.format_apply`, `commands.detekt` | none | `gate`: the formatter and linters the repository uses (`format_apply` runs first, scoped to the touched modules) |
 | `module_commands.compile` / `.unit_tests` / `.android_lint` | `./gradlew {module}:compileDebugKotlin`, `:testDebugUnitTest`, `:lintDebug` | `gate`: per Android module |
 | `jvm_modules`, `jvm_module_commands.compile` / `.unit_tests` / `.android_lint` | none; `./gradlew {module}:compileKotlin`, `:test`, none | `gate`: the pure JVM modules and their tasks |
+| (detected) `com.android.test` modules | `compileNonMinifiedReleaseKotlin` with the baseline-profile plugin, else `compileDebugKotlin`; no unit tests or lint | `gate`, `perf stability` (dropped there: no app composables) |
 | `device.app_module`, `device.application_id`, `device.launch_activity` | none (Setup detects them) | `device install`, `device replay`, `device scaffold` |
 | `device.boot_stall_seconds` | `360` | `emulator`: an emulator that has not booted by then is replaced |
 | `quality_gates.batch_gradle` | `true` | `gate`: the Gradle tasks run as one `--continue` build |

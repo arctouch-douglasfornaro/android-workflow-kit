@@ -356,6 +356,10 @@ on the device.
   JVM/Robolectric Compose tests run on base and change; stability from `perf stability`; a flag the
   measured build needs comes from the app's debug-only override made available to the benchmark build
   type (none in the project → the Planner asks). These are agent instructions.
+- **Benchmark modules.** A `com.android.test` module (Macrobenchmark, Baseline Profile) has no unit tests
+  or Android lint, and with the baseline-profile plugin no debug variant: `gate` only compiles it, with
+  `compileNonMinifiedReleaseKotlin` under that plugin and `compileDebugKotlin` otherwise, so the batch never
+  fails on a task the module lacks. `perf stability` leaves it out (it draws no app composable).
 
 ## android-workflow: Android skills
 
