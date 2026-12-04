@@ -399,3 +399,27 @@ summary. When you paused to ask the user, add `--wait-seconds S` so waiting is n
 While an agent works, the office reads its tokens so far from the host's own transcript (Claude
 Code, Codex), and a `completed` without `--tokens` takes them from there; you still pass `--tokens`
 whenever the agent's result reports them.
+
+## android-workflow: Run cost
+
+- **Measured at capture, from the transcripts.** The `tokens` that `log` keeps is the context size of an
+  agent's last request: it fits the office's live figure, but it leaves out the orchestrator and the
+  cache reads, and a run's sum came out ~50x under what the host processed. `retro capture` already
+  runs at the end of every workflow, so it also adds up the run's requests (`usage.run_cost`) and keeps
+  them as `cost` in `stage-metrics.json`. `tokens` stays as it was: the office and `log --tokens` use it.
+- **Each request once.** Claude Code writes a request once per content block with the same
+  `message.id`; the last usage of that id counts, at the time of its first line.
+- **Which session is the orchestrator's.** The main session that names `<this app>/.ai/workflow/<run>`.
+  One session can serve several runs, so each request goes to the run named last before it; requests
+  before the first mention go to that first run when they are at most 30 min before `start` (the
+  skill loading and ticket reading come before `start`). A run of the same name in another app does
+  not match: the mention must be under this app's folder.
+- **Prices by TTL.** Claude Code's main session writes the cache with a 1 h TTL (2x the input price),
+  its subagents with 5 min (1.25x). The cost study of 4 Dec 2026 priced every write at 2x, which
+  overstates the subagents by ~25%; measured on a live run, with that study's prices the two methods
+  agree to US$ 0.0001, and the real TTLs put the run ~15% lower. The table lives in
+  `usage.DEFAULT_PRICES`; `cost.prices_per_mtok` in the developer's or the project's config overrides
+  a model or a kind. A model with no price keeps its tokens and is listed in `unpriced`, never priced
+  as another model.
+- **Codex** has no price per request (it bills by plan), so its agents count tokens only: the thread's
+  last `total_token_usage` minus the forked parent's.

@@ -558,6 +558,92 @@ def _triage(agent_dir: Path, outcome: str | None) -> dict[str, Any]:
     }
 
 
+MODEL = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+
+
+def run_started(agent_dir: Path) -> float | None:
+    """When the run began: its state file's `created_at`, else the oldest file in its folder."""
+    for name in ("run-state.json", "review-state.json", "triage-state.json"):
+        created = _int(_read(agent_dir / name).get("created_at"))
+        if created:
+            return float(created)
+    try:
+        times = [path.stat().st_mtime for path in agent_dir.iterdir() if path.is_file()]
+    except OSError:
+        return None
+    return min(times) if times else None
+
+
+def prices(target: Path | None) -> dict[str, dict[str, float]]:
+    """US$ per million tokens per model: the kit's table, then the developer's config, then the project's."""
+    from android_workflow.autonomy import user_config_path
+    from android_workflow.usage import DEFAULT_PRICES
+
+    table = {model: dict(rate) for model, rate in DEFAULT_PRICES.items()}
+    for path in [user_config_path()] + ([Path(target) / ".ai" / "android-workflow.json"] if target else []):
+        section = _read(path).get("cost")
+        given = section.get("prices_per_mtok") if isinstance(section, dict) else None
+        if isinstance(given, dict):
+            for model, rate in given.items():
+                if isinstance(rate, dict):
+                    table[str(model)] = {**table.get(str(model), {}), **rate}
+    return table
+
+
+def record_cost(target: Path, agent_dir: Path) -> dict[str, Any] | None:
+    """Measure what the run cost from the hosts' transcripts and keep it as `cost` in its stage-metrics.json.
+    Never raises; None when nothing was found (the file is then left as it was)."""
+    try:
+        from android_workflow.usage import run_cost
+
+        since = run_started(agent_dir)
+        if since is None:
+            return None
+        cost = run_cost(Path(target), agent_dir, since, prices(target))
+        if not cost:
+            return None
+        path = agent_dir / "stage-metrics.json"
+        metrics = _read(path) if path.exists() else {"schema_version": 1, "stages": {}}
+        metrics["cost"] = cost
+        temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+        temporary.write_text(json.dumps(metrics, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        os.replace(temporary, path)
+        return cost
+    except Exception:  # noqa: BLE001 - a host's file format changed: the run goes on without a cost
+        return None
+
+
+def _cost(agent_dir: Path) -> dict[str, Any] | None:
+    """The record's copy of stage-metrics.json `cost`: numbers and stage names only."""
+    cost = _read(agent_dir / "stage-metrics.json").get("cost")
+    if not isinstance(cost, dict) or not isinstance(cost.get("stages"), dict):
+        return None
+    stages = {}
+    for code, item in cost["stages"].items():
+        name = _word(STAGE_NAMES.get(code, code))
+        if not name or not isinstance(item, dict):
+            continue
+        tokens = item.get("processed_tokens") if isinstance(item.get("processed_tokens"), dict) else {}
+        entry = {
+            "usd": round(float(item["cost_usd"]), 4) if isinstance(item.get("cost_usd"), (int, float)) else None,
+            "tokens": {kind: _int(value) for kind, value in tokens.items() if _word(kind) and _int(value) is not None},
+            "requests": _int(item.get("requests")),
+            "model": item.get("model") if isinstance(item.get("model"), str) and MODEL.match(item["model"]) else None,
+            "host": _word(item.get("host"), ("claude", "codex")),
+        }
+        stages[name] = {key: value for key, value in entry.items() if value not in (None, {})}
+    if not stages:
+        return None
+    usd = cost.get("cost_usd")
+    return {
+        "usd": round(float(usd), 4) if isinstance(usd, (int, float)) else None,
+        "tokens": _int(cost.get("processed_tokens")),
+        "stages": stages,
+        "unpriced": sorted(name for name in (_word(STAGE_NAMES.get(code, code)) for code in cost.get("unpriced") or [])
+                           if name),
+    }
+
+
 def build_record(agent_dir: Path, workflow: str, outcome: str | None, app: str, key: str) -> dict[str, Any]:
     body = {"development": _development, "review": _review, "triage": _triage}[workflow](agent_dir, outcome)
     if body.get("outcome") not in OUTCOMES:
@@ -575,6 +661,9 @@ def build_record(agent_dir: Path, workflow: str, outcome: str | None, app: str, 
         "decisions": _decisions(agent_dir),
         "notes": _notes(agent_dir),
     }
+    cost = _cost(agent_dir)
+    if cost:
+        record["cost"] = cost  # optional: records written before it was measured have none
     record["signals"] = signals(record)
     return record
 
@@ -672,6 +761,7 @@ def capture(target: Path, agent_dir: Path | None = None, outcome: str | None = N
     outcome = outcome if outcome in OUTCOMES else None
     app = app_hash(target, folder)
     key = run_key(app, workflow, agent_dir.name, folder)
+    record_cost(target, agent_dir)
     record = build_record(agent_dir, workflow, outcome, app, key)
     _write(folder / "runs" / f"{key}.json", record)
     pruned = prune(folder)
@@ -817,7 +907,7 @@ def report(store: Path | None = None, since_days: int | None = 30, minimum: int 
         result["signal"] = signal
         result["records"] = [{key: record.get(key) for key in (
             "key", "workflow", "outcome", "kit", "level", "ticket_type", "surfaces", "verdicts", "rounds", "review",
-            "replay", "pr", "posted", "repro", "stages", "decisions", "notes")
+            "replay", "pr", "posted", "repro", "stages", "cost", "decisions", "notes")
             if record.get(key) not in (None, {}, [])} for record in chosen]
         return result
     candidates, below = [], []
@@ -851,10 +941,35 @@ def report(store: Path | None = None, since_days: int | None = 30, minimum: int 
                                "mean_minutes": round(cost["seconds"] / cost["runs"] / 60, 1),
                                "mean_tokens": int(cost["tokens"] / cost["runs"])}
                         for name, cost in sorted(stage_cost.items()) if cost["runs"]}
+    result["cost"] = cost_summary(found)
     result["minimum"] = minimum
     result["candidates"] = candidates
     result["below_minimum"] = [{"signal": item["signal"], "runs": item["runs"]} for item in below][:20]
     return result
+
+
+def cost_summary(found: list[dict[str, Any]]) -> dict[str, Any]:
+    """US$ per workflow: runs measured, total, mean per run and mean per stage (over the measured runs)."""
+    out: dict[str, Any] = {}
+    for record in found:
+        cost = record.get("cost")
+        if not isinstance(cost, dict) or not isinstance(cost.get("usd"), (int, float)):
+            continue
+        flow = out.setdefault(str(record.get("workflow")), {"runs": 0, "usd": 0.0, "tokens": 0, "stages": {}})
+        flow["runs"] += 1
+        flow["usd"] += cost["usd"]
+        flow["tokens"] += cost.get("tokens") or 0
+        for name, stage in (cost.get("stages") or {}).items():
+            if isinstance(stage.get("usd"), (int, float)):
+                flow["stages"][name] = flow["stages"].get(name, 0.0) + stage["usd"]
+    for flow in out.values():
+        runs = flow["runs"]
+        flow["total_usd"] = round(flow.pop("usd"), 2)
+        flow["mean_usd_per_run"] = round(flow["total_usd"] / runs, 2)
+        flow["mean_tokens_per_run"] = int(flow.pop("tokens") / runs)
+        flow["mean_usd_per_stage"] = {name: round(usd / runs, 2) for name, usd in
+                                      sorted(flow.pop("stages").items(), key=lambda pair: -pair[1])}
+    return dict(sorted(out.items()))
 
 
 PLAN_TEMPLATE = """# Workflow improvement plan ({day})

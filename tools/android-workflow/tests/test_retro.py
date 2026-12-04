@@ -9,6 +9,8 @@ os.environ["ANDROID_WORKFLOW_NO_WATCH"] = "1"
 os.environ.setdefault("ANDROID_WORKFLOW_OFFICE_HOME", tempfile.mkdtemp(prefix="aw-office-"))
 os.environ.setdefault("ANDROID_WORKFLOW_STATE_HOME", tempfile.mkdtemp(prefix="aw-state-"))
 os.environ["ANDROID_WORKFLOW_CONFIG"] = "/nonexistent/android-workflow-config.json"
+# The developer's own transcripts never reach a test (test_run_cost measures a run's cost on its own).
+os.environ["ANDROID_WORKFLOW_NO_USAGE"] = "1"
 
 import json
 import subprocess

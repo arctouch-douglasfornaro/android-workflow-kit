@@ -13,7 +13,7 @@ How the workflow runs (stages, agents, levels, stops) is described in one place 
 |---|---|
 | `setup --target APP [--source-repo MAIN] [--accept] [--force]` | Project profile and quality-gate facts, once per build configuration. Every run checks; `missing_steps` names only what is missing (`profile`, `profile_delta` with the build files that changed or the rows edited since acceptance, `profile_sections`, `variants`, `formatter`, `app_id`, `feature_map`) and `spawn` the Setup agents for them (the feature map never blocks). A learned `## Device recipes` line is not an edit |
 | `rules patterns\|check\|test\|list --target APP [--min N] [--base SHA] [--rule F.yml]` | The developer's local review rules (ast-grep, `MAIN/.ai/review-rules/` and `~/.ai/review-rules/`, never committed). `patterns` groups the findings of every archived `review.json` by the code term or file shared across runs; `check` runs the rules on the lines the change adds (`severity: error` → `block`, a gate failure `G-rules`; else `warn`) and writes `RUN/rule-findings.json`; `test` counts a rule's matches on the whole app. No `ast-grep` → `skipped` |
-| `retro capture\|note\|report\|plan\|guard [--target APP] [--store DIR] …` | Local records of what each run says about the workflow (`~/.cache/android-workflow/retro/`, never in a repository). `capture` writes or refreshes the current run's record (counts and enums only; the CLI also does it at `finish`, `deliver`, `pr finish`, `cleanup`, `review post`, `triage posted` and a triage's `done`); `note --stage S --cause C --text T` keeps a scrubbed note (refused when anything sensitive is left); `report [--since D] [--min N] [--workflow W] [--signal S]` groups the signals and names the kit files and eval cases behind each; `plan` writes the day's plan skeleton for `/android-workflow-improve`; `guard [--kit DIR] [--app DIR] [--all]` fails on a kit change that names an app the workflow ran on, its ticket keys, or a secret |
+| `retro capture\|note\|report\|plan\|guard [--target APP] [--store DIR] …` | Local records of what each run says about the workflow (`~/.cache/android-workflow/retro/`, never in a repository). `capture` writes or refreshes the current run's record (counts and enums only, plus what the run cost: see Run cost below; the CLI also does it at `finish`, `deliver`, `pr finish`, `cleanup`, `review post`, `triage posted` and a triage's `done`); `note --stage S --cause C --text T` keeps a scrubbed note (refused when anything sensitive is left); `report [--since D] [--min N] [--workflow W] [--signal S]` groups the signals and names the kit files and eval cases behind each, and gives the cost per workflow under `cost`; `plan` writes the day's plan skeleton for `/android-workflow-improve`; `guard [--kit DIR] [--app DIR] [--all]` fails on a kit change that names an app the workflow ran on, its ticket keys, or a secret |
 | `feature-map --target APP [--source-repo MAIN] [--init] [--learn ROWS.md]` | The app's feature map, `.ai/feature-map.md` in the main checkout: `status` (`missing`, `stale` while a release-manifest activity or navigation-graph file is neither mapped nor under Not mapped, else `ok`), `uncovered`, `orphans`. `--learn` merges a file's Surfaces / Not mapped rows by name under a lock and refuses logins and secrets |
 | `start --target APP --id ID --title "…" [--autonomy careful\|balanced\|autonomous]` | New ticket folder, `ticket-spec.json`, `change-set-map.json`; `--autonomy` sets this run's level over the config files |
 | `next --target APP [--level express\|standard] [--no-device] [--no-watch] [--dry-run]` | The one thing to do now, decided from the run's files (`decide.py`): an agent to spawn, a command to run, a `wait` with its `if_returned`, or a question for the developer. `--dry-run` decides without recording or logging |
@@ -156,6 +156,31 @@ Every key of `.ai/android-workflow.json` (all may be left out; Setup writes the 
 
 Set `ANDROID_WORKFLOW_NO_WATCH=1` to keep the office from starting its background watcher (the tests do,
 and point `ANDROID_WORKFLOW_OFFICE_HOME` at a throwaway folder).
+
+### Run cost
+
+`retro capture` (and so `finish`, `deliver`, `review post`, a triage's end, `cleanup`) measures what the
+run cost from the hosts' transcripts and keeps it as `cost` in `RUN/stage-metrics.json`, next to the
+`tokens` each stage already has (that number, the context size of the agent's last request, does not
+change). `cost.stages` has one entry per stage id (`T3`…), per other `aw-` agent (`media`) and for the
+`orchestrator`: `processed_tokens` by kind (`input`, `cache_write_1h`, `cache_write_5m`, `cache_read`,
+`output`), `requests`, `model`, `host` and `cost_usd`; `cost.cost_usd` and `cost.processed_tokens` are
+the run's totals. Each request counts once (by `message.id`). An agent belongs to the run whose `RUN=`
+its first prompt names; the orchestrator's own session counts when it names the run's folder under
+this app, and each of its requests goes to the run it named last (the turns just before `start` go to
+the first run it names). Codex agents count tokens only (`cost_usd: null`); a model with no price
+counts its tokens, is listed in `cost.unpriced` and stays out of `cost_usd`. No transcript found: no
+`cost`, and nothing fails. The retro record keeps a copy without paths, and `retro report` gives, per
+workflow, the runs measured, `total_usd`, `mean_usd_per_run`, `mean_tokens_per_run` and
+`mean_usd_per_stage`. `ANDROID_WORKFLOW_NO_USAGE=1` turns the reading off.
+
+Prices are US$ per million tokens in `usage.DEFAULT_PRICES`. To change one, set `cost.prices_per_mtok`
+in `~/.config/android-workflow/config.json` (every app) or the project's `.ai/android-workflow.json`
+(wins), only the models and kinds you change:
+
+```json
+{"cost": {"prices_per_mtok": {"claude-opus-5-5": {"input": 4, "cache_write_1h": 8, "cache_write_5m": 5, "cache_read": 0.2, "output": 20}}}}
+```
 
 ## Tests
 

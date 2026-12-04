@@ -15,6 +15,10 @@ orchestrator passes no `--tokens`) reads it from there. One adapter per host, on
 
 Cursor and Gemini write no per-agent token log that can be read: they keep the reported total only.
 Files are read incrementally (only what was appended since the last tick), and never written.
+
+`run_cost` answers a different question: what the whole run cost. It adds up every request (one per
+`message.id`) of every agent of the run and of the orchestrator's own session, by kind of token and
+by model, and prices them with `DEFAULT_PRICES` (or the `cost.prices_per_mtok` config).
 """
 
 from __future__ import annotations
@@ -22,6 +26,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -155,6 +160,11 @@ def _codex_line(item: Transcript, obj: dict[str, Any], target: Path) -> None:
         return
     ordinal = obj.get("ordinal")
     own = not isinstance(ordinal, int) or ordinal >= item.extra.get("start", 0)  # not the forked history
+    if kind == "event_msg" and payload.get("type") == "token_count":
+        running = (payload.get("info") or {}).get("total_token_usage")
+        if isinstance(running, dict):
+            # The thread's running total; the forked history's last one is the parent's, taken away later.
+            item.extra["total" if own else "forked_total"] = running
     if not own:
         return
     if kind == "response_item" and item.lines < CODEX_HEAD_LINES and not item.extra.get("marked"):
@@ -323,3 +333,300 @@ def measure(target: Path, run: Path, stage: str, slice_id: str | None, since: fl
     if os.environ.get("ANDROID_WORKFLOW_NO_USAGE"):
         return None
     return agent_tokens(transcripts(target, run, since), stage, slice_id, since)
+
+
+# ---------------------------------------------------------------- what a whole run cost
+
+TOKEN_KINDS = ("input", "cache_write_1h", "cache_write_5m", "cache_read", "output")
+# US$ per million tokens. Claude Code caches with a 1 h TTL: a 1 h cache write is 2x the input price,
+# a 5 min one 1.25x, a cache read 0.05x. A model missing here leaves its stage's `cost_usd` null.
+DEFAULT_PRICES: dict[str, dict[str, float]] = {
+    "claude-fable-5-2": {"input": 8.0, "cache_write_1h": 16.0, "cache_write_5m": 10.0, "cache_read": 0.4, "output": 40.0},
+    "claude-opus-5-5": {"input": 4.0, "cache_write_1h": 8.0, "cache_write_5m": 5.0, "cache_read": 0.2, "output": 20.0},
+    "claude-sonnet-5-5": {"input": 2.0, "cache_write_1h": 4.0, "cache_write_5m": 2.5, "cache_read": 0.1, "output": 10.0},
+    "claude-haiku-5-5": {"input": 0.1, "cache_write_1h": 0.2, "cache_write_5m": 0.125, "cache_read": 0.01, "output": 0.5},
+}
+ORCHESTRATOR = "orchestrator"
+RUN_MENTION = re.compile(r"(?:([^\s\"'=`(]+)/)?\.ai/workflow/([A-Za-z0-9][A-Za-z0-9_.-]*)")
+PRE_START_SECONDS = 1800  # the orchestrator's turns before `start` (reading the ticket) belong to the run
+
+
+@dataclass
+class Session:
+    """One Claude Code transcript, parsed once and then only its tail: requests and run mentions."""
+    path: Path
+    first_prompt: str | None = None
+    requests: dict[str, tuple[float, str, dict[str, int]]] = field(default_factory=dict)  # id -> (when, model, tokens)
+    mentions: list[tuple[float, str]] = field(default_factory=list)  # (when, run folder named)
+    roots: set[str] = field(default_factory=set)  # the app folders those mentions were under
+    offset: int = 0
+    size: int = 0
+    mtime: float = 0.0
+
+
+_SESSIONS: dict[str, Session] = {}
+_FIRST_PROMPTS: dict[str, str | None] = {}  # a subagent's first prompt never changes
+_NAMED: dict[tuple[str, str], tuple[int, bool]] = {}  # (file, text) -> (bytes searched, found)
+FIRST_PROMPT_BYTES = 262_144
+
+
+def _first_prompt(path: Path) -> str | None:
+    """A subagent's first prompt, read from the head of its file only."""
+    key = str(path)
+    if key in _FIRST_PROMPTS:
+        return _FIRST_PROMPTS[key]
+    try:
+        with path.open("rb") as handle:
+            head = handle.read(FIRST_PROMPT_BYTES)
+    except OSError:
+        return None
+    for raw in head.split(b"\n")[:-1]:  # whole lines only
+        try:
+            obj = json.loads(raw)
+        except ValueError:
+            continue
+        if isinstance(obj, dict) and obj.get("type") == "user":
+            message = obj.get("message") if isinstance(obj.get("message"), dict) else {}
+            _FIRST_PROMPTS[key] = _text(message.get("content"))
+            return _FIRST_PROMPTS[key]
+    return None  # not written yet: asked again next time
+
+
+def _names(path: Path, text: str) -> bool:
+    """Whether the file holds `text`, searching only the bytes appended since the last search."""
+    needle = text.encode("utf-8")
+    key = (str(path), text)
+    searched, found = _NAMED.get(key, (0, False))
+    if found:
+        return True
+    try:
+        size = path.stat().st_size
+        if size < searched:
+            searched = 0  # rewritten
+        with path.open("rb") as handle:
+            start = max(searched - len(needle), 0)
+            handle.seek(start)
+            found = needle in handle.read(size - start)
+    except OSError:
+        return False
+    _NAMED[key] = (size, found)
+    return found
+
+
+def claude_tokens(usage: dict[str, Any]) -> dict[str, int]:
+    """One request's `usage`, by kind. A write with no 1 h / 5 min split counts as 1 h (Claude Code's TTL)."""
+    write = int(usage.get("cache_creation_input_tokens") or 0)
+    split = usage.get("cache_creation") if isinstance(usage.get("cache_creation"), dict) else {}
+    five = int(split.get("ephemeral_5m_input_tokens") or 0)
+    hour = int(split.get("ephemeral_1h_input_tokens") or 0) if split else write
+    if split and five + hour < write:
+        hour = write - five
+    return {
+        "input": int(usage.get("input_tokens") or 0),
+        "cache_write_1h": hour,
+        "cache_write_5m": five,
+        "cache_read": int(usage.get("cache_read_input_tokens") or 0),
+        "output": int(usage.get("output_tokens") or 0),
+    }
+
+
+def _session(path: Path) -> Session:
+    key = str(path)
+    item = _SESSIONS.get(key)
+    if item is None:
+        item = _SESSIONS[key] = Session(path)
+    try:
+        stat = path.stat()
+    except OSError:
+        return item
+    if stat.st_size < item.offset:
+        item = _SESSIONS[key] = Session(path)  # rewritten: start over
+    elif stat.st_size == item.size and stat.st_mtime == item.mtime:
+        return item
+    try:
+        with path.open("rb") as handle:
+            handle.seek(item.offset)
+            chunk = handle.read()
+    except OSError:
+        return item
+    end = chunk.rfind(b"\n")
+    if end < 0:
+        return item
+    for raw in chunk[:end].splitlines():
+        if item.first_prompt is not None and b'"usage"' not in raw and b".ai/workflow/" not in raw:
+            continue  # tool output and text with nothing to count: not worth parsing
+        try:
+            obj = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(obj, dict):
+            continue
+        when = _epoch(obj.get("timestamp"))
+        message = obj.get("message") if isinstance(obj.get("message"), dict) else {}
+        if item.first_prompt is None and obj.get("type") == "user":
+            item.first_prompt = _text(message.get("content"))
+        if when is not None and b".ai/workflow/" in raw:
+            named = set()
+            for root, name in RUN_MENTION.findall(raw.decode("utf-8", "replace")):
+                if name.startswith("_"):  # `_cache`, `_base`: the kit's own folders, not a run
+                    continue
+                if root:
+                    item.roots.add(root)
+                if name not in named:
+                    named.add(name)
+                    item.mentions.append((when, name))
+        usage = message.get("usage")
+        if obj.get("type") == "assistant" and isinstance(usage, dict) and when is not None:
+            ident = str(message.get("id") or obj.get("uuid") or f"line{item.offset}:{len(item.requests)}")
+            earlier = item.requests.get(ident)
+            # The same request is written once per content block: keep its last usage, at its first time.
+            item.requests[ident] = (earlier[0] if earlier else when, str(message.get("model") or "?"), claude_tokens(usage))
+    item.offset += end + 1
+    item.size, item.mtime = stat.st_size, stat.st_mtime
+    return item
+
+
+def _recent(pattern: str, since: float) -> list[Path]:
+    found = []
+    for path in _claude_home().glob(pattern):
+        try:
+            if path.stat().st_mtime >= since:
+                found.append(path)
+        except OSError:
+            continue
+    return found
+
+
+def _role(path: Path) -> str:
+    """A subagent's stage id (`T3`), or its agent type without `aw-` (`media`), or `other`."""
+    try:
+        meta = json.loads(path.with_suffix(".meta.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        meta = {}
+    kind = str(meta.get("agentType") or "")
+    stage = stage_of(kind) or stage_of(meta.get("description"))
+    if stage:
+        return stage
+    if kind.startswith("aw-"):
+        return kind[3:] or "other"
+    return "other"
+
+
+def _orchestrator_requests(item: Session, run: Path, since: float) -> list[tuple[float, str, dict[str, int]]]:
+    """The requests of a main session that belong to this run: each one goes to the run the session
+    named last before it. Turns before the first mention count when they are at most
+    `PRE_START_SECONDS` before the run started (the skill loading, the ticket read before `start`)."""
+    mentions = sorted(item.mentions)
+    if not any(name == run.name for _, name in mentions):
+        return []
+    times = [when for when, _ in mentions]
+    from bisect import bisect_right
+
+    chosen = []
+    for when, model, tokens in item.requests.values():
+        index = bisect_right(times, when) - 1
+        if index >= 0:
+            if mentions[index][1] == run.name:
+                chosen.append((when, model, tokens))
+        elif mentions[0][1] == run.name and when >= since - PRE_START_SECONDS:
+            chosen.append((when, model, tokens))
+    return chosen
+
+
+def _add(stages: dict[str, dict[str, Any]], stage: str, host: str, model: str, tokens: dict[str, int]) -> None:
+    entry = stages.setdefault(stage, {"host": host, "requests": 0, "models": {},
+                                      "processed_tokens": {kind: 0 for kind in TOKEN_KINDS}})
+    entry["requests"] += 1
+    entry["models"][model] = entry["models"].get(model, 0) + 1
+    per_model = entry.setdefault("_by_model", {}).setdefault(model, {kind: 0 for kind in TOKEN_KINDS})
+    for kind in TOKEN_KINDS:
+        entry["processed_tokens"][kind] += tokens.get(kind, 0)
+        per_model[kind] += tokens.get(kind, 0)
+
+
+def price(by_model: dict[str, dict[str, int]], prices: dict[str, dict[str, float]]) -> float | None:
+    """US$ of these tokens, or None when a model that used tokens has no price."""
+    total = 0.0
+    for model, tokens in by_model.items():
+        if not any(tokens.values()):
+            continue
+        rate = prices.get(model)
+        if not isinstance(rate, dict):
+            return None
+        total += sum(tokens.get(kind, 0) * float(rate.get(kind) or 0) for kind in TOKEN_KINDS) / 1e6
+    return total
+
+
+def _codex_spend(target: Path, since: float) -> Iterable[tuple[str, dict[str, int]]]:
+    """Each Codex agent of the run: its stage and the tokens it processed (no price: Codex bills by plan)."""
+    for item in _codex(target, since):
+        total = item.extra.get("total")
+        if not item.stage or not isinstance(total, dict):
+            continue
+        forked = item.extra.get("forked_total") or {}
+
+        def own(key: str) -> int:
+            return max(int(total.get(key) or 0) - int(forked.get(key) or 0), 0)
+
+        cached = own("cached_input_tokens")
+        yield item.stage, {"input": max(own("input_tokens") - cached, 0), "cache_write_1h": 0, "cache_write_5m": 0,
+                           "cache_read": cached, "output": own("output_tokens")}
+
+
+def run_cost(target: Path, run: Path, since: float, prices: dict[str, dict[str, float]] | None = None) -> dict[str, Any] | None:
+    """What the run cost the host so far, per stage and for the orchestrator: tokens by kind, requests,
+    model and US$. None when no transcript of the run was found (or `ANDROID_WORKFLOW_NO_USAGE`)."""
+    if os.environ.get("ANDROID_WORKFLOW_NO_USAGE"):
+        return None
+    prices = DEFAULT_PRICES if prices is None else prices
+    try:
+        target = target.resolve()
+    except OSError:
+        pass
+    stages: dict[str, dict[str, Any]] = {}
+    for path in _recent("projects/*/*/subagents/*.jsonl", since):
+        prompt = _first_prompt(path)
+        if prompt is None or not _names_run(prompt, target, run):
+            continue  # another run's agent: never parsed past its first prompt
+        item = _session(path)
+        stage = _role(path)
+        for when, model, tokens in item.requests.values():
+            if when >= since:
+                _add(stages, stage, "claude", model, tokens)
+    for path in _recent("projects/*/*.jsonl", since):
+        if not _names(path, f".ai/workflow/{run.name}"):
+            continue  # a session that never names the run: searched, never parsed
+        item = _session(path)
+        if not item.mentions or not ({str(target), str(run.parent.parent.parent)} & item.roots):
+            continue  # a session that never names this app's run folder (another app's run of the same name)
+        for _, model, tokens in _orchestrator_requests(item, run, since):
+            _add(stages, ORCHESTRATOR, "claude", model, tokens)
+    try:
+        for stage, tokens in _codex_spend(target, since):
+            _add(stages, stage, "codex", "codex", tokens)
+    except OSError:
+        pass
+    if not stages:
+        return None
+    total_usd, unpriced, processed = 0.0, [], 0
+    for name, entry in stages.items():
+        by_model = entry.pop("_by_model", {})
+        entry["model"] = max(entry["models"].items(), key=lambda pair: pair[1])[0]
+        if len(entry["models"]) == 1:
+            entry.pop("models")
+        usd = None if entry["host"] != "claude" else price(by_model, prices)
+        entry["cost_usd"] = round(usd, 4) if usd is not None else None
+        if usd is None:
+            unpriced.append(name)
+        else:
+            total_usd += usd
+        processed += sum(entry["processed_tokens"].values())
+    result: dict[str, Any] = {
+        "measured_at": int(time.time()),
+        "stages": dict(sorted(stages.items())),
+        "processed_tokens": processed,
+        "cost_usd": round(total_usd, 4),
+    }
+    if unpriced:
+        result["unpriced"] = sorted(unpriced)  # their tokens are counted, their US$ is not in `cost_usd`
+    return result

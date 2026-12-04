@@ -176,7 +176,7 @@ laptop, keep 2 build slots or fewer and close Android Studio. Details: [`docs/cl
   the host's `Generated with` line, and a `Co-Authored-By` trailer on Claude Code).
 - Before/after evidence in `.ai/workflow/<TICKET>/media/`, with the PR template's Before/After table
   filled in. Nothing is uploaded: drag the files into the PR.
-- A log in `.ai/workflow/<TICKET>/stage-log.md`, with time and tokens per stage in `stage-metrics.json`.
+- A log in `.ai/workflow/<TICKET>/stage-log.md`, with time and tokens per stage in `stage-metrics.json`, and what the run cost (US$ and tokens per stage, orchestrator included) under its `cost` once the run ends.
 
 Everything under `.ai/workflow/` stays on your machine and is git-ignored.
 
@@ -376,7 +376,7 @@ Each run of the three workflows leaves one record on your machine when it ends (
 PR merged or closed, a review posted, a triage posted or done): `~/.cache/android-workflow/retro/runs/`.
 A record holds counts and fixed categories only: the fix rounds, the device verdicts, the questions the
 workflow asked you, the changes human reviewers asked for after our Reviewer approved, the CI failures
-that were ours, the stages' attempts, time and tokens, and the kit commit. It never holds the ticket, a
+that were ours, the stages' attempts, time and tokens, what each stage and the orchestrator cost (US$ and tokens, read from the hosts' transcripts), and the kit commit. It never holds the ticket, a
 path, class or name of the app, a person, a log, a capture or code; the app is a salted hash. Agents and
 you can add short notes (`CLI retro note`), which are scrubbed of secrets, personal data, links, ticket
 keys, paths, code names and the app's own names before they are kept, and refused if anything is left.
