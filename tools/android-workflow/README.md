@@ -61,7 +61,7 @@ How the workflow runs (stages, agents, levels, stops) is described in one place 
   the PR, and so are Android lint findings on lines of a touched file that the change did not write
   (`lint_scope: "changed_lines"`, the default; the base is the merge-base with the default branch
   once it was merged in). `"changed_files"` fails every finding in a touched file; `"all"` disables
-  the waiver.
+  the waiver. A step left `not_run` behind a waived task runs again alone, without that task.
   `unverified` lint fails.
 - **Shared build cache.** Every Gradle run the CLI starts in a worktree (gate, base build, device
   build, install) gets `--init-script ~/.cache/android-workflow/shared-build-cache.gradle`: a

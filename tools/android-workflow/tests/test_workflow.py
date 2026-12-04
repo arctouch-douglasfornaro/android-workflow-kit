@@ -18,6 +18,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+from unittest import mock
 import unittest
 from pathlib import Path
 
@@ -928,6 +929,35 @@ class SetupTests(unittest.TestCase):
         self.assertIn("./gradlew :core:domain:test", commands)
         self.assertIn("./gradlew :app:compileDebugKotlin", commands)
         self.assertFalse(any(":core:domain:lintDebug" in command for command in commands))
+
+    def test_step_blocked_by_a_waived_lint_failure_runs_again_without_it(self) -> None:
+        from android_workflow import cli
+
+        lib, app = "./gradlew :lib:lintDebug", "./gradlew :app:lintDebug"
+        calls: list[tuple[list[str], list[str] | None]] = []
+
+        def batch(program, commands, root, timeout, log_path, exclude=None):
+            calls.append((list(commands), exclude))
+            if exclude is None:
+                return [{"command": lib, "outcome": "failed", "failed_tasks": [":lib:lintDebug"]},
+                        {"command": app, "outcome": "not_run"}], []
+            return [{"command": app, "outcome": "passed"}], []
+
+        def waive(target, config, steps):
+            for step in steps:
+                if step["outcome"] == "failed":
+                    step["outcome"] = "waived"
+            return []
+
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.object(cli, "run_gradle_batch", side_effect=batch), \
+                mock.patch.object(cli, "apply_lint_scope", side_effect=waive), \
+                mock.patch.object(cli, "untracked_baselines", return_value=set()), \
+                mock.patch.object(cli, "settle_lint_baselines", return_value=[]):
+            steps, _ = cli.run_gate_unit(Path(folder), {"execution": {"command_timeout_seconds": 60}},
+                                         [lib, app], Path(folder) / "gate.log", {})
+        self.assertEqual([step["outcome"] for step in steps], ["waived", "passed"])
+        self.assertEqual(calls[1], ([app], [":lib:lintDebug"]))
 
     def test_android_test_modules_compile_their_own_variant_and_skip_tests_and_lint(self) -> None:
         from android_workflow.cli import gate_commands

@@ -1891,6 +1891,7 @@ def run_gradle_batch(
     root: Path,
     timeout: int,
     log_path: Path,
+    exclude: list[str] | None = None,
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """Run every task in one `--continue` build and give each original command its own outcome.
 
@@ -1932,6 +1933,8 @@ def run_gradle_batch(
             encoding="utf-8",
         )
         batch_args.extend(["--init-script", str(tests_init)])
+    for task in exclude or []:
+        batch_args.extend(["-x", task])
     batch = shlex.join([*batch_args, "--continue", "--console=plain"])
     try:
         result = execute_command(batch, root, timeout * len(commands), full_output=True)
@@ -2277,6 +2280,18 @@ def run_gate_unit(
         steps, lines = run_gradle_batch(invocation[0], unit, target, timeout, log_path)
     warnings.extend(settle_lint_baselines(target, steps, lines, before))
     warnings.extend(apply_lint_scope(target, config, steps))
+    waived_tasks = [task for step in steps if step["outcome"] == "waived" for task in step.get("failed_tasks") or []]
+    blocked = [step["command"] for step in steps if step["outcome"] == "not_run"]
+    if waived_tasks and blocked and not any(step["outcome"] == "failed" for step in steps):
+        # A task that depends on a waived one (app lint checking its libraries) never ran: run it alone
+        # without the waived task, so a pre-existing failure outside the change never blocks the gate.
+        rerun_log = log_path.with_name(f"{log_path.stem}-after-waiver{log_path.suffix}")
+        rerun, rerun_lines = run_gradle_batch(invocation[0], blocked, target, timeout, rerun_log, exclude=waived_tasks)
+        warnings.extend(settle_lint_baselines(target, rerun, rerun_lines, before))
+        warnings.extend(apply_lint_scope(target, config, rerun))
+        by_command = {step["command"]: step for step in rerun}
+        steps = [by_command.get(step["command"], step) if step["outcome"] == "not_run" else step for step in steps]
+        warnings.append(f"re-ran {len(blocked)} step(s) blocked by a waived task, without {', '.join(waived_tasks)}")
     for step in steps:
         diagnostics = step.pop("_diagnostics", None)
         step.pop("_findings", None)

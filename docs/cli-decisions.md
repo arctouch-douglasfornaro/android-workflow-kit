@@ -26,7 +26,9 @@ for the touched modules in one build, plus compile and unit tests for modules th
 declaration, a secret scan, and the developer's local review rules on the lines the change adds
 (see Review rules: a `block` rule fails the gate as `G-rules`, a `warn` one is only reported). Lint or format findings only in files the change does not touch,
 and Android lint findings on lines of a touched file that the change did not write, are
-**waived** and disclosed in the PR; never "fix" a waived finding: it widens the diff. Gradle failing
+**waived** and disclosed in the PR; never "fix" a waived finding: it widens the diff. A step `--continue`
+left `not_run` behind a waived task (app lint checking its libraries) runs again alone with that task
+excluded (`-x`), so a failure outside the change never hides the lint of the change. Gradle failing
 by itself (a lock timeout, a daemon that died or ran out of memory, "Could not create service") is
 retried once and never a fix round; still failing, `next` asks the developer. The gate and the
 device APK build never build in the same checkout at once.
