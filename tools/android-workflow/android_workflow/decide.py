@@ -721,6 +721,8 @@ def _decide(target: Path, agent_dir: Path, no_device: bool, no_watch: bool = Fal
                                + _critical_note(spec, target), question=PARTIAL_QUESTION, options=_partial_options(again=False))
             return _draft(f"the device check is blocked: {stop}; see device-report.md", state)
         serial, waiting, reason = _device_for(target, agent_dir, record)
+        if waiting is not None and waiting.get("next") == "ask_user":
+            return waiting  # create an AVD that renders frames on the GPU? (`_avd_offer`)
         if waiting is not None:
             renders = render.route(target, spec, {**state, "render": {**(state.get("render") or {}), "prefer": "render"}})
             bounded = _bounded_wait(target, agent_dir, waiting, renders["mode"] == "render", record)
@@ -898,6 +900,8 @@ def _device_before(target: Path, agent_dir: Path, spec: dict[str, Any], state: d
     if build.get("status") != "passed":
         return _skip_before(target, f"no base APK (prebuild {build.get('status')})", record)
     serial, waiting, reason = _device_for(target, agent_dir, record)
+    if waiting is not None and waiting.get("next") == "ask_user":
+        return waiting  # create an AVD that renders frames on the GPU? (`_avd_offer`)
     if waiting is not None:
         # Booting for this run: wait for it (bounded). Every device busy: the late `before` (after the `after`) covers it.
         if not waiting["why"].startswith(BOOTING) or _waited_too_long(target, agent_dir):
@@ -1109,6 +1113,9 @@ def _device_for(target: Path, agent_dir: Path, record: bool) -> tuple[str | None
                                           "skip": f'CLI finish --target TARGET --skip-device "{failed.get("reason")}"'}), ""
     state = current.get("status")
     if state in {"ready", "connected"}:
+        offer = _avd_offer(target, agent_dir, current, record)
+        if offer:
+            return None, offer, ""
         if record:
             _remember_device(agent_dir, current)
         return str(current["serial"]), None, ""
@@ -1128,6 +1135,31 @@ def _device_for(target: Path, agent_dir: Path, record: bool) -> tuple[str | None
         return None, _answer("ask_user", "a phone waits for its USB-debugging prompt",
                              question="accept USB debugging on the phone", then="CLI next --target TARGET"), ""
     return None, None, str(current.get("reason") or state or "no device")
+
+
+def _avd_offer(target: Path, agent_dir: Path, current: dict[str, Any], record: bool) -> dict[str, Any] | None:
+    """A performance ticket on a device whose frames count for nothing, and no AVD on the machine fits:
+    the one question this flow asks, since a yes downloads and creates an AVD on the developer's machine.
+    Default no (measure without frame numbers); the workflow never creates it without a yes, and a no (or
+    `autonomy.questions = default`) is kept so it is never asked again in this run."""
+    from android_workflow.emulator import decline_new_avd, run_need
+
+    offer = (current.get("fit") or {}).get("create_avd")
+    if not offer or (run_need(agent_dir) or {}).get("new_avd") == "declined":
+        return None
+    if autonomy.get(target, "questions") == "default":
+        if record:
+            decline_new_avd(agent_dir)
+        return None
+    commands = " && ".join(offer.get("commands") or [])
+    return _answer("ask_user", f"no device renders frames on the GPU for this performance ticket: {current['fit'].get('reason')}",
+                   question=f"Create the AVD {offer.get('name')} ({offer.get('system_image')}, GPU on) so frame "
+                            "times can be measured? It downloads a system image of several GB. Default: no, "
+                            "measure without frame numbers.",
+                   default="no", create_avd=offer,
+                   options={"no": "CLI emulator --target TARGET --new-avd no, then CLI next --target TARGET (also "
+                                  "when the developer does not answer)",
+                            "yes": f"only on the developer's explicit yes: {commands}; then CLI next --target TARGET"})
 
 
 DEVICE_FILE = "device.json"
@@ -1253,7 +1285,7 @@ def _late_before(target: Path, agent_dir: Path, spec: dict[str, Any], state: dic
         return _answer("wait_prebuild", "no base APK yet: build the base for the late before capture",
                        command="CLI prebuild --target TARGET --force --wait", then="CLI next --target TARGET")
     serial, waiting, reason = _device_for(target, agent_dir, record)
-    if waiting is not None and waiting["why"].startswith(BOOTING):
+    if waiting is not None and (waiting["why"].startswith(BOOTING) or waiting.get("next") == "ask_user"):
         return waiting
     if not serial:
         if record:

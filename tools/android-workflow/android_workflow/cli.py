@@ -4659,6 +4659,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="block until a ready device no other run is using is free for this run (starts one more "
              "emulator first when device.max_emulators > 1)",
     )
+    emulator_parser.add_argument("--for", dest="need", choices=["perf"],
+                                 help="with --wait-free: a performance measurement (a GPU-rendering device first)")
+    emulator_parser.add_argument("--min-api", dest="min_api", type=int,
+                                 help="with --wait-free: the API the measurement needs (e.g. a benchmark module's minSdk)")
+    emulator_parser.add_argument("--new-avd", dest="new_avd", choices=["yes", "no"],
+                                 help="the developer's answer to next's offer to create an AVD for frame metrics "
+                                      "(no: measure without frame numbers; the CLI never creates one)")
     emulator_parser.add_argument("--avd", help="AVD to start (default: the first free AVD in device.avd order, then phones before tablets)")
     emulator_parser.add_argument("--headless", action="store_true", help="start without a window")
     emulator_parser.add_argument("--timeout", type=float, help="seconds --wait waits for the boot (default 300)")

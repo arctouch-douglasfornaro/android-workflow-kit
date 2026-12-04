@@ -1370,13 +1370,17 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
 
         result["library"] = remember(target)  # the next ticket on this screen copies these flows
     if trace and perf_runs:
-        from android_workflow.perf import cold_starts, device_kind
+        from android_workflow.emulator import fit_note
+        from android_workflow.perf import cold_starts, device_kind, device_renderer
 
         result["cold_start"] = cold_starts(serial, app, perf_runs)
-        result["perf_device"] = {"serial": serial, "kind": device_kind(serial),
-                                 "note": "an emulator renders in software: compare base and new build on it, "
-                                         "never with numbers from another device"
-                                 if device_kind(serial) == "emulator" else "physical device"}
+        drawn = device_renderer(serial, _adb(target))  # software: its frame times never compare
+        note = fit_note(agent_dir) if drawn.get("renderer") == "software" else None
+        result["perf_device"] = {"serial": serial, "kind": device_kind(serial), "renderer": drawn.get("renderer"),
+                                 "renderer_why": drawn.get("why"), "api": drawn.get("api"),
+                                 **({"frames_note": note} if note else {}),
+                                 "note": "an emulator: compare base and new build on it, never with numbers from "
+                                         "another device" if device_kind(serial) == "emulator" else "physical device"}
     result_file.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     if trace:
         _compose_comparison(agent_dir)
@@ -1426,11 +1430,16 @@ def _compose_comparison(agent_dir: Path) -> dict[str, Any] | None:
         found["_cold_start"] = starts
     if not found and not problems:
         return None
+    from android_workflow.perf import frame_problem
+
     after.pop("compose_vs_before", None)
     after.pop("perf_no_base", None)
+    after.pop("perf_no_frames", None)
     after["perf_vs_before"] = found
     if problems:
         after["perf_no_base"] = problems
+    if frame_problem(before, after):  # kept in perf_vs_before for the record; `perf report` leaves them out
+        after["perf_no_frames"] = frame_problem(before, after)
     after_path.write_text(json.dumps(after, indent=2) + "\n", encoding="utf-8")
     return found
 

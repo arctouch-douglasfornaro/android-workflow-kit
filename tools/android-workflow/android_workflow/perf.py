@@ -452,8 +452,10 @@ def _percentile(values: list[float], fraction: float) -> float:
 def framestats(text: str) -> dict[str, Any] | None:
     """`dumpsys gfxinfo <pkg> framestats`: every normal frame (Flags 0) of every window, with its total time
     (intended vsync to completed), the UI thread's share (input to sync queued) and the RenderThread's
-    (sync start to completed). Returns frames, janky (over one 60 Hz frame), p50/p90/p99 and medians."""
+    (sync start to completed). Returns frames, janky (past the frame's deadline on API 31+, else over one 60 Hz
+    frame), p50/p90/p99 and medians."""
     totals: list[float] = []
+    late: list[bool] = []
     ui: list[float] = []
     render: list[float] = []
     header: list[str] | None = None
@@ -479,12 +481,15 @@ def framestats(text: str) -> dict[str, Any] | None:
         if total <= 0 or total > 10_000:
             continue
         totals.append(total)
+        # API 31+ gives each frame its deadline (two vsyncs in a pipelined renderer): late past it, as
+        # gfxinfo's own "Janky frames" counts; an older format: over one 60 Hz frame.
+        deadline = int(row["FrameDeadline"]) if str(row.get("FrameDeadline", "")).isdigit() else 0
+        late.append(ns["FrameCompleted"] > deadline if deadline > ns["IntendedVsync"] else total > FRAME_BUDGET_MS)
         ui.append(max(ns["SyncQueued"] - ns["HandleInputStart"], 0) / 1e6)
         render.append(max(ns["FrameCompleted"] - ns["SyncStart"], 0) / 1e6)
     if not totals:
         return None
-    return {"frames": len(totals), "janky": sum(1 for value in totals if value > FRAME_BUDGET_MS),
-            "janky_percent": round(100.0 * sum(1 for value in totals if value > FRAME_BUDGET_MS) / len(totals), 1),
+    return {"frames": len(totals), "janky": sum(late), "janky_percent": round(100.0 * sum(late) / len(totals), 1),
             "p50_ms": _percentile(totals, 0.5), "p90_ms": _percentile(totals, 0.9), "p99_ms": _percentile(totals, 0.99),
             "ui_thread_ms": _percentile(ui, 0.5), "render_thread_ms": _percentile(render, 0.5)}
 
@@ -597,6 +602,103 @@ def device_kind(serial: str) -> str:
     return "emulator" if serial.startswith("emulator-") else "physical"
 
 
+# --- software or GPU rendering --------------------------------------------------------------------
+# An emulator draws either on the host's GPU or in software (SwiftShader, on the host or in the guest).
+# Frame times in software say nothing about the app: the same flow gave 23.8% janky frames on one run and
+# 0% on the next. The signals, most direct first:
+# * SurfaceFlinger's `GLES:` line names the GL renderer the guest draws with ("... Translator (Apple M4
+#   Pro)" or "(ANGLE (... Vulkan ...))" on a GPU, "... (Google SwiftShader)" in software);
+# * getprop: `ro.hardware.egl=swiftshader` (the guest renders itself), `ro.kernel.qemu.gles` /
+#   `qemu.gles` / `ro.boot.qemu.gles` = 0 (no GL pipe to the host);
+# * the AVD's config.ini: `hw.gpu.enabled=no`, or `hw.gpu.mode` swiftshader*/guest (`auto` and `host`
+#   leave it to the host: `auto` picks the host GPU when it can).
+# `ro.hardware.egl=emulation` and `debug.hwui.renderer=skiagl` only say the guest forwards GL to the host,
+# never which renderer the host uses. A device that is no emulator draws on its own GPU.
+SOFTWARE_GL = re.compile(r"swiftshader|llvmpipe|softpipe|lavapipe|software render", re.I)
+SOFTWARE_GPU_MODES = frozenset({"swiftshader_indirect", "swiftshader", "swangle_indirect", "swangle", "guest", "off"})
+PROP = re.compile(r"^\[([^\]]+)\]:\s*\[(.*)\]\s*$")
+
+
+def parse_props(text: str) -> dict[str, str]:
+    """`adb shell getprop` (`[key]: [value]` lines) as key → value."""
+    return {found.group(1): found.group(2) for line in text.splitlines() if (found := PROP.match(line.strip()))}
+
+
+def gles_line(surfaceflinger: str) -> str:
+    """The `GLES:` line of `dumpsys SurfaceFlinger` (vendor, renderer, version), or ''."""
+    return next((line.strip() for line in surfaceflinger.splitlines() if line.strip().startswith("GLES:")), "")
+
+
+def renderer_from(props: dict[str, str], gles: str = "", avd_config: dict[str, str] | None = None,
+                  gpu_flag: str | None = None) -> dict[str, Any]:
+    """`{"renderer": "gpu" | "software" | "unknown", "why": ...}` from what the device says (getprop and the
+    SurfaceFlinger `GLES:` line), else the emulator's `-gpu` flag and the AVD's config.ini."""
+    if gles:
+        if SOFTWARE_GL.search(gles):
+            return {"renderer": "software", "why": f"SurfaceFlinger {gles[:160]}"}
+        return {"renderer": "gpu", "why": f"SurfaceFlinger {gles[:160]}"}
+    if props.get("ro.hardware.egl", "").lower().startswith("swiftshader"):
+        return {"renderer": "software", "why": f"ro.hardware.egl={props['ro.hardware.egl']}"}
+    for key in ("ro.kernel.qemu.gles", "qemu.gles", "ro.boot.qemu.gles"):
+        if props.get(key) == "0":
+            return {"renderer": "software", "why": f"{key}=0 (no GL pipe to the host)"}
+    if gpu_flag:
+        mode = gpu_flag.lower()
+        return {"renderer": "software" if mode in SOFTWARE_GPU_MODES else "gpu" if mode in {"host", "angle_indirect"}
+                else "unknown", "why": f"emulator -gpu {gpu_flag}"}
+    config = avd_config or {}
+    if config.get("hw.gpu.enabled", "").lower() in {"no", "false"}:
+        return {"renderer": "software", "why": "config.ini hw.gpu.enabled=no"}
+    mode = config.get("hw.gpu.mode", "").lower()
+    if mode in SOFTWARE_GPU_MODES:
+        return {"renderer": "software", "why": f"config.ini hw.gpu.mode={mode}"}
+    if mode == "host":
+        return {"renderer": "gpu", "why": "config.ini hw.gpu.mode=host"}
+    if props and "1" not in (props.get("ro.kernel.qemu"), props.get("ro.boot.qemu")):
+        return {"renderer": "gpu", "why": "a physical device"}
+    return {"renderer": "unknown", "why": f"config.ini hw.gpu.mode={mode}" if mode else "nothing says"}
+
+
+def device_renderer(serial: str, adb: str | None = None) -> dict[str, Any]:
+    """What `serial` renders with and its API level, read from the device (getprop and the SurfaceFlinger
+    `GLES:` line; for an emulator, its AVD's config.ini when the device says nothing). Read-only."""
+    adb = adb or _adb()
+
+    def shell(*args: str) -> str:
+        try:
+            return subprocess.run([adb, "-s", serial, *args], capture_output=True, text=True, timeout=30,
+                                  check=False).stdout
+        except (OSError, subprocess.SubprocessError):
+            return ""
+
+    props = parse_props(shell("shell", "getprop"))
+    gles = gles_line(shell("shell", "dumpsys", "SurfaceFlinger"))
+    config: dict[str, str] = {}
+    avd = props.get("ro.boot.qemu.avd_name") or props.get("ro.kernel.qemu.avd_name")
+    if not gles and avd:
+        from android_workflow.emulator import _avd_config
+
+        config = _avd_config(avd)
+    found = renderer_from(props, gles, config)
+    api = props.get("ro.build.version.sdk", "")
+    return {**found, "api": int(api) if api.isdigit() else None, **({"avd": avd} if avd else {})}
+
+
+def frame_problem(before: dict[str, Any] | None, after: dict[str, Any] | None) -> str | None:
+    """Why a replay pair's frame metrics (p50/p90/p99, jank, UI thread) count for nothing: either build was
+    drawn in software, or the two on different renderers. None when they compare (or nothing says)."""
+    renderers = [((side or {}).get("perf_device") or {}).get("renderer") for side in (before, after)]
+    if "software" in renderers:
+        return "software rendering"
+    if all(item in {"gpu", "software"} for item in renderers) and renderers[0] != renderers[1]:
+        return "base and this change on different renderers"
+    return None
+
+
+def _without_frames(metrics: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in metrics.items() if not key.startswith("frame_")}
+
+
 # --- regressions and the report ----------------------------------------------------------------------
 
 # A metric regresses when the new build's median is worse by BOTH the percent and the absolute amount:
@@ -688,13 +790,23 @@ def _other_device(before: Any, after: Any) -> bool:
 def _valid_comparison(agent_dir: Path, after: dict[str, Any]) -> tuple[dict[str, Any], dict[str, str]]:
     """`perf_vs_before` without the flows whose base is not valid (`base_problems`), and those reasons."""
     problems = dict(after.get("perf_no_base") or {})
+    before = _read_before(agent_dir)
     try:
-        problems.update(base_problems(json.loads((agent_dir / "replay-before.json").read_text(encoding="utf-8")),
-                                      after))
-    except (OSError, ValueError, AttributeError):
+        problems.update(base_problems(before, after))
+    except AttributeError:
         pass
     comparison = {flow: value for flow, value in (after.get("perf_vs_before") or {}).items() if flow not in problems}
+    if frame_problem(before, after):  # software rendering: frame times never compare nor regress
+        comparison = {flow: _without_frames(value or {}) for flow, value in comparison.items()}
     return comparison, problems
+
+
+def _read_before(agent_dir: Path) -> dict[str, Any]:
+    try:
+        value = json.loads((agent_dir / "replay-before.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
 
 
 def _shown(key: str, value: Any) -> str:
@@ -727,12 +839,22 @@ def report(agent_dir: Path, device_config: dict[str, Any] | None = None) -> dict
     if not comparison and not measured and stability.get("status") != "ok":
         return {"status": "none", "reason": "nothing measured: not a performance ticket, or no replay yet"}
     found = regressions(comparison, thresholds(device_config))
+    no_frames = frame_problem(_read_before(agent_dir), after)
+    if no_frames:
+        measured = {flow: {**value, "metrics": _without_frames(value.get("metrics") or {})}
+                    for flow, value in measured.items()}
     lines = ["### Performance", ""]
     device = after.get("perf_device") or {}
     runs = max((int(item.get("runs") or 0) for item in measured.values()), default=0)
+    drawn = {"gpu": "GPU rendering", "software": "software rendering"}.get(str(device.get("renderer")))
+    about = ", ".join(item for item in (drawn, f"API {device['api']}" if device.get("api") else None) if item)
     lines.append(f"Medians of {runs} run(s) per build on {device.get('serial') or 'the device'}"
                  + (" (an emulator: compare base and this change on it only)" if device.get("kind") == "emulator" else "")
-                 + ".")
+                 + (f" ({about})" if about else "") + ".")
+    if no_frames:
+        lines += ["", f"No frames: {no_frames}. Frame time and jank are left out of the comparison; recompositions, "
+                  "screen open, cold start and memory still count."
+                  + (f" {device['frames_note']}" if device.get("frames_note") else "")]
     rows = []
     for flow in sorted(set(comparison) | set(measured)):
         if flow == "_cold_start":

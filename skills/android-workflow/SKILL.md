@@ -232,7 +232,8 @@ CLI cleanup --target T [--all] [--pr N] [--base] [--dry-run]
      missing, empty, the stub or older than the round's `started`; `next` then answers `spawn` with
      `resume` for that agent: resume it to write the file, never write it yourself. `wait_device` starting with `booting`: an
      emulator is starting for this run (`CLI emulator --wait`); otherwise it names the run holding each
-     device and `CLI emulator --wait-free` returns once this run has one. Past `device.wait_max_seconds`
+     device and `CLI emulator --wait-free` returns once this run has one (a performance ticket already gets a
+     GPU device first; one whose measurement needs an API, e.g. a benchmark module's minSdk, adds `--for perf --min-api N`). Past `device.wait_max_seconds`
      (900) of waiting it answers `ask_user` instead (keep waiting / JVM renders / skip the device).
    - `spawn` with `with_agent` (route `both`): spawn both in the same turn: `aw-device` for the AC that
      need a running app and the `with_agent` (`aw-media` mode `render`) for `render_ac`, the states the
@@ -255,7 +256,9 @@ CLI cleanup --target T [--all] [--pr N] [--base] [--dry-run]
      Anomalies), `next` answers `finish` (`--skip-device` / `--accept-partial` with that reason) and you run
      it without asking; the PR opens ready for review and says the device did not verify it.
    - `ask_user`: ask `question` once (batched), then run `then`. With `options` (a PARTIAL device
-     check), offer them as the choices and run the one the developer picks.
+     check), offer them as the choices and run the one the developer picks. With `create_avd` (a performance
+     ticket and no AVD that renders on the GPU): run its `yes` commands only on the developer's explicit yes;
+     a no or no answer → its `no` option (the run measures without frame numbers, never waits); never create an AVD otherwise.
    - `watch` / `done`: step 5 / the Done summary; run `also` (`CLI emulator --stop`: gives the device
      back and closes the emulators the workflow started that no other run is waiting for) first.
 

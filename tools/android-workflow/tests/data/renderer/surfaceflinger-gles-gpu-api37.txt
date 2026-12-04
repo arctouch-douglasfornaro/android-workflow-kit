@@ -1,0 +1,1 @@
+GLES: Google (Google Inc. (Apple)), Android Emulator OpenGL ES Translator (ANGLE (Apple, Vulkan 1.4.363 (Apple M4 Pro (0x00000064)), KosmicKrisp-26.2.99)), OpenGL ES 3.1 (OpenGL ES 3.1.0 (ANGLE 2.1.1 git hash: fbf66f49c7cc))

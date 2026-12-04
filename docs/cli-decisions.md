@@ -351,6 +351,35 @@ on the device.
   Each replay result records its `serial` (a reused one keeps the device it ran on).
 - **Device.** `perf_device` says emulator or physical; emulator numbers compare base and new build on that
   emulator only. A physical device is used only as the run's lease allows (`device.dedicated: false`).
+- **Software or GPU rendering.** `perf_device.renderer` (`gpu`, `software`, `unknown`) is read from the
+  device at measurement time (`perf.device_renderer`, read-only). The deciding signal is SurfaceFlinger's
+  `GLES:` line, which names the host renderer ("Translator (Apple M4 Pro)", "ANGLE (… Vulkan …)", or
+  "SwiftShader"); getprop alone cannot say: on this kit's machine every emulator, API 29 and API 37, showed
+  `ro.hardware.egl=emulation`, `debug.hwui.renderer=skiagl` and `qemu.gles=1` while drawing on the host GPU.
+  getprop decides only when it is explicit (`ro.hardware.egl=swiftshader`, `*.qemu.gles=0`), then the
+  emulator's `-gpu` flag, then config.ini (`hw.gpu.enabled=no`, `hw.gpu.mode` swiftshader*/guest;
+  `auto` is `unknown`: the host decides at boot). Under software rendering, or with base and change on
+  different renderers, the frame metrics (p50/p90/p99, jank, UI thread) leave the comparison and never
+  regress (`perf_no_frames`, "No frames: software rendering" in the table); recompositions, screen open,
+  cold start and memory still count. `unknown` keeps frames: nothing proves they are noise.
+- **Jank on API 31+.** framestats carries each frame's `FrameDeadline` (two vsyncs: the renderer is
+  pipelined), and a frame is janky past it, as gfxinfo's own "Janky frames" counts; the older format keeps
+  "over one 60 Hz frame". Measured on an API 37 emulator on the host GPU, a smooth scroll has p50 17.5 ms:
+  the old rule called 98-100% of its frames janky, gfxinfo said 1.5-2.3%, the deadline rule 0.8-1.7%.
+- **The device a measurement needs.** A performance ticket's device steps ask `claim` for
+  `{"perf": true}` (`emulator.run_need`); `emulator --wait-free --for perf --min-api N` adds an API (a
+  benchmark module's minSdk) and the run keeps it in `RUN/device-need.json`. A free device that fits comes
+  first; none → an AVD whose config.ini fits starts when the pool may grow (`device.max_emulators` is
+  unchanged), and with `--min-api` the run waits for a leased emulator that fits; else the run takes the
+  closest free device and `fit.create_avd` names the AVD to create (system image, GPU flags, the
+  sdkmanager/avdmanager commands), kept in `RUN/device-fit.json` for the report and the PR. A held device
+  that does not fit is given back only while nothing was measured on it (base and change stay on one
+  device). An emulator someone else opened is never restarted with other flags.
+- **Creating an AVD needs the developer's yes.** The CLI never creates an AVD nor downloads an image. With
+  `create_avd`, `next` answers `ask_user` (default no: measure without frame numbers): the one question of
+  this flow, because a yes downloads several GB onto the developer's machine. Only an explicit yes runs the
+  commands; a no, no answer or `autonomy.questions = default` → `emulator --new-avd no`, kept in
+  device-need.json so the run never asks again and never blocks on it.
 - **No escalation for measurement.** A performance ticket never asks the developer for a physical device,
   Layout Inspector counts or a remote flag toggle: frame timing runs on the leased emulator (this replay,
   plus a Macrobenchmark scenario when the project has a Macrobenchmark module, with the `EMULATOR` error

@@ -190,6 +190,16 @@ class MeasureTests(unittest.TestCase):
         self.assertGreater(stats["render_thread_ms"], 0)
         self.assertIsNone(perf.framestats("no frames"))
 
+    def test_api_31_plus_counts_jank_against_each_frames_deadline(self) -> None:
+        # A real scroll on an API 37 emulator on the host GPU: a frame completes ~17 ms after its vsync (the
+        # renderer is pipelined), inside its 33 ms deadline; gfxinfo itself says "Janky frames: 2 (1.52%)".
+        text = (DATA / "framestats-api37.txt").read_text()
+        self.assertIn("Janky frames: 2", text)
+        stats = perf.framestats(text)
+        self.assertGreater(stats["p50_ms"], perf.FRAME_BUDGET_MS)  # over one 60 Hz frame, yet not janky
+        self.assertLessEqual(stats["janky"], 2)
+        self.assertLess(stats["janky_percent"], 5)
+
     def test_memory_from_any_meminfo_shape(self) -> None:
         self.assertEqual(perf.memory_pss_kb("App Summary\n               TOTAL:    57081      TOTAL SWAP (KB):        0\n"), 57081)
         self.assertEqual(perf.memory_pss_kb("           TOTAL PSS:    61234            TOTAL RSS:   90000\n"), 61234)
@@ -296,6 +306,97 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual(perf.base_problems(before, after), {"open.yaml": "base from another device",
                                                               "_cold_start": "base from another device"})
         self.assertEqual(perf.base_problems({**before, "serial": "phone-1"}, after), {})
+
+
+RENDERER = DATA / "renderer"
+
+
+def _config(name: str) -> dict:
+    lines = (RENDERER / name).read_text().splitlines()
+    return {key: value for key, _, value in (line.partition("=") for line in lines) if _}
+
+
+class RendererTests(unittest.TestCase):
+    """Software or GPU rendering, from real getprop / SurfaceFlinger / config.ini outputs of an API 29 and
+    an API 37 emulator (host GPU); the software samples are synthetic (no software AVD to capture from)."""
+
+    def test_real_emulators_on_the_host_gpu_are_gpu(self) -> None:
+        for api in ("29", "37"):
+            props = perf.parse_props((RENDERER / f"getprop-emulator-gpu-api{api}.txt").read_text())
+            gles = perf.gles_line((RENDERER / f"surfaceflinger-gles-gpu-api{api}.txt").read_text())
+            found = perf.renderer_from(props, gles)
+            self.assertEqual(found["renderer"], "gpu", api)
+            self.assertIn("Apple", found["why"])
+            self.assertEqual(props["ro.build.version.sdk"], api)
+            self.assertEqual(props["ro.hardware.egl"], "emulation")  # says nothing about the host's renderer
+
+    def test_swiftshader_in_the_gles_line_is_software(self) -> None:
+        gles = perf.gles_line("junk\n" + (RENDERER / "surfaceflinger-gles-synthetic-software.txt").read_text())
+        props = perf.parse_props((RENDERER / "getprop-emulator-gpu-api29.txt").read_text())
+        self.assertEqual(perf.renderer_from(props, gles)["renderer"], "software")
+
+    def test_getprop_alone_and_the_config_when_the_device_says_nothing(self) -> None:
+        self.assertEqual(perf.renderer_from({"ro.hardware.egl": "swiftshader"})["renderer"], "software")
+        self.assertEqual(perf.renderer_from({"ro.kernel.qemu": "1", "ro.kernel.qemu.gles": "0"})["renderer"], "software")
+        emulator_props = {"ro.kernel.qemu": "1", "ro.hardware.egl": "emulation"}
+        self.assertEqual(perf.renderer_from(emulator_props, "", _config("config-gpu-auto-api29.ini"))["renderer"], "unknown")
+        self.assertEqual(perf.renderer_from(emulator_props, "", _config("config-synthetic-software-api29.ini"))["renderer"],
+                         "software")
+        self.assertEqual(perf.renderer_from({}, "", {"hw.gpu.enabled": "no"})["renderer"], "software")
+        self.assertEqual(perf.renderer_from({}, "", {"hw.gpu.mode": "host"})["renderer"], "gpu")
+        self.assertEqual(perf.renderer_from({"ro.hardware": "qcom"})["renderer"], "gpu")  # a phone
+
+    def test_device_renderer_reads_getprop_and_surfaceflinger(self) -> None:
+        outputs = {"getprop": (RENDERER / "getprop-emulator-gpu-api37.txt").read_text(),
+                   "SurfaceFlinger": "Display 0\n" + (RENDERER / "surfaceflinger-gles-gpu-api37.txt").read_text()}
+
+        def run(command, **_):
+            return mock.Mock(stdout=outputs[command[-1]])
+
+        with mock.patch.object(perf.subprocess, "run", side_effect=run):
+            found = perf.device_renderer("emulator-5554", "adb")
+        self.assertEqual((found["renderer"], found["api"], found["avd"]), ("gpu", 37, "Phone_API_37"))
+
+
+class SoftwareFramesTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.dir = Path(tempfile.mkdtemp(prefix="aw-soft-")) / "run"
+        self.dir.mkdir()
+
+    def write(self, before: str, after: str) -> None:
+        frames = {"frame_frames": {"before": 300, "after": 300},
+                  "frame_janky_percent": {"before": 0.0, "after": 23.8, "change_percent": None},
+                  "frame_p90_ms": {"before": 10.0, "after": 40.0, "change_percent": 300.0}}
+        compose = {"recompositions": {"before": 10, "after": 40, "change_percent": 300.0}}
+        flows = [{"flow": "scroll.yaml", "serial": "emulator-5554", "status": "passed",
+                  "perf": {"runs": 5, "metrics": {"recompositions": {"median": 40}}}}]
+        device = lambda renderer: {"serial": "emulator-5554", "kind": "emulator", "renderer": renderer, "api": 29}
+        (self.dir / "replay-before.json").write_text(json.dumps({"serial": "emulator-5554", "flows": flows,
+                                                                  "perf_device": device(before)}))
+        (self.dir / "replay.json").write_text(json.dumps({"serial": "emulator-5554", "flows": flows,
+                                                           "perf_vs_before": {"scroll.yaml": {**frames, **compose}},
+                                                           "perf_device": device(after)}))
+
+    def test_software_rendering_drops_frames_but_keeps_recompositions(self) -> None:
+        self.write("software", "software")
+        result = perf.report(self.dir, {})
+        self.assertEqual([r["metric"] for r in result["regressions"]], ["recompositions"])
+        self.assertIn("No frames: software rendering", result["markdown"])
+        self.assertNotIn("Janky frames", result["markdown"])
+        self.assertIn("| scroll | Recompositions | 10 | 40 ⚠️ | +300% |", result["markdown"])
+        self.assertEqual([r["metric"] for r in perf.device_regressions(self.dir)], ["recompositions"])
+
+    def test_different_renderers_never_compare_frames(self) -> None:
+        self.write("gpu", "software")
+        self.assertIn("No frames: software rendering", perf.report(self.dir, {})["markdown"])
+        self.assertIsNone(perf.frame_problem({"perf_device": {"renderer": "gpu"}}, {"perf_device": {"renderer": "unknown"}}))
+
+    def test_gpu_on_both_sides_compares_frames(self) -> None:
+        self.write("gpu", "gpu")
+        result = perf.report(self.dir, {})
+        self.assertNotIn("No frames", result["markdown"])
+        self.assertIn("frame_janky_percent", [r["metric"] for r in result["regressions"]])
+        self.assertIn("GPU rendering, API 29", result["markdown"])
 
 
 if __name__ == "__main__":
