@@ -137,6 +137,18 @@ names the interaction a flow repeats (scroll the list to its end, type a query, 
 what must improve or not get worse against the base build: recompositions, frame p90/p99 or janky
 frames, screen open, cold start or memory. Proof `device`, capture `video`; never a fixed number of ms
 measured on an emulator (the CLI compares base and change on the same device, medians of several runs).
+An agent measures all of it; never ask the developer for a device, a tool or a flag toggle to measure:
+- **Frame timing:** a physical device is used when connected; none is never a blocker or a question.
+  On an emulator the CLI's replay measures it, and when the project has a Macrobenchmark module the plan
+  adds a scenario for the interaction run with
+  `-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR`, 5+ iterations,
+  base then change on the same machine, compared only relatively and labeled indicative in the PR.
+- **Recompositions:** a JVM or Robolectric Compose test that counts compositions of the composables
+  under test, run on base and change (never Layout Inspector). **Stability:** the Compose compiler
+  reports diffed base vs change (`CLI perf stability`, run by the Reviewer).
+- **Flags:** a remote flag the measured build needs on comes from the app's debug-only override (grep
+  the debug source set, debug menu or launch extras for it); plan to make it available to the benchmark
+  build type (source set or fallback), never hardcode it in production code. None exists → ask.
 Put under Verification: AC table (AC → proof: unit | render | interaction | device | both → capture: video | still | events | none), `device_required`,
 `visual`, navigation recipe, affected modules, and a `Parallel work` line (`single` or the parts
 with their files). ≤80 lines.

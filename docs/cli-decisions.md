@@ -349,6 +349,13 @@ on the device.
   Each replay result records its `serial` (a reused one keeps the device it ran on).
 - **Device.** `perf_device` says emulator or physical; emulator numbers compare base and new build on that
   emulator only. A physical device is used only as the run's lease allows (`device.dedicated: false`).
+- **No escalation for measurement.** A performance ticket never asks the developer for a physical device,
+  Layout Inspector counts or a remote flag toggle: frame timing runs on the leased emulator (this replay,
+  plus a Macrobenchmark scenario when the project has a Macrobenchmark module, with the `EMULATOR` error
+  suppressed, base then change on the same machine, labeled indicative); recomposition counts come from
+  JVM/Robolectric Compose tests run on base and change; stability from `perf stability`; a flag the
+  measured build needs comes from the app's debug-only override made available to the benchmark build
+  type (none in the project → the Planner asks). These are agent instructions.
 
 ## android-workflow: Android skills
 

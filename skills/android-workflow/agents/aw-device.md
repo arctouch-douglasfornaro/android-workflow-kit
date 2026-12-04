@@ -177,7 +177,8 @@ the setting only when an AC is about what happens when it changes at runtime.
    in prose: the PR and the developer read the table); each regression it lists goes under Anomalies (the CLI already turns
    such a PASS into a PARTIAL). Judge performance only from those medians, base against this change on
    the same device, never from one run, a feeling while driving, or another device's numbers; on an
-   emulator, say they compare the two builds on that emulator only. The flows of a performance AC repeat
+   emulator, say they compare the two builds on that emulator only and are indicative. A missing physical
+   device never blocks or makes it PARTIAL: the emulator's relative comparison is the measurement. The flows of a performance AC repeat
    the interaction it is about (the scroll, the typing, the screen it opens), long enough to be measured.
 5. **Evidence** for hand-driven captures, same `--name` in both phases:
    `CLI evidence capture --target TARGET --phase <mode> --name <surface>` (still), or record inside a

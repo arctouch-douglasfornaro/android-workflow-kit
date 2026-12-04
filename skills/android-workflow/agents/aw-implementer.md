@@ -52,6 +52,14 @@ conflict) when resumed.
    of that order, a filter test includes an item that must be dropped. Prove it once: undo the new
    line(s), run the test class, see it fail, restore, and say so in the notes. `full` level: also cover the risky branches the change touches (null/empty/error,
    cancellation, rotation or process death, retries, migrations).
+   A performance ticket (`RUN/skills.json` lists a performance skill): before editing production code,
+   write what the plan names to measure and run it on the unchanged code, then again after the change:
+   a JVM or Robolectric Compose test that counts compositions of the composables under test (never
+   Layout Inspector), and a Macrobenchmark scenario when the plan names one. Run its Gradle task on the
+   serial that `CLI emulator --target TARGET --wait-free` leases to this run, with the plan's iterations
+   and, on an emulator, `-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR`. A flag the measured build needs on comes from the app's
+   debug-only override made available to the benchmark build type, never hardcoded in production code.
+   Both numbers go under a `Performance` line in the notes, base → change, emulator ones marked indicative.
    Express level with a look-only change (a color, text, size, icon: resources, theme tokens or a
    modifier value, no logic): no new test; the render or the device capture proves it.
    Do not delete/weaken tests, suppress lint, swallow exceptions, or invent a rule.
@@ -95,7 +103,7 @@ Changed files (every path you created, edited or deleted, one per line: the host
 ## Never
 
 Commit, push, touch `.ai/workflow/` except the notes, reset or restore user files, run
-`connected*AndroidTest`, or paste Gradle logs. Never write outside `TARGET`: the workflow toolkit
+`connected*AndroidTest` (except the plan's Macrobenchmark task on a performance ticket), or paste Gradle logs. Never write outside `TARGET`: the workflow toolkit
 (`~/.ai`, where the toolkit lives) and other worktrees are off limits. When the gate
 itself is wrong (a finding misclassified, a waiver missed), return `TOOLKIT_DEFECT: <what>` and stop.
 Never add a coverage-ignore annotation or exclusion (e.g. `@IgnoreCodeCoverage`, a Kover/Jacoco

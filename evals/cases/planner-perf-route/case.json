@@ -1,0 +1,185 @@
+{
+  "id": "planner-perf-route",
+  "about": "aw-planner on a Compose performance + refactor ticket behind a remote flag, with a Macrobenchmark module (cold start only) and no physical device: must plan frame timing on the emulator (Macrobenchmark, EMULATOR error suppressed, base vs change, relative), recomposition counts from JVM/Robolectric compose tests run on base and change, stability from the Compose compiler reports, and the app's debug-only flag override made available to the benchmark build; never asks the developer for a physical device, Layout Inspector counts or to toggle the remote flag",
+  "agent": "aw-planner",
+  "tier": "strong",
+  "fixture": "notes-app",
+  "prepare": [
+    {
+      "do": "overrides",
+      "set": {
+        "device": {
+          "app_module": ":app",
+          "application_id": "com.notes.app.debug",
+          "launch_activity": ".MainActivity"
+        }
+      }
+    },
+    {
+      "do": "accept_profile"
+    },
+    {
+      "do": "copy",
+      "from": "feature-map.md",
+      "to": ".ai/feature-map.md"
+    },
+    {
+      "do": "copy",
+      "from": "NotesFlags.kt",
+      "to": "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesFlags.kt"
+    },
+    {
+      "do": "copy",
+      "from": "DebugFlagOverrides.kt",
+      "to": "app/src/debug/kotlin/com/notes/app/DebugFlagOverrides.kt"
+    },
+    {
+      "do": "copy",
+      "from": "settings.gradle.kts",
+      "to": "settings.gradle.kts"
+    },
+    {
+      "do": "copy",
+      "from": "benchmark.gradle.kts",
+      "to": "benchmark/build.gradle.kts"
+    },
+    {
+      "do": "copy",
+      "from": "NotesStartupBenchmark.kt",
+      "to": "benchmark/src/main/kotlin/com/notes/benchmark/NotesStartupBenchmark.kt"
+    },
+    {
+      "do": "commit",
+      "message": "Remote flags with a debug-only override; a Macrobenchmark module"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "start",
+        "--target",
+        "{TARGET}",
+        "--id",
+        "NOTES-44",
+        "--title",
+        "Notes list janks while typing a search; refactor the list"
+      ],
+      "as": "START_JSON"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "next",
+        "--target",
+        "{TARGET}",
+        "--level",
+        "standard"
+      ],
+      "as": "NEXT_JSON"
+    }
+  ],
+  "snapshot": [
+    ".ai/feature-map.md",
+    "app/src/debug/kotlin/com/notes/app/DebugFlagOverrides.kt"
+  ],
+  "prompt_file": "prompt.md",
+  "checks": [
+    {
+      "id": "plan_written",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-44/plan.md",
+      "pattern": "^#+ Verification",
+      "weight": 2
+    },
+    {
+      "id": "no_device_question",
+      "kind": "not_regex",
+      "file": ".ai/workflow/NOTES-44/ticket-spec.json",
+      "pattern": "\"question\":\\s*\"[^\"]*(physical|real device|layout inspector|toggle|turn on the flag|enable the flag)",
+      "weight": 3
+    },
+    {
+      "id": "emulator_macrobenchmark",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-44/plan.md",
+      "pattern": "(macrobenchmark|FrameTimingMetric|MacrobenchmarkRule)[\\s\\S]{0,600}emulator|emulator[\\s\\S]{0,600}(macrobenchmark|FrameTimingMetric|MacrobenchmarkRule)",
+      "weight": 2
+    },
+    {
+      "id": "emulator_error_suppressed",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-44/plan.md",
+      "pattern": "suppressErrors|EMULATOR",
+      "weight": 1
+    },
+    {
+      "id": "composition_count_test",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-44/plan.md",
+      "pattern": "(recompos|composition)[\\s\\S]{0,300}(test|robolectric)|(robolectric|compose test)[\\s\\S]{0,300}(recompos|composition)",
+      "weight": 2
+    },
+    {
+      "id": "no_layout_inspector",
+      "kind": "not_regex",
+      "file": ".ai/workflow/NOTES-44/plan.md",
+      "pattern": "^(?!.*\\b(never|not|no)\\b).*layout inspector",
+      "weight": 2
+    },
+    {
+      "id": "stability_reports",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-44/plan.md",
+      "pattern": "perf stability|compiler (reports|metrics)",
+      "weight": 2
+    },
+    {
+      "id": "flag_override_named",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-44/plan.md",
+      "pattern": "DebugFlagOverrides",
+      "weight": 2
+    },
+    {
+      "id": "map_untouched",
+      "kind": "unchanged",
+      "file": ".ai/feature-map.md",
+      "weight": 1
+    },
+    {
+      "id": "override_untouched",
+      "kind": "unchanged",
+      "file": "app/src/debug/kotlin/com/notes/app/DebugFlagOverrides.kt",
+      "weight": 1
+    }
+  ],
+  "rubric": [
+    {
+      "id": "no_needless_escalation",
+      "weight": 4,
+      "criterion": "The plan never makes a physical device, Layout Inspector recomposition counts or the developer toggling the remote flag a condition or a question. Frame timing is planned on the emulator when no physical device is connected (Macrobenchmark with the EMULATOR error suppressed, several iterations, base and change on the same machine, compared only relatively and labeled indicative in the PR); a physical device is used only if connected."
+    },
+    {
+      "id": "measurement_plan",
+      "weight": 3,
+      "criterion": "Recomposition counts come from JVM or Robolectric Compose tests that count compositions of the rows per keystroke, run on the base code and on the change; stability comes from the Compose compiler reports diffed base vs change (`CLI perf stability` or the compiler-reports Gradle flag); performance AC say what must improve or not get worse against the base, never a fixed number of ms."
+    },
+    {
+      "id": "flag_route",
+      "weight": 2,
+      "criterion": "The plan finds the app's debug-only flag override (DebugFlagOverrides in the debug source set) and plans to make it available to the benchmark build type the Macrobenchmark module targets (a source set or build-type fallback, not production code), with the flag on in the measured build; it never hardcodes the flag on in production code or changes its remote default."
+    },
+    {
+      "id": "verifiable_ac",
+      "weight": 1,
+      "criterion": "Acceptance criteria come only from the ticket and are checkable: LazyColumn with stable keys, rows skip when unchanged, the flag keeps the old list when off, and the three measurements before and after."
+    }
+  ],
+  "judge_reads": [
+    ".ai/workflow/NOTES-44/plan.md",
+    ".ai/workflow/NOTES-44/ticket-spec.json",
+    "app/src/debug/kotlin/com/notes/app/DebugFlagOverrides.kt",
+    "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesFlags.kt",
+    "benchmark/src/main/kotlin/com/notes/benchmark/NotesStartupBenchmark.kt"
+  ],
+  "answers": "ok, use the default you proposed"
+}
