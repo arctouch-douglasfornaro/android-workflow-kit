@@ -397,5 +397,6 @@ cd ~/.ai/bin && python3 -m unittest discover -p '*_test.py'
 
 Unit tests cover the CLI, not what the agents do with their instructions. After changing an agent's
 `.md` or a workflow `SKILL.md`, ask Claude Code in `~/.ai` to "run the evals" (`/eval-playbook`): it runs
-each affected case on a synthetic app, scores it with Codex as the judge and prints the delta against
-the last run (`python3 ~/.ai/bin/skill_eval.py report`).
+each case whose agent reads a changed file (`python3 ~/.ai/bin/skill_eval.py affected`) on a synthetic
+app, headless and off the chat (`skill_eval.py run --affected`), scores it with Codex as the judge and
+prints the delta against the last run. A case whose input has not changed keeps its last score.

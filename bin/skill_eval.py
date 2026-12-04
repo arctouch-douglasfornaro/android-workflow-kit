@@ -3,9 +3,11 @@
 wrote, has a judge of another model score it against a rubric, and keeps the score per kit commit.
 
   skill_eval.py list
+  skill_eval.py affected [--since REF] [--all] [--host H]   the cases a kit change can move, minus unchanged ones
+  skill_eval.py run     --cases A,B | --affected [--since REF]   prepare, agent, check, judge, record each, off the chat
   skill_eval.py prepare --case ID          workspace + the exact prompt to spawn the agent with
   skill_eval.py check   --run RUN          deterministic checks on what the agent wrote
-  skill_eval.py agent   --run RUN --host codex [--model M] [--effort E]   run the case's agent on Codex
+  skill_eval.py agent   --run RUN --host codex|claude [--model M] [--effort E]   run the case's agent headless
   skill_eval.py judge   --run RUN [--judge codex|claude] [--model M]   (default: the model the agent did not run on)
   skill_eval.py record  --run RUN [--agent-model M]   score, appended to the history, delta vs the last one
   skill_eval.py report  [--host H]         latest score per case and host, and its delta on that host
@@ -18,8 +20,10 @@ folder outside the workspace.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import datetime as dt
 import fnmatch
+import hashlib
 import json
 import os
 import random
@@ -151,6 +155,134 @@ def kit_commit() -> str:
     return done.stdout.strip() + ("+dirty" if dirty else "")
 
 
+# ---------------------------------------------------------------- what a case depends on
+
+# Kit files whose text an agent follows (AGENTS.md, "What changes agent behavior"). A changed file here
+# that no case covers is reported as uncovered, never silently skipped.
+BEHAVIOR = ("skills/android-workflow/", "skills/android-review/", "skills/android-bug-triage/",
+            "skills/android-workflow-improve/", "skills/device-driving/", "skills/android/", ".claude/agents/")
+# The code every case runs through: a change here moves every case's input, so no score is reused.
+TOOLING = ("tools/android-workflow/android_workflow/", "bin/android-workflow", "bin/feature_setup.py", "bin/skill_eval.py",
+           "review-rules/")  # the shared review rules the CLI hands the Reviewer, when there are any
+# An end-to-end case covers what its orchestrator reads. The role files under `agents/` are left to the
+# role's own cases, which measure them alone, except a mode only the end-to-end case runs.
+END_TO_END = {"android-workflow": ("skills/android-workflow/", "skills/android/"),
+              "android-review": ("skills/android-workflow/", "skills/android-review/", "skills/android/",
+                                 "skills/device-driving/", "skills/android-workflow/agents/planner-review.md")}
+ROLE_FILES = "skills/android-workflow/agents/"
+
+
+def _skill_refs(text: str) -> set[str]:
+    """Skills a kit file sends its reader to: `skills/<name>/…` paths and backticked names of a kit skill."""
+    names = set(re.findall(r"skills/([a-z0-9-]+)/", text)) | set(re.findall(r"`([a-z0-9-]+)`", text))
+    return {name for name in names if (KIT / "skills" / name / "SKILL.md").is_file()} - {"android-workflow"}
+
+
+def covers(case: dict[str, Any]) -> list[str]:
+    """Kit paths (a prefix ends with `/`) whose change can move this case's score: the agent's role file and
+    its `.claude/agents` pointer, the mode files of the Planner, the skills those files send it to, the
+    Android skills its fixture picks, and for an end-to-end case everything its orchestrator drives."""
+    agent = case["agent"]
+    found: set[str] = set()
+    if agent.startswith("aw-"):
+        roles = [f"skills/android-workflow/agents/{agent}.md"]
+        if agent == "aw-planner":
+            roles += [path.relative_to(KIT).as_posix() for path in (KIT / "skills/android-workflow/agents").glob("planner-*.md")]
+        found |= set(roles) | {f".claude/agents/{agent}.md"}
+        text = "\n".join((KIT / role).read_text(encoding="utf-8") for role in roles if (KIT / role).is_file())
+    else:
+        found |= set(END_TO_END.get(agent, ())) | {f"skills/{agent}/"}
+        skill = KIT / "skills" / agent / "SKILL.md"
+        text = skill.read_text(encoding="utf-8") if skill.is_file() else ""
+    found |= {f"skills/{name}/" for name in _skill_refs(text)}
+    case_text = "\n".join(path.read_text(encoding="utf-8", errors="replace")
+                          for path in Path(case["_dir"]).rglob("*") if path.is_file())
+    # A kit file the case's own prompt or files name (`~/.ai/skills/…/X.md`) is read too.
+    found |= {path for path in re.findall(r"\.ai/(skills/[A-Za-z0-9/_.-]+\.md)", case_text) if (KIT / path).is_file()}
+    android = {path.parent.name for path in (KIT / "skills/android").glob("*/SKILL.md")}
+    picked = {name for name in android if re.search(rf"\b{re.escape(name)}\b", case_text)}
+    found |= {f"skills/android/{name}/" for name in picked} | ({"skills/android/catalog.json"} if picked else set())
+    return sorted(found)
+
+
+def _covered(path: str, prefixes: list[str] | tuple[str, ...]) -> bool:
+    """`prefix` is a folder (`…/`) or one file. A folder never takes in a role file of `agents/`: that
+    takes the file itself (an end-to-end case names the one mode it alone runs)."""
+    for prefix in prefixes:
+        if path == prefix:
+            return True
+        if prefix.endswith("/") and path.startswith(prefix) and not (path.startswith(ROLE_FILES) and ROLE_FILES.startswith(prefix)):
+            return True
+    return False
+
+
+def _files_under(prefixes: list[str] | tuple[str, ...]) -> list[Path]:
+    files: set[Path] = set()
+    for prefix in prefixes:
+        path = KIT / prefix
+        if path.is_file():
+            files.add(path)
+        elif path.is_dir():
+            files |= {item for item in path.rglob("*") if item.is_file() and "__pycache__" not in item.parts
+                      and _covered(item.relative_to(KIT).as_posix(), [prefix])}
+        else:  # a name prefix such as `bin/android-workflow`
+            files |= {item for item in path.parent.glob(path.name + "*") if item.is_file()}
+    return sorted(files)
+
+
+def fingerprint(case: dict[str, Any]) -> str:
+    """One hash of everything the case's outcome depends on: the case, its fixture, the kit files it covers
+    and the tooling every case runs through. The same hash as the last recorded run means a rerun can only
+    measure the model's randomness."""
+    digest = hashlib.sha256()
+    fixture = EVALS / "fixtures" / case["fixture"]
+    skip = {"build", ".gradle", ".kotlin", "local.properties", "__pycache__"}
+    sources = [path for path in Path(case["_dir"]).rglob("*") if path.is_file()]
+    sources += [path for path in fixture.rglob("*") if path.is_file() and not skip & set(path.relative_to(fixture).parts)]
+    sources += _files_under(covers(case)) + _files_under(TOOLING)
+    for path in sorted(set(sources)):
+        digest.update(path.relative_to(KIT).as_posix().encode() + b"\0" + path.read_bytes() + b"\0")
+    return digest.hexdigest()[:16]
+
+
+def changed_files(since: str = "HEAD") -> list[str]:
+    """Kit files changed since `since`, the working tree and untracked files included."""
+    tracked = subprocess.run(["git", "-C", str(KIT), "diff", "--name-only", since], text=True, capture_output=True, check=True)
+    untracked = subprocess.run(["git", "-C", str(KIT), "ls-files", "--others", "--exclude-standard"], text=True,
+                               capture_output=True, check=True)
+    return sorted({line for line in (tracked.stdout + untracked.stdout).splitlines() if line.strip()})
+
+
+def affected(since: str = "HEAD", everything: bool = False, host: str = "claude") -> dict[str, Any]:
+    """The cases a change can move. With `everything`, every case. Either way a case whose fingerprint
+    equals its last recorded run on `host` is listed under `unchanged` with that score instead of `run`."""
+    changed = [] if everything else changed_files(since)
+    all_cases = cases()
+    tooling = [path for path in changed if path.startswith(TOOLING)]
+    if everything:
+        picked = list(all_cases)
+    else:
+        picked = [case_id for case_id, case in all_cases.items()
+                  if any(_covered(path, covers(case)) for path in changed)
+                  or any(path.startswith(f"evals/cases/{case_id}/") or path.startswith(f"evals/fixtures/{case['fixture']}/")
+                         for path in changed)]
+    behavior = [path for path in changed if path.startswith(BEHAVIOR)]
+    uncovered = [path for path in behavior if not any(_covered(path, covers(case)) for case in all_cases.values())]
+    last = {}
+    for item in history():
+        if host_of(item) == host:
+            last[item["case"]] = item
+    run, unchanged = [], []
+    for case_id in picked:
+        previous = last.get(case_id)
+        if previous and previous.get("inputs") == fingerprint(all_cases[case_id]):
+            unchanged.append({"case": case_id, "score": previous["score"], "run": previous["run"]})
+        else:
+            run.append(case_id)
+    return {"changed": changed, "run": run, "unchanged": unchanged, "uncovered": uncovered,
+            "tooling_changed": tooling}
+
+
 # ---------------------------------------------------------------- prepare
 
 def prepare(case_id: str) -> dict[str, Any]:
@@ -227,7 +359,7 @@ def prepare(case_id: str) -> dict[str, Any]:
         prompt = prompt.replace("{" + key + "}", value)
     run = {"id": run_id, "case": case_id, "agent": case["agent"], "tier": case.get("tier"),
            "workdir": str(workdir), "prompt": prompt, "snapshots": snapshots,
-           "return_file": str(run_folder / "return.md"), "kit": kit_commit(),
+           "return_file": str(run_folder / "return.md"), "kit": kit_commit(), "inputs": fingerprint(case),
            "prepared_at": dt.datetime.now().isoformat(timespec="seconds")}
     save_run(run)
     return {key: run[key] for key in ("id", "agent", "tier", "workdir", "return_file", "prompt")}
@@ -424,8 +556,10 @@ def run_agent(run_id: str, host: str = "codex", model: str | None = None, effort
     """Run the case's agent on another host than this session, with the prompt `prepare` returned, and
     save its last message to `return_file`. Codex runs with no sandbox (the agents run Gradle, adb and the
     CLI, which writes outside the workspace), as a Claude Code subagent does."""
+    if host == "claude":
+        return _run_claude_agent(run_id, model, effort)
     if host != "codex":
-        raise ValueError("agent runs the case on codex; Claude Code spawns its own subagent (eval-playbook step 3)")
+        raise ValueError("host must be codex or claude")
     run = load_run(run_id)
     tier_model, tier_effort = CODEX_TIERS.get(str(run.get("tier") or "standard"), CODEX_TIERS["standard"])
     model, effort = model or tier_model, effort or tier_effort
@@ -462,6 +596,65 @@ def run_agent(run_id: str, host: str = "codex", model: str | None = None, effort
         raise ValueError(f"codex exited {done.returncode} with no final message: {(done.stderr or done.stdout)[-500:]}")
     return {"id": run_id, "host": host, "model": model, "effort": effort, "seconds": run["agent_seconds"],
             "return_file": run["return_file"]}
+
+
+# The agent's tier on Claude Code, as eval-playbook step 3 maps it for a spawned subagent.
+CLAUDE_TIERS = {"strong": "opus", "standard": "sonnet", "fast": "haiku"}
+
+
+def _run_claude_agent(run_id: str, model: str | None = None, effort: str | None = None) -> dict[str, Any]:
+    """The case's agent as a headless Claude Code session (`claude -p`) in the workspace: an `aw-*` role
+    through `--agent`, as the Agent tool would spawn it; an end-to-end case's prompt starts with its slash
+    command. Nothing of the developer's chat rides along, and no MCP server loads (the subagent of an eval
+    session would see them; the agents run on Bash and the CLI). Its final message is saved to
+    `return_file`, its cost and tokens to the run."""
+    run = load_run(run_id)
+    model = model or CLAUDE_TIERS.get(str(run.get("tier") or "standard"), "sonnet")
+    base = ["claude", "-p", "--output-format", "json", "--model", model, "--permission-mode", "bypassPermissions",
+            "--strict-mcp-config"] + (["--effort", effort] if effort else [])
+    if run["agent"].startswith("aw-"):
+        base += ["--agent", run["agent"]]
+    folder = runs_dir() / run_id
+    log = folder / "agent.log"
+    log.write_text("", encoding="utf-8")
+    started = dt.datetime.now()
+    usage: dict[str, float] = {}
+
+    def claude(command: list[str]) -> dict[str, Any]:
+        try:
+            done = subprocess.run(command, text=True, capture_output=True, check=False, cwd=run["workdir"],
+                                  timeout=AGENT_TIMEOUT_SECONDS, stdin=subprocess.DEVNULL)
+        except subprocess.TimeoutExpired:
+            done = subprocess.CompletedProcess(command, 124, "", f"timed out after {AGENT_TIMEOUT_SECONDS} s")
+        with log.open("a", encoding="utf-8") as stream:
+            stream.write((done.stdout or "") + "\n--- stderr ---\n" + (done.stderr or "") + "\n")
+        try:
+            answer = json.loads(done.stdout)
+        except json.JSONDecodeError:
+            raise ValueError(f"claude exited {done.returncode} with no JSON: {(done.stderr or done.stdout)[-500:]}") from None
+        usage["cost_usd"] = usage.get("cost_usd", 0) + float(answer.get("total_cost_usd") or 0)
+        for key, value in (answer.get("usage") or {}).items():
+            if isinstance(value, (int, float)):
+                usage[key] = usage.get(key, 0) + value
+        return answer
+
+    answer = claude(base + ["--", run["prompt"]])
+    reply = str(answer.get("result") or "")
+    answers = (cases().get(run["case"]) or {}).get("answers")
+    if answers and "NEEDS_INPUT" in reply[:200] and answer.get("session_id"):
+        # eval-playbook step 3: a question gets the case's answer once, as a developer would give it.
+        run["answered"] = answer_questions(Path(run["workdir"]), str(answers))
+        answer = claude(base + ["--resume", str(answer["session_id"]), "--",
+                                f"The developer answered ({answers}); the answers are recorded. Continue."])
+        reply = str(answer.get("result") or "")
+    Path(run["return_file"]).write_text(reply, encoding="utf-8")
+    run.update({"host": "claude", "runner": "headless", "agent_model": model, "agent_effort": effort,
+                "agent_seconds": round((dt.datetime.now() - started).total_seconds()), "agent_usage": usage})
+    save_run(run)
+    if answer.get("is_error") or not reply.strip():
+        raise ValueError(f"claude ended with no final message ({answer.get('subtype')}); see {log}")
+    return {"id": run_id, "host": "claude", "model": model, "seconds": run["agent_seconds"],
+            "cost_usd": round(usage.get("cost_usd", 0), 2), "return_file": run["return_file"]}
 
 
 def answer_questions(workdir: Path, answer: str) -> list[str]:
@@ -567,7 +760,7 @@ def record(run_id: str, agent_model: str | None = None, checks_only: bool = Fals
     previous = next((item for item in reversed(history()) if item["case"] == run["case"] and host_of(item) == host), None)
     entry = {"at": dt.datetime.now().isoformat(timespec="seconds"), "run": run_id, "case": run["case"],
              "agent": run["agent"], "host": host, "agent_model": agent_model or run.get("agent_model"),
-             "kit": run["kit"], "checks": checks_score,
+             "kit": run["kit"], "inputs": run.get("inputs"), "checks": checks_score,
              "judge": judge_score, "judge_engine": (run.get("judge") or {}).get("engine"), "score": score,
              "failed_checks": [item["id"] for item in run["checks"]["results"] if not item["passed"]],
              "low_rubric": [item["id"] for item in (run.get("judge") or {}).get("scores", []) if item["score"] < 7]}
@@ -577,6 +770,42 @@ def record(run_id: str, agent_model: str | None = None, checks_only: bool = Fals
     entry["previous"] = previous and {"score": previous["score"], "kit": previous["kit"], "at": previous["at"]}
     entry["delta"] = round(score - previous["score"], 2) if previous else None
     return entry
+
+
+def run_case(case_id: str, host: str = "claude", model: str | None = None) -> dict[str, Any]:
+    """One case end to end, headless: prepare, the agent, the checks, the judge (of the other host), record.
+    A failure is returned as the row's `error`, so the other cases of a batch go on."""
+    row: dict[str, Any] = {"case": case_id}
+    try:
+        prepared = prepare(case_id)
+        row["run"] = prepared["id"]
+        ran = run_agent(prepared["id"], host, model)
+        row.update({"agent_model": ran["model"], "minutes": round(ran["seconds"] / 60, 1),
+                    "cost_usd": ran.get("cost_usd")})
+        check(prepared["id"])
+        try:
+            judge(prepared["id"])
+        except ValueError as exc:  # eval-playbook step 5: a judge with no score is run again before record
+            if "no JSON" not in str(exc):
+                raise
+            judge(prepared["id"])
+        entry = record(prepared["id"])
+        row.update({key: entry.get(key) for key in ("score", "delta", "failed_checks", "low_rubric")})
+    except (ValueError, OSError, subprocess.SubprocessError) as exc:
+        row["error"] = str(exc)[-500:]
+    return row
+
+
+def run_cases(case_ids: list[str], host: str = "claude", model: str | None = None, parallel: int = 8) -> dict[str, Any]:
+    known = cases()
+    unknown = [case_id for case_id in case_ids if case_id not in known]
+    if unknown:
+        raise ValueError(f"unknown case {', '.join(unknown)}; known: {', '.join(known)}")
+    if not case_ids:
+        return {"cases": []}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(parallel, len(case_ids)))) as pool:
+        rows = list(pool.map(lambda case_id: run_case(case_id, host, model), case_ids))
+    return {"cases": rows, "cost_usd": round(sum(row.get("cost_usd") or 0 for row in rows), 2)}
 
 
 def report(host: str | None = None) -> dict[str, Any]:
@@ -618,10 +847,24 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("list")
     report_parser = sub.add_parser("report")
     report_parser.add_argument("--host", choices=("claude", "codex"))
-    agent_parser = sub.add_parser("agent", help="run the case's agent on Codex (Claude Code spawns its own)")
+    affected_parser = sub.add_parser("affected", help="the cases a kit change can move, minus those whose input is unchanged")
+    affected_parser.add_argument("--since", default="HEAD", help="git ref the change is measured from (default: HEAD, i.e. uncommitted)")
+    affected_parser.add_argument("--all", action="store_true", help="every case (still skipping unchanged input)")
+    affected_parser.add_argument("--host", default="claude", choices=("claude", "codex"))
+    run_parser = sub.add_parser("run", help="each case end to end, headless and in parallel: prepare, agent, check, judge, record")
+    picked = run_parser.add_mutually_exclusive_group(required=True)
+    picked.add_argument("--cases", help="comma-separated case ids")
+    picked.add_argument("--affected", action="store_true", help="the `run` list of `affected`")
+    run_parser.add_argument("--since", default="HEAD")
+    run_parser.add_argument("--all", action="store_true", help="with --affected: every case whose input changed")
+    run_parser.add_argument("--host", default="claude", choices=("claude", "codex"))
+    run_parser.add_argument("--model")
+    run_parser.add_argument("--parallel", type=int, default=8)
+    agent_parser = sub.add_parser("agent", help="run the case's agent headless (claude -p or codex exec)")
     agent_parser.add_argument("--run", required=True)
-    agent_parser.add_argument("--host", default="codex", choices=("codex",))
-    agent_parser.add_argument("--model", help="default: the case's tier on Codex (strong gpt-6.1-sol, standard gpt-6.1-terra, fast gpt-6-luna)")
+    agent_parser.add_argument("--host", default="codex", choices=("codex", "claude"))
+    agent_parser.add_argument("--model", help="default: the case's tier (Claude strong opus, standard sonnet, fast haiku; "
+                                              "Codex strong gpt-6.1-sol, standard gpt-6.1-terra, fast gpt-6-luna)")
     agent_parser.add_argument("--effort", choices=("low", "medium", "high", "xhigh"))
     prepare_parser = sub.add_parser("prepare")
     prepare_parser.add_argument("--case", required=True)
@@ -640,6 +883,16 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "list":
             result: Any = [{"id": case["id"], "agent": case["agent"], "about": case.get("about", "")} for case in cases().values()]
+        elif args.command == "affected":
+            result = affected(args.since, args.all, args.host)
+        elif args.command == "run":
+            if args.affected:
+                chosen = affected(args.since, args.all, args.host)
+                result = {**run_cases(chosen["run"], args.host, args.model, args.parallel),
+                          "unchanged": chosen["unchanged"], "uncovered": chosen["uncovered"]}
+            else:
+                result = run_cases([item.strip() for item in args.cases.split(",") if item.strip()], args.host,
+                                   args.model, args.parallel)
         elif args.command == "prepare":
             result = prepare(args.case)
         elif args.command == "check":

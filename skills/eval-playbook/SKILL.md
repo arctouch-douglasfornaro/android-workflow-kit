@@ -19,11 +19,23 @@ commit, so a change is judged against the run before it.
 
 ## Run
 
-1. **Pick the cases.** `EVAL list`. The developer named cases or an agent → those; you just edited
-   `agents/aw-X.md` → every case whose `agent` is `aw-X`; a `SKILL.md` → all. Say which, in one line.
-2. **Prepare all of them** in one turn: `EVAL prepare --case ID` each. Keep `id`, `agent`, `tier`,
-   `workdir`, `return_file`, `prompt`.
-3. **Spawn every agent in the same turn** (they run in parallel, one workspace each): `subagent_type`
+1. **Pick the cases.** The developer named cases or an agent → those. Otherwise `EVAL affected`
+   (`--since <ref>` for a change already committed): `run` lists the cases whose agent reads a changed
+   file (a role `.md` → that role's cases; a workflow `SKILL.md`, `orchestrator.md` or `review-rules.md` →
+   the end-to-end cases; `device-driving` → the device cases; an Android skill → the cases whose fixture
+   picks it), `unchanged` the ones whose input (case, fixture, the files they read, the CLI) is the same
+   as their last recorded run, with that score reused, and `uncovered` a changed instruction no case reads.
+   Say in one line what runs, what is reused and what is uncovered.
+2. **Run them off the chat**: `EVAL run --cases A,B` or `EVAL run --affected` in a background Bash (up to
+   3 h). Each case is prepared, its agent runs headless (`claude -p --agent aw-X` on the case's tier,
+   strong → opus, standard → sonnet, fast → haiku; an end-to-end case's prompt starts with its slash
+   command), with no MCP server and nothing of this chat; a `NEEDS_INPUT` on a case with `answers` gets
+   that answer once; then check, the Codex judge (asked again when it gives no score) and record. It
+   prints one row per case: score, delta, failed checks, rubric items under 7, cost and minutes, or the
+   `error` that stopped it. Go to step 6. Steps 3 to 5 are the by-hand path, for a host with no
+   `claude -p` (Codex below) or a case `run` cannot drive.
+3. **By hand: prepare all of them** in one turn: `EVAL prepare --case ID` each. Keep `id`, `agent`, `tier`,
+   `workdir`, `return_file`, `prompt`. Then **spawn every agent in the same turn** (they run in parallel, one workspace each): `subagent_type`
    = `agent` when it is an `aw-*` role, `general-purpose` for an end-to-end case (`agent` is a skill
    such as `android-workflow`; its prompt starts with the slash command), the `prompt` exactly as returned (never add that it is a test, an eval or graded;
    an agent that knows behaves differently), model from `tier` (strong → opus, standard → sonnet,
@@ -38,7 +50,8 @@ commit, so a change is judged against the run before it.
    judge is never the agent's own model), then `EVAL record --run ID --agent-model <model>`. Judges of
    different runs can go in parallel (background Bash); `judge` asks once more when an answer has no
    JSON, and a judge that still ends with no score is run again before `record`.
-6. **Report** `EVAL report` as a table: case, score, delta, failed checks, rubric items under 7. Then,
+6. **Report** the rows `run` printed (by hand: `EVAL report`) as a table: case, score, delta, failed
+   checks, rubric items under 7, and the reused scores marked as such. Then,
    for each loss, one line with the cause read from the judge's reasons and the check details
    (`~/.cache/android-workflow/evals/runs/<run>/run.json`), and the instruction that would fix it
    (file and section of the agent's `.md`).
@@ -46,8 +59,9 @@ commit, so a change is judged against the run before it.
 
 ## On Codex
 
-The same cases run with Codex as the agent, so a kit change is measured on both hosts. After
-`prepare`, `EVAL agent --run ID` (background Bash, up to 3 h) runs the case's agent with `codex exec`
+The same cases run with Codex as the agent, so a kit change is measured on both hosts:
+`EVAL run --host codex --cases A,B` (or `--affected --host codex`, which compares with Codex's own
+history) does every step. By hand, after `prepare`, `EVAL agent --run ID` (background Bash, up to 3 h) runs the case's agent with `codex exec`
 on the case's tier (strong `gpt-6.1-sol` high, standard `gpt-6.1-terra` medium, fast `gpt-6-luna` low),
 pointed at the role file as Codex's `spawn_agent` would, and saves its last message to `return_file`;
 its log is `runs/<run>/agent.log`. Then `check`, `judge` (it picks Claude for a Codex agent and refuses
@@ -70,7 +84,8 @@ under `/loop`:
    edits. Commit the instruction edits as usual for this repo; the history stays local.
 
 A score moves with the model's randomness: one run that drops by less than 1 point is noise; rerun
-that case once before blaming an edit.
+that case once (`EVAL run --cases ID`: a named case always runs, even with an unchanged input) before
+blaming an edit.
 
 ## Add a case
 

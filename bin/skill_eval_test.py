@@ -140,6 +140,88 @@ class SkillEvalTests(unittest.TestCase):
         self.assertEqual(sorted(row["host"] for row in rows), ["claude", "codex"])
         self.assertEqual([row["host"] for row in skill_eval.report("codex")["cases"] if row["case"] == "setup-app-id"], ["codex"])
 
+    def test_a_role_edit_picks_only_that_roles_cases_and_an_orchestrator_edit_only_the_end_to_end_ones(self):
+        def picked(*changed):
+            with patch.object(skill_eval, "changed_files", return_value=list(changed)):
+                return skill_eval.affected()
+        reviewer = picked("skills/android-workflow/agents/aw-reviewer.md")
+        self.assertEqual(sorted(reviewer["run"]), sorted(c for c, case in skill_eval.cases().items() if case["agent"] == "aw-reviewer"))
+        orchestrator = picked("skills/android-workflow/orchestrator.md")
+        self.assertEqual(sorted(orchestrator["run"]), ["review-e2e", "workflow-e2e"])
+        device = picked("skills/device-driving/SKILL.md")
+        self.assertTrue(device["run"])
+        self.assertTrue(all(skill_eval.cases()[c]["agent"] in ("aw-device", "android-review", "android-workflow-improve")
+                            for c in device["run"]))
+        perf = picked("skills/android/compose-performance/SKILL.md")
+        self.assertIn("review-perf-stability", perf["run"])
+        self.assertNotIn("review-planted-bugs", perf["run"])
+        self.assertIn("triage-crash-cause", picked("skills/android-workflow/agents/planner-triage.md")["run"])
+        self.assertIn("setup-app-id", picked("evals/cases/setup-app-id/case.json")["run"])
+        self.assertEqual(picked("README.md")["run"], [])
+        self.assertEqual(picked("skills/android-bug-triage/SKILL.md")["uncovered"], ["skills/android-bug-triage/SKILL.md"])
+
+    def test_a_case_whose_input_did_not_change_reuses_its_last_score(self):
+        prepared = skill_eval.prepare("setup-app-id")
+        skill_eval.record(prepared["id"], checks_only=True)
+        everything = skill_eval.affected(everything=True)
+        self.assertEqual([row["case"] for row in everything["unchanged"]], ["setup-app-id"])
+        self.assertNotIn("setup-app-id", everything["run"])
+        self.assertIn("setup-app-id", skill_eval.affected(everything=True, host="codex")["run"])  # another host's history
+        with patch.object(skill_eval, "TOOLING", skill_eval.TOOLING + ("README.md",)):  # one more input file
+            self.assertIn("setup-app-id", skill_eval.affected(everything=True)["run"])
+
+    def test_a_claude_agent_runs_headless_with_its_role_tier_and_no_mcp(self):
+        prepared = skill_eval.prepare("planner-map-recipe")
+        calls = []
+
+        def fake(command, **kwargs):
+            calls.append((command, kwargs))
+            if len(calls) == 1:
+                reply = {"result": "STATUS: NEEDS_INPUT", "session_id": "s-1", "total_cost_usd": 0.3, "usage": {"output_tokens": 10}}
+            else:
+                reply = {"result": "STATUS: DONE", "session_id": "s-1", "total_cost_usd": 0.2, "usage": {"output_tokens": 5}}
+            return skill_eval.subprocess.CompletedProcess(command, 0, json.dumps(reply), "")
+
+        with patch.object(skill_eval.subprocess, "run", side_effect=fake), \
+                patch.object(skill_eval, "answer_questions", return_value=["q1"]):
+            ran = skill_eval.run_agent(prepared["id"], "claude")
+        first, second = calls[0][0], calls[1][0]
+        self.assertEqual(first[first.index("--agent") + 1], "aw-planner")
+        self.assertEqual(first[first.index("--model") + 1], "opus")
+        self.assertIn("--strict-mcp-config", first)
+        self.assertEqual(first[-1], prepared["prompt"])
+        self.assertEqual(calls[0][1]["cwd"], prepared["workdir"])
+        self.assertEqual(second[second.index("--resume") + 1], "s-1")
+        self.assertEqual(Path(prepared["return_file"]).read_text(), "STATUS: DONE")
+        self.assertEqual(ran["cost_usd"], 0.5)
+        run = skill_eval.load_run(prepared["id"])
+        self.assertEqual((run["host"], run["runner"], run["agent_usage"]["output_tokens"]), ("claude", "headless", 15))
+
+    def test_run_goes_from_prepare_to_record_and_one_failure_does_not_stop_the_batch(self):
+        def fake_agent(run_id, host="claude", model=None, effort=None):
+            run = skill_eval.load_run(run_id)
+            if run["case"] == "team-split":
+                raise ValueError("claude ended with no final message")
+            Path(run["return_file"]).write_text("STATUS: DONE")
+            run["host"] = "claude"
+            skill_eval.save_run(run)
+            return {"model": "sonnet", "seconds": 60, "cost_usd": 0.1}
+
+        def fake_judge(run_id, engine=None, model=None):
+            run = skill_eval.load_run(run_id)
+            run["judge"] = {"engine": "codex", "scores": [], "score": 8.0}
+            skill_eval.save_run(run)
+            return run["judge"]
+
+        with patch.object(skill_eval, "run_agent", side_effect=fake_agent), \
+                patch.object(skill_eval, "judge", side_effect=fake_judge):
+            result = skill_eval.run_cases(["setup-app-id", "team-split"])
+        rows = {row["case"]: row for row in result["cases"]}
+        self.assertIn("score", rows["setup-app-id"])
+        self.assertIn("no final message", rows["team-split"]["error"])
+        self.assertEqual(result["cost_usd"], 0.1)
+        self.assertEqual(skill_eval.history()[-1]["inputs"], skill_eval.fingerprint(skill_eval.cases()["setup-app-id"]))
+
 
 if __name__ == "__main__":
     unittest.main()
