@@ -423,3 +423,10 @@ whenever the agent's result reports them.
   as another model.
 - **Codex** has no price per request (it bills by plan), so its agents count tokens only: the thread's
   last `total_token_usage` minus the forked parent's.
+
+## android-workflow: Retro guard
+
+`retro guard` checks a kit change against every app checkout the office has seen. An eval's synthetic
+app (`<state>/ws/<name>/<fixture>`, next to `<state>/evals`) is no app, even when that eval ran with
+another `ANDROID_WORKFLOW_STATE_HOME`: otherwise the fixture's own names and ticket keys would flag
+every new eval case.

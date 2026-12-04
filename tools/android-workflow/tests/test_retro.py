@@ -336,6 +336,20 @@ class GuardTests(Base):
             apps = retro.known_apps()
         self.assertEqual([path.name for path in apps], [self.app.root.name])
 
+    def test_known_apps_skip_an_eval_workspace_of_another_state_home(self) -> None:
+        from android_workflow import hub
+
+        office = Path(tempfile.mkdtemp(prefix="aw-office-"))
+        other_state = Path(tempfile.mkdtemp(prefix="aw-eval-state-"))
+        (other_state / "evals/runs").mkdir(parents=True)
+        fixture = other_state / "ws/case-1/notes-app"
+        fixture.mkdir(parents=True)
+        git(fixture, "init", "-q")
+        write(office / hub.INDEX_JSON, {"apps": {"a": {"path": str(self.app.root)}, "b": {"path": str(fixture)}}})
+        with mock.patch.dict(os.environ, {hub.HOME_ENV: str(office)}):
+            apps = retro.known_apps()
+        self.assertEqual([path.name for path in apps], [self.app.root.name])
+
     def test_identifiers_skip_generic_words(self) -> None:
         names = retro.identifiers(self.app.root)
         for name in ("acmecorp", "zebra-notes", "zebra", "Zebrapp", "com.acmecorp.zebra.debug"):

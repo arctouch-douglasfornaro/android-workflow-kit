@@ -300,6 +300,12 @@ def ticket_prefixes(target: Path) -> list[str]:
     return sorted(found)
 
 
+def _eval_workspace(path: Path) -> bool:
+    """A synthetic app an eval prepared (`<state>/ws/<name>/<fixture>`, next to `<state>/evals`), also when
+    that eval ran with another ANDROID_WORKFLOW_STATE_HOME than this process."""
+    return any(parent.name == "ws" and (parent.parent / "evals").is_dir() for parent in path.resolve().parents)
+
+
 def known_apps() -> list[Path]:
     """Every app checkout the office has seen on this machine (one per main checkout)."""
     try:
@@ -313,7 +319,8 @@ def known_apps() -> list[Path]:
     for app in (index.get("apps") or {}).values():
         path = Path(str((app or {}).get("path") or ""))
         # A folder left behind by a removed worktree is no checkout: its name would read as an app's.
-        if path.is_dir() and scratch not in path.resolve().parents and _git(path, "rev-parse", "--git-common-dir"):
+        if (path.is_dir() and scratch not in path.resolve().parents and not _eval_workspace(path)
+                and _git(path, "rev-parse", "--git-common-dir")):
             seen.setdefault(str(main_checkout(path)), main_checkout(path))
     return list(seen.values())
 
