@@ -205,12 +205,12 @@ def _write_index(index: dict[str, Any], skip_app: str | None = None) -> None:
 
 
 def publish_page() -> None:
-    from android_workflow.office import PAGE, SIM_JS
+    from android_workflow.office import PAGE, SEASON_JS, SIM_JS
 
     empty = {"hub": True, "index_src": INDEX_JS, "ticket": None, "status": "idle", "desks": [], "timeline": [],
              "media": {"before": [], "after": []}, "artifacts": {}, "logs": [], "files": [], "draft": [],
              "totals": {}, "changes": [], "live": False, "live_src": None}
-    write_if_changed(page_path(), PAGE.replace("__SIM__", SIM_JS).replace("__DATA__", _payload(empty)))
+    write_if_changed(page_path(), PAGE.replace("__SIM__", SIM_JS).replace("__SEASON__", SEASON_JS).replace("__DATA__", _payload(empty)))
 
 
 def publish(target: Path, live: dict[str, Any] | None = None) -> None:

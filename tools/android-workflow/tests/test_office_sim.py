@@ -22,7 +22,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from android_workflow.office import SIM_JS
+from android_workflow.office import SEASON_JS, SIM_JS
 
 NODE = shutil.which("node")
 
@@ -202,10 +202,68 @@ class OfficePageScriptTests(unittest.TestCase):
 
         from android_workflow.office import PAGE
 
-        page = PAGE.replace("__SIM__", SIM_JS).replace("__DATA__", json.dumps({"ticket": None, "history": [], "desks": []}))
+        page = PAGE.replace("__SIM__", SIM_JS).replace("__SEASON__", SEASON_JS).replace("__DATA__", json.dumps({"ticket": None, "history": [], "desks": []}))
         script = re.search(r"<script>\n(.*)</script>", page, re.S).group(1)
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "page.js"
             path.write_text(script, encoding="utf-8")
             result = subprocess.run([NODE, "--check", str(path)], text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr)
+
+
+def run_season(script: str) -> object:
+    with tempfile.TemporaryDirectory() as folder:
+        module = Path(folder) / "season.js"
+        module.write_text(SEASON_JS, encoding="utf-8")
+        code = f"const {{ SEASON }} = require({json.dumps(str(module))});\n{script}"
+        result = subprocess.run([NODE, "-e", code], text=True, capture_output=True, check=True)
+    return json.loads(result.stdout)
+
+
+@unittest.skipUnless(NODE, "Node is not installed; the office calendar is JavaScript")
+class OfficeSeasonTests(unittest.TestCase):
+    def test_easter_matches_known_dates(self) -> None:
+        result = run_season("console.log(JSON.stringify([2024, 2025, 2026, 2027, 2038].map(SEASON.easter)))")
+        self.assertEqual(result, [[3, 31], [4, 20], [4, 5], [3, 28], [4, 25]])
+
+    def test_seasons_flip_between_hemispheres_at_the_boundaries(self) -> None:
+        result = run_season("""
+          const days = [[3, 19], [3, 20], [6, 20], [6, 21], [9, 21], [9, 22], [12, 20], [12, 21], [1, 15]];
+          console.log(JSON.stringify(["north", "south"].map(h => days.map(([m, d]) => SEASON.seasonOf(2026, m, d, h)))));""")
+        self.assertEqual(result[0], ["winter", "spring", "spring", "summer", "summer", "autumn", "autumn", "winter", "winter"])
+        self.assertEqual(result[1], ["summer", "autumn", "autumn", "winter", "winter", "spring", "spring", "summer", "summer"])
+
+    def test_holiday_windows_and_their_edges(self) -> None:
+        result = run_season("""
+          const at = (m, d, v) => SEASON.holidayOf(2026, m, d, v);
+          console.log(JSON.stringify({
+            christmas: [at(11, 30), at(12, 1), at(12, 31), at(1, 6), at(1, 7)],
+            halloween: [at(10, 16), at(10, 17), at(10, 31), at(11, 1), at(11, 2)],
+            easter: [at(3, 28), at(3, 29), at(4, 5), at(4, 6), at(4, 7)],
+            valentine: [at(2, 7), at(2, 8), at(2, 14), at(2, 15)],
+            brazil: [at(2, 14, [6, 12]), at(6, 5, [6, 12]), at(6, 6, [6, 12]), at(6, 12, [6, 12]), at(6, 13, [6, 12])],
+          }));""")
+        self.assertEqual(result["christmas"], [None, "christmas", "christmas", "christmas", None])
+        self.assertEqual(result["halloween"], [None, "halloween", "halloween", "halloween", None])
+        self.assertEqual(result["easter"], [None, "easter", "easter", "easter", None])  # Easter 2026 is 5 Apr
+        self.assertEqual(result["valentine"], [None, "valentine", "valentine", None])
+        self.assertEqual(result["brazil"], [None, None, "valentine", "valentine", None])
+
+    def test_the_time_zone_picks_the_hemisphere_and_the_lovers_day(self) -> None:
+        result = run_season("""
+          console.log(JSON.stringify(["America/Sao_Paulo", "America/Manaus", "America/Boa_Vista", "Australia/Sydney",
+            "Europe/Lisbon", "America/New_York", "", "Africa/Johannesburg"].map(SEASON.placeOf)));""")
+        self.assertEqual([p["hemisphere"] for p in result], ["south", "south", "north", "south", "north", "north", "north", "south"])
+        self.assertEqual([p["valentine"] for p in result][:3], [[6, 12], [6, 12], [6, 12]])
+        self.assertEqual(result[3]["valentine"], [2, 14])
+
+    def test_resolve_auto_forced_and_off(self) -> None:
+        result = run_season("""
+          const place = SEASON.placeOf("America/Sao_Paulo"), day = new Date(2026, 11, 5);
+          console.log(JSON.stringify(["auto", "off", "winter", "halloween", "nonsense"].map(p => SEASON.resolve(day, p, place))));""")
+        auto, off, winter, halloween, unknown = result
+        self.assertEqual((auto["season"], auto["holiday"]), ("spring", "christmas"))
+        self.assertEqual((off["season"], off["holiday"], off["key"]), (None, None, "off"))
+        self.assertEqual((winter["season"], winter["holiday"]), ("winter", None))
+        self.assertEqual((halloween["season"], halloween["holiday"]), ("spring", "halloween"))
+        self.assertEqual(unknown, auto)

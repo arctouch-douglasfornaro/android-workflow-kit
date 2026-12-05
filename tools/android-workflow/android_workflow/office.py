@@ -746,6 +746,62 @@ const SIM = (() => {
 if (typeof module !== "undefined") module.exports = { SIM };
 """
 
+SEASON_JS = r"""/* Pure calendar for the office's decoration: the season of a date in either hemisphere and the
+   holiday it falls in. No DOM. The page draws what `SEASON.resolve` answers. */
+const SEASON = (() => {
+  const SEASONS = ["spring", "summer", "autumn", "winter"];
+  const HOLIDAYS = ["christmas", "halloween", "easter", "valentine"];
+  const day = (y, m, d) => Date.UTC(y, m - 1, d) / 86400000;
+  // Easter Sunday (Gregorian), anonymous computus: [month, day].
+  function easter(year) {
+    const a = year % 19, b = Math.floor(year / 100), c = year % 100, d = Math.floor(b / 4), e = b % 4;
+    const f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30;
+    const i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+    const month = Math.floor((h + l - 7 * m + 114) / 31), dayOf = ((h + l - 7 * m + 114) % 31) + 1;
+    return [month, dayOf];
+  }
+  // Meteorological-astronomical boundaries, the same every year: Mar 20, Jun 21, Sep 22, Dec 21.
+  function seasonOf(y, m, d, hemisphere) {
+    const md = m * 100 + d;
+    const north = md >= 1221 || md < 320 ? "winter" : md < 621 ? "spring" : md < 922 ? "summer" : "autumn";
+    if (hemisphere !== "south") return north;
+    return { winter: "summer", spring: "autumn", summer: "winter", autumn: "spring" }[north];
+  }
+  // The holiday a date is in, if any. `valentine` is the day lovers are celebrated where the office is:
+  // [6, 12] in Brazil, [2, 14] elsewhere.
+  function holidayOf(y, m, d, valentine = [2, 14]) {
+    const t = day(y, m, d);
+    if ((m === 12) || (m === 1 && d <= 6)) return "christmas";
+    if ((m === 10 && d >= 17) || (m === 11 && d === 1)) return "halloween";
+    const [em, ed] = easter(y), e = day(y, em, ed);
+    if (t >= e - 7 && t <= e + 1) return "easter";
+    const v = day(y, valentine[0], valentine[1]);
+    if (t >= v - 6 && t <= v) return "valentine";
+    return null;
+  }
+  // Where the office is, from the browser's time zone: which hemisphere and which lovers' day.
+  const BRAZIL = /^America\/(Sao_Paulo|Bahia|Fortaleza|Recife|Maceio|Belem|Araguaina|Santarem|Manaus|Cuiaba|Campo_Grande|Porto_Velho|Boa_Vista|Rio_Branco|Eirunepe|Noronha)$/;
+  const SOUTH = /^(America\/(Argentina\/.*|Buenos_Aires|Santiago|Montevideo|Asuncion|La_Paz|Lima)|Australia\/.*|Pacific\/(Auckland|Chatham|Fiji|Tongatapu|Noumea)|Africa\/(Johannesburg|Maputo|Harare|Lusaka|Windhoek|Gaborone|Maseru|Mbabane|Luanda|Lubumbashi|Blantyre)|Indian\/(Mauritius|Reunion|Antananarivo)|Antarctica\/.*)$/;
+  function placeOf(timeZone) {
+    const tz = String(timeZone || "");
+    const brazil = BRAZIL.test(tz);
+    return { hemisphere: SOUTH.test(tz) || (brazil && tz !== "America/Boa_Vista") ? "south" : "north", valentine: brazil ? [6, 12] : [2, 14] };
+  }
+  // pref: "auto" | "off" | a season | a holiday. A forced holiday keeps the date's season under it.
+  function resolve(date, pref, place) {
+    const p = place || { hemisphere: "north", valentine: [2, 14] };
+    const y = date.getFullYear(), m = date.getMonth() + 1, d = date.getDate();
+    const season = seasonOf(y, m, d, p.hemisphere);
+    if (pref === "off") return { season: null, holiday: null, key: "off" };
+    if (SEASONS.includes(pref)) return { season: pref, holiday: null, key: pref };
+    const holiday = HOLIDAYS.includes(pref) ? pref : holidayOf(y, m, d, p.valentine);
+    return { season, holiday, key: `${season}:${holiday || ""}` };
+  }
+  return { SEASONS, HOLIDAYS, easter, seasonOf, holidayOf, placeOf, resolve };
+})();
+if (typeof module !== "undefined") module.exports = { ...(module.exports || {}), SEASON };
+"""
+
 PAGE = r"""<!doctype html>
 <html lang="en">
 <head>
@@ -774,7 +830,11 @@ code { font-family: ui-monospace, Menlo, monospace; }
   border-bottom: 1px solid var(--line); background: var(--panel); }
 .brand { font-family: var(--pixel); font-size: 12px; letter-spacing: .5px; }
 .ticket-title { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
-.grow { flex: 1; min-width: 0; }
+.grow { flex: 1 1 260px; min-width: 200px; }
+@keyframes twinkle { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
+.room .twinkle { animation: twinkle 1.6s ease-in-out infinite; }
+.room .twinkle:nth-of-type(2n) { animation-delay: .8s; }
+@media (prefers-reduced-motion: reduce) { .room .twinkle { animation: none; } }
 .picker { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; }
 .picker select { background: var(--panel-2); color: var(--ink); border: 1px solid var(--line); border-radius: 8px;
   padding: 6px 8px; font: inherit; font-size: 13px; max-width: 260px; }
@@ -946,6 +1006,11 @@ figcaption { color: var(--muted); font-size: 11px; margin-top: 4px; }
       <div class="grow"><b id="ticket"></b> <span class="ticket-title" id="ticketTitle"></span></div>
       <label class="picker" id="projectWrap" hidden><span>Project</span><select id="projectPicker" aria-label="Project"></select></label>
       <label class="picker" id="pickerWrap" hidden><span>Workflow</span><select id="runPicker" aria-label="Workflow run"></select></label>
+      <label class="picker" id="themeWrap" title="The office dresses for the season and the holiday"><span>Decor</span><select id="themePicker" aria-label="Office decoration">
+        <option value="auto">Auto</option><option value="off">Off</option>
+        <optgroup label="Season"><option value="spring">Spring</option><option value="summer">Summer</option><option value="autumn">Autumn</option><option value="winter">Winter</option></optgroup>
+        <optgroup label="Holiday"><option value="christmas">Christmas</option><option value="halloween">Halloween</option><option value="easter">Easter</option><option value="valentine">Valentine's</option></optgroup>
+      </select></label>
       <span id="statusChip"></span>
     </div>
     <div class="room-wrap"><svg class="room" id="room" role="img" aria-label="The agents at their desks"></svg></div>
@@ -980,6 +1045,7 @@ function setHash(agent, tab) {
   history.replaceState(null, "", text ? `#${text}` : location.pathname);
 }
 __SIM__
+__SEASON__
 const ROLE_OF_STAGE = { T0: "Setup", T1: "Planner", T2: "Planner", T3: "Planner", T4: "Implementer", T4L: "Tech Lead",
   T5: "Quality gate", T6: "Reviewer", T7: "Device", T8: "Delivery", T9: "Orchestrator", T10: "PR Watcher" };
 const ROLE_ALIAS = { Triage: "Planner", Localizer: "Planner", Telemetry: "Orchestrator", Bootstrap: "Orchestrator" };
@@ -1069,6 +1135,22 @@ function bossDesk() {
 const desks = () => DATA.ticket ? [bossDesk(), ...(DATA.desks || [])] : [];
 const deskOf = role => desks().find(d => d.role === role) || { role, colour: role === "Orchestrator" ? "#d4a72c" : "#888", state: "idle" };
 
+/* ---------- seasons and holidays: the office's own decoration ---------- */
+// What the room wears today: the season where the office is, with the holiday of the week on top.
+// The picker can force one or turn it off ("off" draws the plain office).
+const PLACE = (() => {
+  let tz = "";
+  try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone; } catch (e) { /* no Intl: northern defaults */ }
+  const place = SEASON.placeOf(tz);
+  try { const h = localStorage.getItem("office.hemisphere"); if (h === "north" || h === "south") place.hemisphere = h; } catch (e) { /* storage blocked */ }
+  return place;
+})();
+let THEME_PREF = "auto";
+try { THEME_PREF = localStorage.getItem("office.theme") || "auto"; } catch (e) { /* storage blocked: automatic */ }
+let THEME = SEASON.resolve(new Date(), THEME_PREF, PLACE);
+const THEME_NAME = { spring: "spring", summer: "summer", autumn: "autumn", winter: "winter", christmas: "Christmas",
+  halloween: "Halloween", easter: "Easter", valentine: "Valentine's" };
+
 /* ---------- isometric room ---------- */
 const TW = 56, TH = 28, W = SIM.W, D = SIM.D, WALL = 112, PAD = 26;
 // The office for the agents on this page; rebuilt when a team joins (more desks, other walkways).
@@ -1114,7 +1196,8 @@ function walls() {
   out += poly([iso(0, 0, 10), iso(W, 0, 10), iso(W, 0, 0), iso(0, 0, 0)], "#5e4a3a");
   out += poly([iso(0, 0, 10), iso(0, D, 10), iso(0, D, 0), iso(0, 0, 0)], "#4f3e31");
   for (const wx of [1.4, 9.0]) {
-    out += poly([iso(wx, 0, 86), iso(wx + 1.8, 0, 86), iso(wx + 1.8, 0, 40), iso(wx, 0, 40)], "#cfe9ff");
+    out += poly([iso(wx, 0, 86), iso(wx + 1.8, 0, 86), iso(wx + 1.8, 0, 40), iso(wx, 0, 40)], windowGlass());
+    out += windowView(wx);
     out += poly([iso(wx + 0.88, 0, 86), iso(wx + 0.92, 0, 86), iso(wx + 0.92, 0, 40), iso(wx + 0.88, 0, 40)], "#6d86a8");
     out += poly([iso(wx, 0, 64), iso(wx + 1.8, 0, 64), iso(wx + 1.8, 0, 62), iso(wx, 0, 62)], "#6d86a8");
   }
@@ -1130,7 +1213,7 @@ function walls() {
   out += poly([iso(0, 2.45, 80), iso(0, 3.35, 80), iso(0, 3.35, 58), iso(0, 2.45, 58)], "#3d8bfd");
   const [cx, cy] = iso(0, 6, 76);
   out += `<g transform="matrix(1 -0.5 0 1 ${cx} ${cy})"><ellipse cx="0" cy="0" rx="10" ry="10" fill="#f4f1de" stroke="#222" stroke-width="1.5"/><path d="M0 0 V-6 M0 0 H4" stroke="#222" stroke-width="1.4"/></g>`;
-  return out;
+  return out + wallDecor();
 }
 function bubble(x, y, text, bad) {
   const words = String(text || "").slice(0, 48).split(" "), lines = [""];
@@ -1205,10 +1288,7 @@ function drawFurnitureBody(f, ctx) {
     for (let i = 0; i < 3; i++) m += poly([iso(x + 0.5, fy, 24 - i * 4), iso(x + 0.95, fy, 24 - i * 4), iso(x + 0.95, fy, 22.6 - i * 4), iso(x + 0.5, fy, 22.6 - i * 4)], "#5d6673");
     return m;
   }
-  if (f.kind === "plant") {
-    const [px, py] = iso(f.x + 0.22, f.y + 0.22, 14);
-    return box(f.x, f.y, 0, 0.45, 0.45, 14, "#b5643a") + `<ellipse cx="${px}" cy="${py - 10}" rx="13" ry="12" fill="#3f9b4b" stroke="rgba(0,0,0,.3)"/><ellipse cx="${px - 5}" cy="${py - 16}" rx="7" ry="7" fill="#57b864"/>`;
-  }
+  if (f.kind === "plant") return drawPlant(f);
   if (f.kind === "cooler") {
     const [px, py] = iso(f.x + 0.25, f.y + 0.25, 26);
     return box(f.x, f.y, 0, 0.5, 0.5, 26, "#e8e8ee") + `<ellipse cx="${px}" cy="${py - 9}" rx="8" ry="10" fill="#8fd3ff" stroke="rgba(0,0,0,.3)"/>`;
@@ -1282,6 +1362,121 @@ function placements(now) {
   for (const role of OFFICE.AGENTS) out[role] = { role, ...OFFICE.stateAt(seed, role, now, work) };
   return out;
 }
+/* ---------- decoration for the season and the holiday (THEME); "off" draws none of it ---------- */
+const GLASS = { spring: "#d7efff", summer: "#a9dcff", autumn: "#ffe0b8", winter: "#e3ebf3" };
+const windowGlass = () => THEME.holiday === "halloween" ? "#3b2d5c" : GLASS[THEME.season] || "#cfe9ff";
+const onBack = (x, z, body) => { const [bx, by] = iso(x, 0, z); return `<g transform="matrix(1 0.5 0 1 ${n1(bx)} ${n1(by)})">${body}</g>`; };
+const dot = (x, y, r, fill, extra = "") => `<circle cx="${n1(x)}" cy="${n1(y)}" r="${r}" fill="${fill}" ${extra}/>`;
+const heart = (x, y, r, fill) => `<path d="M${n1(x)} ${n1(y + r * 0.9)} C${n1(x - r * 1.6)} ${n1(y - r * 0.2)} ${n1(x - r * 0.7)} ${n1(y - r * 1.3)} ${n1(x)} ${n1(y - r * 0.45)} C${n1(x + r * 0.7)} ${n1(y - r * 1.3)} ${n1(x + r * 1.6)} ${n1(y - r * 0.2)} ${n1(x)} ${n1(y + r * 0.9)} Z" fill="${fill}" stroke="rgba(0,0,0,.35)" stroke-width=".6"/>`;
+const bat = (x, y, s = 1) => `<path d="M${n1(x)} ${n1(y)} q${-3 * s} ${-3 * s} ${-7 * s} ${-1 * s} q${1.5 * s} ${1 * s} ${1 * s} ${3 * s} q${2 * s} ${-1.4 * s} ${3 * s} ${0.6 * s} q${1 * s} ${-1.6 * s} ${3 * s} ${-0.6 * s} q${2 * s} ${-1 * s} ${3 * s} ${0.6 * s} q${1 * s} ${-2 * s} ${3 * s} ${-0.6 * s} q${-0.5 * s} ${-2 * s} ${1 * s} ${-3 * s} q${-4 * s} ${-2 * s} ${-7 * s} ${1 * s} Z" fill="#1c1426"/>`;
+// Points on the window pane (u across 0..1, z height), for what is seen outside.
+function windowView(wx) {
+  const at = (u, z) => iso(wx + u * 1.8, 0, z);
+  let out = "";
+  if (THEME.holiday === "halloween") {
+    const [mx, my] = at(0.74, 76);
+    out += dot(mx, my, 6, "#fff3b0") + dot(mx + 2.6, my - 1.6, 5, "#3b2d5c");
+    const [b1x, b1y] = at(0.3, 72), [b2x, b2y] = at(0.48, 80);
+    return out + bat(b1x, b1y, 0.8) + bat(b2x, b2y, 0.6);
+  }
+  if (THEME.season === "summer") {
+    const [sx, sy] = at(0.78, 77);
+    out += dot(sx, sy, 6, "#ffd23f", 'stroke="#e8a317" stroke-width=".8"');
+    out += poly([at(0, 40), at(1, 40), at(1, 45), at(0.5, 48), at(0, 44)], "#7cc36a", 'stroke="none"');
+  } else if (THEME.season === "spring") {
+    const [ax, ay] = at(0, 80), [bx, by] = at(0.55, 72);
+    out += `<path d="M${n1(ax)} ${n1(ay)} L${n1(bx)} ${n1(by)}" stroke="#6b4a32" stroke-width="1.6"/>`;
+    for (const [u, z] of [[0.12, 81], [0.24, 77], [0.36, 76], [0.48, 72], [0.3, 73], [0.55, 75]]) { const [x, y] = at(u, z); out += dot(x, y, 1.8, "#f7a8c8", 'stroke="#d9729c" stroke-width=".4"'); }
+  } else if (THEME.season === "autumn") {
+    for (const [u, z, c] of [[0.15, 78, "#d9662b"], [0.4, 66, "#e39a3b"], [0.62, 80, "#b8441f"], [0.82, 58, "#d9662b"], [0.3, 50, "#e39a3b"]]) {
+      const [x, y] = at(u, z);
+      out += `<ellipse cx="${n1(x)}" cy="${n1(y)}" rx="2.2" ry="1.1" fill="${c}" transform="rotate(${Math.round(u * 140 - 40)} ${n1(x)} ${n1(y)})"/>`;
+    }
+  } else if (THEME.season === "winter") {
+    out += poly([at(0, 40), at(1, 40), at(1, 44), at(0, 46)], "#ffffff", 'stroke="none"');
+    for (const [u, z] of [[0.1, 82], [0.3, 74], [0.52, 84], [0.7, 68], [0.88, 78], [0.2, 58], [0.62, 54], [0.42, 64], [0.85, 50]]) { const [x, y] = at(u, z); out += dot(x, y, 1.1, "#ffffff"); }
+  }
+  return out;
+}
+// A string sagging along the top of the back and left walls, hung with the holiday's ornaments.
+function garland() {
+  const kind = THEME.holiday;
+  const colours = { christmas: ["#e74c3c", "#f1c40f", "#2ecc71", "#3498db"], halloween: ["#ff8c1a", "#6c3483"],
+    easter: ["#f8b4d9", "#b8e0f6", "#fff3b0", "#c7f0bd"], valentine: ["#e74c6f", "#ff9eb5"] }[kind];
+  const runs = [[[0.25, 0], [12.8, 0]], [[0, 0.25], [0, 9.8]]];
+  let out = "", n = 0;
+  for (const [[ax, ay], [bx, by]] of runs) {
+    const length = Math.hypot(bx - ax, by - ay), swags = Math.max(1, Math.round(length / 2.2)), steps = swags * 8;
+    const point = i => { const u = i / steps, sag = Math.sin(Math.PI * ((u * swags) % 1)); return iso(ax + (bx - ax) * u, ay + (by - ay) * u, 104 - 6 * sag); };
+    out += `<path d="M${Array.from({ length: steps + 1 }, (_, i) => point(i).map(n1).join(" ")).join(" L")}" fill="none" stroke="${kind === "christmas" ? "#2e7d32" : "#3a3340"}" stroke-width="${kind === "christmas" ? 2.4 : 0.9}"/>`;
+    for (let i = 2; i < steps; i += 4) {
+      const [x, y] = point(i), c = colours[n++ % colours.length];
+      if (kind === "christmas") out += `<rect x="${n1(x - 0.9)}" y="${n1(y + 0.4)}" width="1.8" height="1.6" fill="#6d6d6d"/>` + `<ellipse cx="${n1(x)}" cy="${n1(y + 4)}" rx="1.9" ry="2.6" fill="${c}" stroke="rgba(0,0,0,.35)" stroke-width=".5" class="twinkle"/>`;
+      else if (kind === "valentine") out += heart(x, y + 3.6, 2.6, c);
+      else out += `<polygon points="${n1(x - 3.2)},${n1(y)} ${n1(x + 3.2)},${n1(y)} ${n1(x)},${n1(y + 7.5)}" fill="${c}" stroke="rgba(0,0,0,.35)" stroke-width=".5"/>`;
+    }
+  }
+  return out;
+}
+// The holiday's piece on the free stretch of the back wall, between the second window and the copa.
+function wallDecor() {
+  if (!THEME.holiday) return "";
+  let out = garland();
+  if (THEME.holiday === "christmas") {
+    out += onBack(11.4, 78, `<circle r="9" fill="none" stroke="#1e5e2f" stroke-width="6.5"/><circle r="9" fill="none" stroke="#2e8b47" stroke-width="3.6" stroke-dasharray="2 2.4"/>${[[0, -9], [7.8, -4.5], [7.8, 4.5], [-7.8, 4.5], [-7.8, -4.5]].map(([x, y]) => dot(x, y, 1.5, "#e74c3c")).join("")}<path d="M-4 10 L0 7 L4 10 L4 6 L0 7 L-4 6 Z" fill="#d63031" stroke="#7a1414" stroke-width=".5"/>`);
+  } else if (THEME.holiday === "halloween") {
+    out += onBack(11.4, 82, bat(-6, 0, 0.9) + bat(5, -6, 0.7) + bat(2, 8, 0.6));
+    out += onBack(11.4, 64, `<path d="M-10 -14 L10 -14 M-6 -14 L-6 -6 M4 -14 L4 -2" stroke="#d9d9d9" stroke-width=".6"/><circle cx="-6" cy="-5" r="1.6" fill="#1c1426"/><circle cx="4" cy="-1" r="1.4" fill="#1c1426"/>`);
+  } else if (THEME.holiday === "easter") {
+    out += onBack(11.4, 76, `<ellipse rx="7.5" ry="10" fill="#fbe7a1" stroke="rgba(0,0,0,.4)" stroke-width=".8"/><path d="M-7.3 -2 l3 -3 l3 3 l3 -3 l3 3 l3 -3 l2.6 2.6" fill="none" stroke="#e17ab0" stroke-width="1.6"/><path d="M-7 4 h14" stroke="#7ec8e3" stroke-width="2"/>${dot(-3, 7.5, 1, "#9b59b6")}${dot(1, 7.8, 1, "#9b59b6")}${dot(4, 6.4, 1, "#9b59b6")}`);
+  } else if (THEME.holiday === "valentine") {
+    out += onBack(11.4, 76, heart(0, 0, 8, "#e74c6f") + heart(-8, -9, 3, "#ff9eb5") + heart(9, -7, 2.6, "#ff9eb5"));
+  }
+  return out;
+}
+function pumpkin(x, y) {
+  return `<g transform="translate(${n1(x)} ${n1(y)}) scale(1.6) translate(${n1(-x)} ${n1(-y)})"><ellipse cx="${n1(x)}" cy="${n1(y - 4)}" rx="6.5" ry="4.8" fill="#f07f13" stroke="#7a3b05" stroke-width=".8"/><path d="M${n1(x - 2.2)} ${n1(y - 8.4)} Q${n1(x - 3)} ${n1(y - 4)} ${n1(x - 2.2)} ${n1(y + 0.4)} M${n1(x + 2.2)} ${n1(y - 8.4)} Q${n1(x + 3)} ${n1(y - 4)} ${n1(x + 2.2)} ${n1(y + 0.4)}" stroke="#c0600c" stroke-width=".7" fill="none"/><rect x="${n1(x - 0.8)}" y="${n1(y - 11)}" width="1.6" height="2.8" fill="#4e7d2a"/><path d="M${n1(x - 3.8)} ${n1(y - 5)} l1.4 -1.8 l1.4 1.8 Z M${n1(x + 1)} ${n1(y - 5)} l1.4 -1.8 l1.4 1.8 Z M${n1(x - 3)} ${n1(y - 2.6)} q3 2 6 0 l-1.2 .9 l-1 -.6 l-1 .7 l-1 -.7 l-1 .6 Z" fill="#ffd54a" stroke="#5a2a00" stroke-width=".4"/></g>`;
+}
+function drawPlant(f) {
+  const [px, py] = iso(f.x + 0.22, f.y + 0.22, 14);
+  const pot = box(f.x, f.y, 0, 0.45, 0.45, 14, "#b5643a");
+  if (THEME.holiday === "christmas") {  // the potted plants become little decorated pines
+    let tree = pot;
+    for (const [w, top, bottom, fill] of [[15, 34, 4, "#1e6b35"], [12, 26, -4, "#26824a"], [8, 16, -12, "#2e9656"]]) {
+      tree += `<polygon points="${n1(px - w)},${n1(py - bottom)} ${n1(px + w)},${n1(py - bottom)} ${n1(px)},${n1(py - top - 10)}" fill="${fill}" stroke="rgba(0,0,0,.3)" stroke-width=".8" stroke-linejoin="round"/>`;
+    }
+    tree += [[-6, -2, "#e74c3c"], [5, -4, "#f1c40f"], [-2, -11, "#3498db"], [4, -15, "#e74c3c"], [-3, -21, "#f1c40f"]].map(([dx, dy, c]) => dot(px + dx, py + dy, 1.7, c, 'class="twinkle"')).join("");
+    return tree + `<polygon points="${[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(i => { const r = i % 2 ? 1.6 : 4, a = -Math.PI / 2 + i * Math.PI / 5; return `${n1(px + r * Math.cos(a))},${n1(py - 45 + r * Math.sin(a))}`; }).join(" ")}" fill="#ffd23f" stroke="#c9a227" stroke-width=".5"/>`;
+  }
+  const leaf = { autumn: ["#c8642b", "#e39a3b"], winter: ["#2f7d4a", "#3f8f58"] }[THEME.season] || ["#3f9b4b", "#57b864"];
+  let out = pot + `<ellipse cx="${px}" cy="${py - 10}" rx="13" ry="12" fill="${leaf[0]}" stroke="rgba(0,0,0,.3)"/><ellipse cx="${px - 5}" cy="${py - 16}" rx="7" ry="7" fill="${leaf[1]}"/>`;
+  const spots = [[-7, -6], [4, -15], [6, -4], [-2, -19], [-9, -14]];
+  if (THEME.season === "spring") out += spots.map(([dx, dy]) => dot(px + dx, py + dy, 1.8, "#f7a8c8", 'stroke="#d9729c" stroke-width=".4"')).join("");
+  if (THEME.season === "summer") out += spots.slice(0, 3).map(([dx, dy]) => dot(px + dx, py + dy, 2, "#ffd23f", 'stroke="#c98d1a" stroke-width=".4"')).join("");
+  if (THEME.season === "winter") out += `<path d="M${n1(px - 11)} ${n1(py - 16)} Q${n1(px - 5)} ${n1(py - 26)} ${n1(px + 4)} ${n1(py - 22)} Q${n1(px + 10)} ${n1(py - 20)} ${n1(px + 12)} ${n1(py - 13)} Q${n1(px)} ${n1(py - 17)} ${n1(px - 11)} ${n1(py - 16)} Z" fill="#fff" stroke="rgba(0,0,0,.2)" stroke-width=".5"/>`;
+  if (THEME.holiday === "valentine") out += spots.map(([dx, dy]) => dot(px + dx, py + dy, 2, "#c0392b", 'stroke="#7a1414" stroke-width=".4"')).join("") + heart(px + 9, py - 24, 3.2, "#e74c6f");
+  const [gx, gy] = iso(f.x + 0.75, f.y + 0.3, 0);
+  if (THEME.holiday === "halloween") out += pumpkin(gx, gy);
+  if (THEME.holiday === "easter") out += [[-3, 0, "#f8b4d9"], [2, 1.5, "#b8e0f6"], [6, -0.5, "#fff3b0"]].map(([dx, dy, c]) => `<ellipse cx="${n1(gx + dx * 1.5)}" cy="${n1(gy + dy - 4)}" rx="3.3" ry="4.3" fill="${c}" stroke="rgba(0,0,0,.4)" stroke-width=".6"/>`).join("");
+  return out;
+}
+// The holiday's hat over an agent's head (head centre cx, cy; radius about 10). None outside a holiday.
+const HAT_LIFT = { "": 0, christmas: 6, halloween: 14, easter: 12, valentine: 10 };
+function holidayHat(cx, cy, back) {
+  const h = THEME.holiday;
+  if (h === "christmas") return shape(`M${cx - 10.4} ${cy - 4} C${cx - 9} ${cy - 15} ${cx + 3} ${cy - 20} ${cx + 13} ${cy - 13} L${cx + 9.6} ${cy - 4} Z`, "#d63031")
+    + `<rect x="${n1(cx - 11)}" y="${n1(cy - 6)}" width="22" height="4.4" rx="2.2" fill="#f5f5f5" stroke="${OL}" stroke-width="${OW}"/>` + oval(cx + 13, cy - 13, 2.6, 2.6, "#f5f5f5");
+  if (h === "halloween") return oval(cx, cy - 6, 15, 3.4, "#3d2a5c")
+    + shape(`M${cx - 7.5} ${cy - 7} L${cx + 1} ${cy - 26} Q${cx + 4} ${cy - 27} ${cx + 6} ${cy - 23} L${cx + 7.5} ${cy - 7} Z`, "#4a3470")
+    + `<rect x="${n1(cx - 7.4)}" y="${n1(cy - 10.6)}" width="14.8" height="3" fill="#ff8c1a" stroke="${OL}" stroke-width=".6"/>`;
+  if (h === "easter") {
+    const ear = (x, tilt) => `<g transform="rotate(${tilt} ${n1(x)} ${n1(cy - 9)})">${oval(x, cy - 18, 3, 8.6, "#fafafa")}<ellipse cx="${n1(x)}" cy="${n1(cy - 18)}" rx="1.4" ry="6" fill="#f8b4d9"/></g>`;
+    return ear(cx - 4.5, -12) + ear(cx + 4.5, 12) + `<path d="M${n1(cx - 9.6)} ${n1(cy - 2)} C${n1(cx - 9.6)} ${n1(cy - 13)} ${n1(cx + 9.6)} ${n1(cy - 13)} ${n1(cx + 9.6)} ${n1(cy - 2)}" fill="none" stroke="#f8b4d9" stroke-width="2"/>`;
+  }
+  if (h === "valentine") return `<path d="M${n1(cx - 9.6)} ${n1(cy - 2)} C${n1(cx - 9.6)} ${n1(cy - 13)} ${n1(cx + 9.6)} ${n1(cy - 13)} ${n1(cx + 9.6)} ${n1(cy - 2)} M${n1(cx - 4)} ${n1(cy - 9)} L${n1(cx - 6)} ${n1(cy - 18)} M${n1(cx + 4)} ${n1(cy - 9)} L${n1(cx + 6)} ${n1(cy - 18)}" fill="none" stroke="${OL}" stroke-width="1.2"/>` + heart(cx - 6, cy - 19, 3.2, "#e74c6f") + heart(cx + 6, cy - 19, 3.2, "#e74c6f");
+  return "";
+}
+
 /* ---------- characters: cute Habbo-style people seen three-quarters ---------- */
 // Base drawing faces south-west (+y, toward the front of the room); south-east (+x) mirrors it.
 // North-east (-y) and north-west (-x) are the back views. Rounded limbs with an outline, big head.
@@ -1306,7 +1501,7 @@ function limb(points, width, colour) {
   return `<path d="${d}" fill="none" stroke="${OL}" stroke-width="${width + 2 * OW}" stroke-linecap="round" stroke-linejoin="round"/><path d="${d}" fill="none" stroke="${colour}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round"/>`;
 }
 function chibiHead(desk, pal, back, cx, cy) {
-  const st = STYLE[desk.role] || {};
+  const st = STYLE[desk.role] || {}, hat = holidayHat(cx, cy, back);
   let h = "";
   if (st.hair === "bun") h += oval(cx + (back ? -3 : 4), cy - 9.6, 3.6, 3.4, pal.hair);
   if (st.hair === "long") h += shape(`M${cx - (back ? 9 : -3)} ${cy - 2} L${cx - (back ? 9.6 : -2)} ${cy + 13} Q${cx} ${cy + 15} ${cx + (back ? 9.6 : 9.8)} ${cy + 12} L${cx + 9.6} ${cy - 2} Z`, pal.hairD);
@@ -1331,12 +1526,12 @@ function chibiHead(desk, pal, back, cx, cy) {
     h += `<ellipse cx="${n1(cx - 8)}" cy="${n1(cy + 4)}" rx="1.5" ry=".9" fill="#ff8a8a" opacity=".55"/><ellipse cx="${n1(cx + 0.8)}" cy="${n1(cy + 4.2)}" rx="1.4" ry=".85" fill="#ff8a8a" opacity=".5"/>`;
     if (st.acc === "glasses") h += `<g fill="none" stroke="${OL}" stroke-width=".9"><circle cx="${n1(cx - 6)}" cy="${n1(cy + 1)}" r="2.6"/><circle cx="${n1(cx - 1.4)}" cy="${n1(cy + 1)}" r="2.6"/><path d="M${n1(cx - 3.4)} ${n1(cy + 0.8)} h-.1 M${n1(cx + 1.2)} ${n1(cy + 0.6)} L${n1(cx + 7)} ${n1(cy - 0.2)}"/></g>`;
   }
-  if (st.acc === "beanie") h += shape(`M${cx - 10} ${cy - 2.4} C${cx - 9.8} ${cy - 15.5} ${cx + 9.8} ${cy - 15.5} ${cx + 10} ${cy - 2.4} Z`, st.tint || "#e67e22")
+  if (st.acc === "beanie" && !hat) h += shape(`M${cx - 10} ${cy - 2.4} C${cx - 9.8} ${cy - 15.5} ${cx + 9.8} ${cy - 15.5} ${cx + 10} ${cy - 2.4} Z`, st.tint || "#e67e22")
     + `<rect x="${n1(cx - 10.2)}" y="${n1(cy - 4)}" width="20.4" height="3.4" rx="1.6" fill="${shade(st.tint || "#e67e22", .87)}" stroke="${OL}" stroke-width="${OW}"/>` + oval(cx, cy - 14.4, 2.2, 2.2, "#f5f0e6");
-  if (st.acc === "cap") h += shape(`M${cx - 9.9} ${cy - 2.6} C${cx - 9.8} ${cy - 14.6} ${cx + 9.8} ${cy - 14.6} ${cx + 9.9} ${cy - 2} Z`, "#1abc9c")
+  if (st.acc === "cap" && !hat) h += shape(`M${cx - 9.9} ${cy - 2.6} C${cx - 9.8} ${cy - 14.6} ${cx + 9.8} ${cy - 14.6} ${cx + 9.9} ${cy - 2} Z`, "#1abc9c")
     + (back ? "" : `<ellipse cx="${n1(cx - 10.5)}" cy="${n1(cy - 2.6)}" rx="6.4" ry="2.2" fill="#16a085" stroke="${OL}" stroke-width="${OW}" transform="rotate(-14 ${n1(cx - 10.5)} ${n1(cy - 2.6)})"/>`);
   if (st.acc === "headphones") h += `<path d="M${n1(cx - 9.6)} ${n1(cy - 1)} C${n1(cx - 10.4)} ${n1(cy - 15.5)} ${n1(cx + 10.4)} ${n1(cy - 15.5)} ${n1(cx + 9.6)} ${n1(cy)}" fill="none" stroke="${OL}" stroke-width="2.6"/>` + oval(back ? cx - 8.8 : cx + 8.6, cy + 1, 2.6, 3.4, "#34495e");
-  return h;
+  return h + hat;
 }
 function chibiTorso(desk, pal, back, top, bottom) {
   const st = STYLE[desk.role] || {};
@@ -1385,7 +1580,7 @@ function figure(desk, fx, fy, face, pose, s = 1.12) {
   g += chibiHead(desk, pal, back, -0.6, hy);
   const near = pose === "type" ? [-10.2, top + 9] : [-7.6, top + 11];
   const hand = [fx + flip * near[0] * s, fy + near[1] * s];
-  return { svg: `<g transform="translate(${n1(fx)} ${n1(fy)}) scale(${(flip * s).toFixed(2)} ${s})">${g}</g>`, top: fy + (hy - 14) * s, hand };
+  return { svg: `<g transform="translate(${n1(fx)} ${n1(fy)}) scale(${(flip * s).toFixed(2)} ${s})">${g}</g>`, top: fy + (hy - 14 - HAT_LIFT[THEME.holiday || ""]) * s, hand };
 }
 
 // Small pictograms for what an idle agent is doing (drawn, so they look the same in every browser).
@@ -1992,6 +2187,25 @@ function renderHistory() {
 renderHeader();
 renderHistory();
 renderRoom();
+// The decoration picker; on Auto the room changes by itself when the date crosses into another season or holiday.
+function setupThemePicker() {
+  const picker = document.getElementById("themePicker");
+  const label = () => { const t = SEASON.resolve(new Date(), "auto", PLACE); picker.options[0].textContent = `Auto (${[THEME_NAME[t.season], t.holiday && THEME_NAME[t.holiday]].filter(Boolean).join(" · ")})`; };
+  picker.value = [...picker.options].some(o => o.value === THEME_PREF) ? THEME_PREF : "auto";
+  label();
+  const apply = () => {
+    const next = SEASON.resolve(new Date(), THEME_PREF, PLACE);
+    if (next.key !== THEME.key) { THEME = next; renderRoom(); }
+    label();
+  };
+  picker.onchange = () => {
+    THEME_PREF = picker.value;
+    try { localStorage.setItem("office.theme", THEME_PREF); } catch (e) { /* storage blocked: this visit only */ }
+    apply();
+  };
+  setInterval(apply, 10 * 60 * 1000);
+}
+setupThemePicker();
 renderSide();
 bindSide();
 setInterval(() => { if (!document.hidden) tickClocks(); }, 1000);

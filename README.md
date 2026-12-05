@@ -222,6 +222,11 @@ the file the Implementer is editing and the run's activity as a chat. Click a de
 agent produced: the plan, the gate's checks, the review, the device report with before/after
 screenshots, the PR description. One page covers every app and run.
 
+The office dresses for the date: the season where you are (the hemisphere comes from the browser's time
+zone) and, in their week, Christmas, Halloween, Easter and Valentine's Day (12 June in Brazil), with hats
+for the agents. The Decor picker in the top bar forces one of them or turns it off; the choice stays in
+the browser. The art is drawn by the page itself, so nothing is downloaded.
+
 ![The agent office: a team of three Implementers works, each with its clock and the file it is editing](docs/office.png)
 
 ![Clicking the Implementer opens its live changes](docs/office-panel.png)
