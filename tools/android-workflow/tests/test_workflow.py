@@ -1575,6 +1575,37 @@ class TelemetryTests(unittest.TestCase):
         self.assertEqual(metrics["totals"]["tokens"], 150)
         self.assertIsNotNone(metrics["totals"]["wall_time_seconds"])
 
+    def test_each_attempt_keeps_why_it_ran(self) -> None:
+        with AndroidProject() as root:
+            run(root, {"id": "M-9", "title": "Change ProfileScreen", "type": "chore"})
+            plan = run_dir(root) / "plan.md"
+
+            def planner(note: str) -> None:
+                main(["log", "--target", str(root), "--stage", "Planner", "--status", "started"])
+                plan.write_text(f"# Plan\n\n{note}\n\n- AC1: the profile screen shows the name\n", encoding="utf-8")
+                main(["log", "--target", str(root), "--stage", "Planner", "--status", "completed", "--note", note])
+
+            planner("NEEDS_INPUT: 1 question")
+            planner("READY: 1 AC")  # after the developer's answer: a resume
+            main(["log", "--target", str(root), "--stage", "Quality gate", "--status", "escalated"])
+            main(["log", "--target", str(root), "--stage", "Quality gate", "--status", "completed"])
+            planner("READY: 1 AC, rewritten")  # run again after a clean close
+            stages = read_json(run_dir(root) / "stage-metrics.json")["stages"]
+        # first: the CLI's own Planner step at `start`; continued: the Planner agent taking it over
+        self.assertEqual(stages["T3"]["attempt_reasons"], {"first": 1, "continued": 1, "resumed": 1, "repeat": 1})
+        self.assertEqual(stages["T5"]["attempt_reasons"], {"first": 1, "rework": 1})
+
+    def test_attempt_reason_reads_how_the_last_round_closed(self) -> None:
+        from android_workflow.cli import attempt_reason
+
+        self.assertEqual(attempt_reason({}, "T3"), "first")
+        self.assertEqual(attempt_reason({"attempts": 1, "last_close": {"status": "failed"}}, "T3", resumed=True), "rework")
+        self.assertEqual(attempt_reason({"attempts": 1, "last_close": {"status": "completed"}}, "T3", refused=True), "rework")
+        self.assertEqual(attempt_reason({"attempts": 1, "last_close": {"status": "completed", "actor": "cli"}}, "T8", "host"),
+                         "continued")
+        self.assertEqual(attempt_reason({"attempts": 1, "last_close": {"status": "completed"}}, "T6", "host"), "fix_round")
+        self.assertEqual(attempt_reason({"attempts": 2, "last_close": {"status": "completed"}}, "T0", "host"), "repeat")
+
     def test_a_new_start_resets_metrics(self) -> None:
         with AndroidProject() as root:
             run(root, {"id": "M-2", "title": "Change ProfileScreen", "type": "chore"})

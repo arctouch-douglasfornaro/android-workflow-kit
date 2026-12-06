@@ -160,6 +160,19 @@ Every key of `.ai/android-workflow.json` (all may be left out; Setup writes the 
 Set `ANDROID_WORKFLOW_NO_WATCH=1` to keep the office from starting its background watcher (the tests do,
 and point `ANDROID_WORKFLOW_OFFICE_HOME` at a throwaway folder).
 
+### Attempt reasons
+
+Every counted attempt of a stage keeps why it ran in `RUN/stage-metrics.json`, as counts under
+`stages.<id>.attempt_reasons`: `first`; `resumed` (the round after the developer answered a question,
+after a wait, or after a Planner `NEEDS_INPUT`); `continued` (the agent finishing a step the CLI closed
+first, e.g. the Delivery agent after `finish` drafted the PR); `rework` (the previous round failed,
+escalated or was refused for a missing artifact); `fix_round` (a loop stage, Implementer to PR Watcher,
+run again after a clean close); `repeat` (any other stage run again after a clean close).
+`last_close` keeps how the previous round closed. The retro record copies the counts as
+`stages.<name>.reasons`; `stage.<name>.retried` means rework only, and `retro report` reads a record
+from before reasons existed as `stage.<name>.repeated`. `report` derives the signals again from each
+record, so a sharper rule applies to past runs.
+
 ### Run cost
 
 `retro capture` (and so `finish`, `deliver`, `review post`, a triage's end, `cleanup`) measures what the

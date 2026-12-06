@@ -1174,6 +1174,34 @@ def stage_end(
         "attempts": details.get("attempts", 0 if status == "awaiting_host" else 1),
         "tokens": details.get("tokens"),
     }
+    if metrics["stages"][stage]["attempts"]:
+        metrics["stages"][stage]["attempt_reasons"] = {"first": 1}
+        metrics["stages"][stage]["last_close"] = {"status": status, "actor": "cli"}
+
+
+# Why a stage ran again, kept per attempt in stage-metrics.json (`attempt_reasons`) so the retro tells
+# rework from a round that only went on: first, resumed (after the developer's answer or a wait),
+# continued (the agent finishing what the CLI opened), rework (the last round failed or was refused),
+# fix_round (a loop stage run again by a fix round), repeat (run again after a clean close).
+ATTEMPT_REASONS = ("first", "resumed", "continued", "rework", "fix_round", "repeat")
+REWORK_STATUSES = frozenset({"failed", "escalated", "blocked", "rejected", "changes_requested", "error", "fail"})
+LOOP_STAGES = frozenset({"T4", "T4L", "T5", "T6", "T7", "T10"})
+
+
+def attempt_reason(
+    entry: dict[str, Any], stage: str, actor: str = "cli", resumed: bool = False, refused: bool = False,
+) -> str:
+    """Why this attempt of `stage` happened, from how its previous attempt closed."""
+    if not (entry.get("attempts") or 0):
+        return "first"
+    last = entry.get("last_close") if isinstance(entry.get("last_close"), dict) else {}
+    if refused or last.get("status") in REWORK_STATUSES:
+        return "rework"
+    if resumed or last.get("needs_input"):
+        return "resumed"
+    if last.get("actor") == "cli" and actor != "cli":
+        return "continued"
+    return "fix_round" if stage in LOOP_STAGES else "repeat"
 
 
 def record_stage_metrics(
@@ -1183,9 +1211,28 @@ def record_stage_metrics(
     seconds: float | None = None,
     tokens: int | None = None,
     attempts: int = 1,
+    reason: str | None = None,
+    actor: str = "cli",
+    note: str = "",
+    reasons: dict[str, int] | None = None,
 ) -> None:
-    """Accumulate across rounds: a stage that runs twice costs twice. Unknown stays None, never 0."""
+    """Accumulate across rounds: a stage that runs twice costs twice. Unknown stays None, never 0.
+
+    Each counted attempt keeps its reason (`attempt_reason` when none is given); `reasons` merges counts
+    already classified elsewhere (the Setup logged before `start`)."""
     entry = metrics.setdefault("stages", {}).setdefault(stage, {})
+    if reasons:
+        counts = entry.setdefault("attempt_reasons", {})
+        for key, value in reasons.items():
+            if key in ATTEMPT_REASONS and isinstance(value, int) and value > 0:
+                counts[key] = counts.get(key, 0) + value
+    elif attempts > 0:
+        why = reason if reason in ATTEMPT_REASONS else attempt_reason(entry, stage, actor)
+        counts = entry.setdefault("attempt_reasons", {})
+        counts[why] = counts.get(why, 0) + attempts
+    if attempts > 0:
+        entry["last_close"] = {"status": status, "actor": actor,
+                               **({"needs_input": True} if note.lstrip().upper().startswith("NEEDS_INPUT") else {})}
     entry["status"] = status
     if seconds is not None:
         entry["wall_time_seconds"] = round((entry.get("wall_time_seconds") or 0) + max(seconds, 0), 3)
@@ -3157,6 +3204,10 @@ def _log_pending_setup(
                 pending["seconds"] = round((pending.get("seconds") or 0) + seconds, 3)
             if tokens is not None:
                 pending["tokens"] = (pending.get("tokens") or 0) + tokens
+            why = attempt_reason({"attempts": pending.get("attempts") or 0,
+                                  "last_close": {"status": pending.get("status")}}, "T0", actor)
+            reasons = pending.setdefault("attempt_reasons", {})
+            reasons[why] = reasons.get(why, 0) + 1
             pending["attempts"] = (pending.get("attempts") or 0) + 1
             pending["status"] = status
         write_json(path, pending)
@@ -3175,7 +3226,8 @@ def attach_pending_setup(target: Path, agent_dir: Path, state: dict[str, Any], m
                          str(event.get("note") or ""), role="Setup", at=event.get("at"))
     if pending.get("attempts") or pending.get("tokens") is not None:
         record_stage_metrics(metrics, "T0", "completed", seconds=pending.get("seconds"), tokens=pending.get("tokens"),
-                             attempts=pending.get("attempts") or 0)
+                             attempts=pending.get("attempts") or 0, actor="host",
+                             reasons=pending.get("attempt_reasons") or {"first": 1, "repeat": max((pending.get("attempts") or 0) - 1, 0)})
         if pending.get("tokens") is not None:
             metrics["stages"]["T0"]["tokens_source"] = "reported"
     if isinstance(pending.get("running_since"), (int, float)):
@@ -3340,11 +3392,13 @@ def _log_stage(
                 state_now.setdefault("stages", {}).setdefault(stage, {})["missing_artifact"] = missing
                 save_state(target, state_now)
             raise ValueError(missing)
+    replanned = False
     if stage == "T3" and status == "completed" and read_json(agent_dir / "run-state.json").get("status") != "paused":
         spec_path = agent_dir / "ticket-spec.json"
         spec = read_json(spec_path) if spec_path.is_file() else {}
         if spec.pop("replan", None):  # the Planner finished with the developer's answers
             write_json(spec_path, spec)
+            replanned = True
     # A round that ends without a `started` counts from the last event: read it before this one is logged.
     previous_event = last_stage_log_time(agent_dir)
     append_stage_log(agent_dir, stage, status, actor, note, role=shown)
@@ -3370,7 +3424,7 @@ def _log_stage(
     state.setdefault("stages", {}).setdefault(stage, {})
     previous = str(state["stages"][stage].get("status") or "")
     state["stages"][stage]["status"] = status
-    state["stages"][stage].pop("missing_artifact", None)
+    refused = bool(state["stages"][stage].pop("missing_artifact", None))
     if stage == "T6" and status == "started":
         try:
             # What the Reviewer is about to read: `completed` refuses a review.json of another tree.
@@ -3432,9 +3486,15 @@ def _log_stage(
     else:
         if status not in OPENING_STATUSES:
             entry["round_tokens"] = tokens or 0
+        counted = 0 if status in {"running", "awaiting_host", "started"} else 1
+        resumed = replanned or bool(wait_seconds) or (
+            float(state.get("answered_at") or 0) > float(entry.get("last_logged_at") or entry.get("running_since") or 0)
+            and bool(entry.get("attempts"))
+        )
         record_stage_metrics(
-            metrics, stage, status, seconds=seconds, tokens=tokens,
-            attempts=0 if status in {"running", "awaiting_host", "started"} else 1,
+            metrics, stage, status, seconds=seconds, tokens=tokens, attempts=counted,
+            reason=attempt_reason(entry, stage, actor, resumed=resumed, refused=refused) if counted else None,
+            actor=actor, note=note,
         )
     if status not in OPENING_STATUSES:
         metrics["stages"][stage]["last_logged_at"] = round(now, 3)
@@ -4389,6 +4449,7 @@ def resume(target: Path, question_id: str, answer: str, correct: bool = False) -
     answers[question_id] = answer
     question["answer"] = answer
     write_json(agent_dir / "ticket-spec.json", spec)
+    state["answered_at"] = round(time.time(), 3)  # the next round of the paused stage is a resume, not rework
     state["last_answer"] = {"id": question_id, "question": question.get("question") or question.get("text"),
                             "answer": answer}
     next_question = pending_question(spec, state["answers"])

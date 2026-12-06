@@ -383,11 +383,14 @@ Each run of the three workflows leaves one record on your machine when it ends (
 PR merged or closed, a review posted, a triage posted or done): `~/.cache/android-workflow/retro/runs/`.
 A record holds counts and fixed categories only: the fix rounds, the device verdicts, the questions the
 workflow asked you, the changes human reviewers asked for after our Reviewer approved, the CI failures
-that were ours, the stages' attempts, time and tokens, what each stage and the orchestrator cost (US$ and tokens, read from the hosts' transcripts), and the kit commit. It never holds the ticket, a
+that were ours, the stages' attempts (each with why it ran: first, resumed after your answer, continued, rework after a failed or refused round, fix round, or repeat), time and tokens, what each stage and the orchestrator cost (US$ and tokens, read from the hosts' transcripts), and the kit commit. It never holds the ticket, a
 path, class or name of the app, a person, a log, a capture or code; the app is a salted hash. Agents and
 you can add short notes (`CLI retro note`), which are scrubbed of secrets, personal data, links, ticket
 keys, paths, code names and the app's own names before they are kept, and refused if anything is left.
 Records stay 180 days; `AW_RETRO=0` or `"retro": {"enabled": false}` turns them off.
+
+Only rework counts as a retry (`stage.<name>.retried`); a record captured before attempts had reasons
+shows a stage that ran more than once as `stage.<name>.repeated`, its cause unknown.
 
 `/android-workflow-improve` reads them (`CLI retro report`), keeps the signals seen in 3 runs or more,
 explains each from the records, and writes a plan (`retro/plans/<day>.md`) with the kit file to change,

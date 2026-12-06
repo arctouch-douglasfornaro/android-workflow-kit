@@ -65,7 +65,8 @@ class App:
                        "T6": {"status": "completed", "history": [{"verdict": "changes_requested"}, {"verdict": "approved"}]},
                        "T7": {"status": "completed", "history": [{"verdict": "partial"}]}}})
         write(folder / "stage-metrics.json", {"stages": {
-            "T3": {"status": "completed", "wall_time_seconds": 120.4, "attempts": 2, "tokens": 50_000},
+            "T3": {"status": "completed", "wall_time_seconds": 120.4, "attempts": 2, "tokens": 50_000,
+                   "attempt_reasons": {"first": 1, "rework": 1}},
             "T4": {"status": "completed", "wall_time_seconds": 900.0, "attempts": 3, "tokens": 300_000}}})
         write(folder / "gate-report.json", {"status": "passed", "prior_runs": [{"status": "failed"}]})
         write(folder / "review.json", {"status": "approved", "blocking": [], "concerns": [{"problem": AC_TEXT}],
@@ -153,11 +154,27 @@ class CaptureTests(Base):
         self.assertEqual(record["rounds"], {"gate_failures": 1, "review_changes_requested": 1, "device_not_passed": 1})
         self.assertEqual(record["pr"]["feedback_rounds"], 1)
         self.assertEqual((record["pr"]["changes"], record["pr"]["change_items"], record["pr"]["device_changes"]), (1, 2, 1))
-        self.assertEqual(record["stages"]["planner"], {"status": "completed", "attempts": 2, "seconds": 120, "tokens": 50000})
+        self.assertEqual(record["stages"]["planner"], {"status": "completed", "attempts": 2, "seconds": 120, "tokens": 50000,
+                                                     "reasons": {"first": 1, "rework": 1}})
         for signal in ("ask.business_question", "fix.gate_or_review", "device.partial", "gate.failed",
                        "review.changes_requested", "review.escape", "ci.ours", "stage.planner.retried"):
             self.assertIn(signal, record["signals"])
         self.assertNotIn("stage.implementer.retried", record["signals"])  # fix rounds count elsewhere
+
+    def test_a_resumed_or_repeated_stage_is_not_rework(self) -> None:
+        self.app.development()
+        path = self.app.root / ".ai/workflow/ZN-42/stage-metrics.json"
+        metrics = json.loads(path.read_text(encoding="utf-8"))
+        metrics["stages"]["T3"]["attempt_reasons"] = {"first": 1, "resumed": 1, "bogus": 3}
+        metrics["stages"]["T8"] = {"status": "completed", "attempts": 3}  # captured before reasons existed
+        path.write_text(json.dumps(metrics), encoding="utf-8")
+        retro.capture(self.app.root)
+        [record] = self.stored()
+        self.assertEqual(record["stages"]["planner"]["reasons"], {"first": 1, "resumed": 1})
+        self.assertNotIn("stage.planner.retried", record["signals"])
+        self.assertNotIn("stage.planner.repeated", record["signals"])
+        self.assertIn("stage.delivery.repeated", record["signals"])
+        self.assertNotIn("stage.delivery.retried", record["signals"])
 
     def test_same_run_same_key_and_outcome_from_the_caller(self) -> None:
         self.app.development()
@@ -270,6 +287,17 @@ class ReportTests(Base):
         self.seed([["device.partial"], ["ask.business_question"]])
         data = retro.report(since_days=None, signal="device.partial")
         self.assertEqual([record["key"] for record in data["records"]], ["a10"])
+
+    def test_a_retry_stored_before_attempt_reasons_reads_as_repeated(self) -> None:
+        self.seed([["stage.planner.retried"]] * 3)
+        for index in range(3):
+            path = self.store / f"runs/a1{index}.json"
+            record = json.loads(path.read_text(encoding="utf-8"))
+            record["stages"]["planner"] = {"attempts": 2}
+            write(path, record)
+        signals = {item["signal"] for item in retro.report(since_days=None)["candidates"]}
+        self.assertIn("stage.planner.repeated", signals)
+        self.assertNotIn("stage.planner.retried", signals)
 
     def test_old_records_are_left_out_and_pruned(self) -> None:
         self.seed([["device.partial"]])

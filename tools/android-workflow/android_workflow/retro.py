@@ -49,6 +49,7 @@ NOTE_STAGES = ("setup", "planner", "tech_lead", "implementer", "gate", "reviewer
                "pr_watcher", "orchestrator", "triage", "review")
 NOTE_CAUSES = ("instructions_unclear", "instructions_missing", "instructions_wrong", "tool_gap", "wrong_routing",
                "wasted_time", "false_positive", "missed_issue", "flaky_environment", "developer_correction", "other")
+ATTEMPT_REASONS = frozenset({"first", "resumed", "continued", "rework", "fix_round", "repeat"})
 STAGE_NAMES = {"T0": "setup", "T1": "workspace", "T2": "start", "T3": "planner", "T4": "implementer",
                "T4L": "tech_lead", "T5": "gate", "T6": "reviewer", "T7": "device", "T8": "delivery",
                "T9": "finish", "T10": "pr_watcher"}
@@ -349,9 +350,19 @@ def _stages(agent_dir: Path) -> dict[str, dict[str, Any]]:
             "attempts": _int(item.get("attempts")),
             "seconds": round(item["wall_time_seconds"]) if isinstance(item.get("wall_time_seconds"), (int, float)) else None,
             "tokens": _int(item.get("tokens")),
+            "reasons": _reasons(item.get("attempt_reasons")),
         }
         out[name] = {key: value for key, value in entry.items() if value is not None}
     return out
+
+
+def _reasons(raw: Any) -> dict[str, int] | None:
+    """Why each attempt ran (`attempt_reasons` in stage-metrics.json): fixed words and counts only."""
+    if not isinstance(raw, dict):
+        return None
+    kept = {key: value for key, value in raw.items()
+            if key in ATTEMPT_REASONS and isinstance(value, int) and not isinstance(value, bool) and value > 0}
+    return kept or None
 
 
 def _decisions(agent_dir: Path) -> dict[str, int]:
@@ -709,8 +720,14 @@ def signals(record: dict[str, Any]) -> list[str]:
         if replay.get("video_missing") or replay.get("video_unmapped"):
             found.add("device.video_missing")  # a behavior AC proved by stills, or not at all
     for name, stage in (record.get("stages") or {}).items():
-        if (stage.get("attempts") or 0) > 1 and name not in {"reviewer", "device", "implementer", "gate", "pr_watcher"}:
-            found.add(f"stage.{name}.retried")
+        if name not in {"reviewer", "device", "implementer", "gate", "pr_watcher"}:
+            reasons = stage.get("reasons")
+            if isinstance(reasons, dict):
+                if reasons.get("rework"):  # the last round failed or was refused: real rework
+                    found.add(f"stage.{name}.retried")
+            elif (stage.get("attempts") or 0) > 1:
+                # Captured before attempt reasons existed: ran more than once, why unknown.
+                found.add(f"stage.{name}.repeated")
         if stage.get("status") in {"failed", "blocked"}:
             found.add(f"stage.{name}.{stage['status']}")
     workflow = record.get("workflow")
@@ -897,7 +914,13 @@ def report(store: Path | None = None, since_days: int | None = 30, minimum: int 
     found = records(store, since_days, workflow)
     by_signal: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for record in found:
-        for item in record.get("signals") or []:
+        # Derived again from the record, so a sharper rule applies to past runs too: a `stage.X.retried`
+        # kept from before attempt reasons existed becomes `stage.X.repeated` (ran again, why unknown).
+        fresh = set(signals(record))
+        stored = {item for item in record.get("signals") or []
+                  if not (item.startswith("stage.") and item.endswith(".retried")) or item in fresh}
+        record["signals"] = sorted(stored | fresh)
+        for item in record["signals"]:
             by_signal[item].append(record)
     cases = eval_cases(kit)
     totals = Counter((record.get("workflow"), record.get("outcome")) for record in found)
