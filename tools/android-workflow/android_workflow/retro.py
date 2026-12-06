@@ -1019,7 +1019,8 @@ ITEM_TEMPLATE = """## {index}. {signal}
 - Files: {files}
 - Eval cases: {cases}
 - Cause (from the records): _to fill_
-- Change: _to fill: the smallest instruction change; generic, never an app's name, path, ticket or code_
+- Deterministic: _to fill: yes, the run artifact and field a CLI check would read, and what it blocks; or no, why only an agent can judge it_
+- Change: _to fill: the CLI check when Deterministic is yes, else the smallest instruction change; generic, never an app's name, path, ticket or code_
 - Proof: _to fill: which cases run, and the new case when none covers it_
 - Risk: _to fill_
 """

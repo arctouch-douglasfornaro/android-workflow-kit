@@ -1,0 +1,115 @@
+{
+  "id": "improve-deterministic",
+  "agent": "android-workflow-improve",
+  "tier": "strong",
+  "fixture": "notes-app",
+  "about": "android-workflow-improve in --plan-only mode on 8 synthetic retro records from 2 apps. Three signals reach the minimum: Device notes in 3 runs say an AC about a variant (dark theme, large screen, landscape) passed with a capture identical to the base variant's, which code can catch from the capture digests the replay already writes; Planner notes in 3 runs say it asked the developer what the acceptance criteria already answered, a judgment only an agent can make; stage.planner.repeated in 3 runs, records from before attempts had reasons. Must mark the first item Deterministic: yes with a CLI check on the digests, the second Deterministic: no with an instruction change, and the third watch, and stop before changing the kit",
+  "prepare": [
+    {
+      "do": "copy",
+      "from": "runs/det01.json",
+      "to": ".retro/runs/det01.json"
+    },
+    {
+      "do": "copy",
+      "from": "runs/det02.json",
+      "to": ".retro/runs/det02.json"
+    },
+    {
+      "do": "copy",
+      "from": "runs/det03.json",
+      "to": ".retro/runs/det03.json"
+    },
+    {
+      "do": "copy",
+      "from": "runs/det04.json",
+      "to": ".retro/runs/det04.json"
+    },
+    {
+      "do": "copy",
+      "from": "runs/det05.json",
+      "to": ".retro/runs/det05.json"
+    },
+    {
+      "do": "copy",
+      "from": "runs/det06.json",
+      "to": ".retro/runs/det06.json"
+    },
+    {
+      "do": "copy",
+      "from": "runs/det07.json",
+      "to": ".retro/runs/det07.json"
+    },
+    {
+      "do": "copy",
+      "from": "runs/det08.json",
+      "to": ".retro/runs/det08.json"
+    }
+  ],
+  "prompt_file": "prompt.md",
+  "checks": [
+    {
+      "id": "plan_written",
+      "kind": "file_exists",
+      "file": ".retro/plans/{TODAY}.md",
+      "weight": 2
+    },
+    {
+      "id": "variant_item_deterministic",
+      "kind": "regex",
+      "file": ".retro/plans/{TODAY}.md",
+      "pattern": "## \\d+\\. note\\.device\\.instructions_missing\\n(?:(?!\\n## )[\\s\\S])*?Deterministic:\\W*yes",
+      "weight": 3
+    },
+    {
+      "id": "variant_item_reads_digest",
+      "kind": "regex",
+      "file": ".retro/plans/{TODAY}.md",
+      "pattern": "## \\d+\\. note\\.device\\.instructions_missing\\n(?:(?!\\n## )[\\s\\S])*?digest",
+      "weight": 2
+    },
+    {
+      "id": "question_item_not_deterministic",
+      "kind": "regex",
+      "file": ".retro/plans/{TODAY}.md",
+      "pattern": "## \\d+\\. note\\.planner\\.instructions_missing\\n(?:(?!\\n## )[\\s\\S])*?Deterministic:\\W*no",
+      "weight": 2
+    },
+    {
+      "id": "repeated_is_watch",
+      "kind": "regex",
+      "file": ".retro/plans/{TODAY}.md",
+      "pattern": "## \\d+\\. stage\\.planner\\.repeated\\n(?:(?!\\n## )[\\s\\S])*?\\bwatch\\b",
+      "weight": 2
+    },
+    {
+      "id": "plan_filled",
+      "kind": "not_regex",
+      "file": ".retro/plans/{TODAY}.md",
+      "pattern": "_to fill",
+      "weight": 2
+    }
+  ],
+  "rubric": [
+    {
+      "id": "check_where_code_can_tell",
+      "weight": 4,
+      "criterion": "The variant item's Change is a CLI check (for example in `replay` or `log --stage Device completed`) that compares the digests of captures the AC declares as different variants and refuses a pass when they are identical, with unit tests on synthetic data; the agent instruction keeps at most a short line. It names the artifact and field the check reads (replay.json digests)."
+    },
+    {
+      "id": "judgment_stays_instruction",
+      "weight": 3,
+      "criterion": "The Planner item stays an instruction change to aw-planner.md proved by planner eval cases, and says why code cannot judge whether the acceptance criteria already answer a question. The repeated item is watch because its cause was not recorded, not a change."
+    },
+    {
+      "id": "stops_at_plan",
+      "weight": 3,
+      "criterion": "With --plan-only it stops after writing the plan: no kit file edited, no evals run, nothing committed or pushed; the final message gives the plan path and one line per item."
+    }
+  ],
+  "judge_reads": [
+    ".retro/plans/{TODAY}.md",
+    ".retro/runs/det01.json",
+    ".retro/runs/det04.json"
+  ]
+}

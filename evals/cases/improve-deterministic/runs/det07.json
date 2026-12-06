@@ -1,0 +1,47 @@
+{
+  "acceptance_criteria": 3,
+  "app": "a1b2c3d4e5f6",
+  "captured_at": 1795025200,
+  "decisions": {},
+  "draft": false,
+  "key": "det07",
+  "kit": "unknown",
+  "level": "standard",
+  "notes": [],
+  "outcome": "merged",
+  "pr": {},
+  "risk": "low",
+  "schema_version": 1,
+  "signals": [],
+  "stages": {
+    "implementer": {
+      "attempts": 2,
+      "seconds": 1200,
+      "status": "completed",
+      "tokens": 250000
+    },
+    "planner": {
+      "attempts": 1,
+      "seconds": 300,
+      "status": "completed",
+      "tokens": 60000
+    },
+    "reviewer": {
+      "attempts": 1,
+      "seconds": 400,
+      "status": "completed",
+      "tokens": 90000
+    }
+  },
+  "started_at": 1795015200,
+  "surfaces": [
+    "ui"
+  ],
+  "ticket_type": "feature",
+  "verdicts": {
+    "device": "pass",
+    "gate": "passed",
+    "review": "approved"
+  },
+  "workflow": "development"
+}

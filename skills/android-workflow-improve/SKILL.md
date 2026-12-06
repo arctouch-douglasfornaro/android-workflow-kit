@@ -45,11 +45,12 @@ stops once the plan is written.
 - **What you never change on your own:** autonomy defaults and "What no level changes" (`autonomy.py`,
   `tools/android-workflow/README.md`), the untrusted-input and security rules of any skill or agent, the redactor
   and the retro guard (`redaction.py`, `retro.py`), `decide.py` thresholds, and the checks of an
-  existing eval case (fix the instructions, never the case). A Python CLI change is a `tool gap` item
-  in the plan, made only when the developer asks, with its unit tests (README, Tests).
+  existing eval case (fix the instructions, never the case). A Python CLI change (a deterministic check
+  or a `tool_gap` fix) is a plan item, made only when the developer approves that item, with its unit
+  tests (README, Tests).
 - **No outward action.** Never push, open a PR, post anywhere or edit an app repository. Commit in the
   kit only when the developer asks.
-- **One cause, one change.** The smallest instruction edit that addresses the cause; never a rule
+- **One cause, one change.** The smallest check or instruction edit that addresses the cause; never a rule
   written for one app's quirk.
 
 ## Execute
@@ -68,12 +69,21 @@ stops once the plan is written.
    - Classify the cause from the records: `instructions` (an agent misread or lacked a rule), `tool_gap`
      (the CLI decided or measured wrong), `environment` (emulator, network, CI flake), `policy` (the
      developer's own settings), or `expected` (the check did its job: a real bug caught is not a
-     problem). Only `instructions` becomes an instruction change; `tool_gap` is proposed; the others are
-     reported and dropped.
+     problem). `instructions` and `tool_gap` become changes; the others are reported and dropped.
+   - **Deterministic first.** An instruction can be misread again; a check in the CLI cannot. For each
+     `instructions` or `tool_gap` item, ask whether code could catch the failure from what the run
+     already writes (a file that exists, a field of a run JSON, a capture digest, a regex on an
+     artifact, a count). Yes: the change is a CLI check that refuses or corrects it at the step where it
+     happens (`log`, `next`, `finish`, `replay`), with unit tests on synthetic data; the instruction keeps
+     at most one line saying why. No (whether a capture shows the AC, a business question, a review
+     judgment): an instruction change, proved by the evals.
+   - `stage.<name>.repeated` comes from records captured before attempts had reasons: the cause is
+     unknown, so the item is `watch`, never a change.
 
 3. **Write the plan.** `CLI retro plan --since DAYS --min N --limit N [--store PATH]` writes the skeleton
-   (`plan_file`; `exists` → fill that one). Fill each item's Cause, Change (the exact file and the
-   rule, in the kit's plain English style), Proof (the eval cases it runs, or the new case to add) and
+   (`plan_file`; `exists` → fill that one). Fill each item's Cause, Deterministic (yes with the artifact
+   and field the check reads, or no with why), Change (the exact file and the check or rule, in the
+   kit's plain English style), Proof (the eval cases it runs, or the new case to add) and
    Risk (what else that file drives; which cases could drop). Then show the developer the plan path
    and one line per item, and ask which items to make. `--plan-only` → stop here.
 
@@ -87,7 +97,8 @@ stops once the plan is written.
      agent's cases, a `SKILL.md` edit runs all of them; compare with `EVAL report`. A drop of 1 point or
      more, or a failed check, is a regression: fix the instruction or revert the item, and say which.
    - `CLI retro guard [--kit KIT]` passes. A finding → rewrite those lines without the app's names.
-   - A CLI change the developer asked for: its unit tests pass (`cd ~/.ai/tools/android-workflow &&
+   - A CLI check the developer approved: its unit tests pass, and `tools/android-workflow/README.md` says
+     what it refuses (`cd ~/.ai/tools/android-workflow &&
      python3 -m unittest discover -s tests`).
 
 5. **Record the result** in the plan file, under each item: `made` (files, case scores and deltas),

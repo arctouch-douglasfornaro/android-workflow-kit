@@ -1,0 +1,56 @@
+{
+  "acceptance_criteria": 3,
+  "app": "f6e5d4c3b2a1",
+  "captured_at": 1795014400,
+  "decisions": {},
+  "draft": false,
+  "key": "det04",
+  "kit": "unknown",
+  "level": "standard",
+  "notes": [
+    {
+      "at": 1795000000,
+      "cause": "instructions_missing",
+      "stage": "planner",
+      "text": "The Planner asked the developer which screen the new button goes on, although the second AC already named the screen"
+    }
+  ],
+  "outcome": "merged",
+  "pr": {},
+  "risk": "low",
+  "schema_version": 1,
+  "signals": [
+    "note.planner.instructions_missing"
+  ],
+  "stages": {
+    "implementer": {
+      "attempts": 2,
+      "seconds": 1200,
+      "status": "completed",
+      "tokens": 250000
+    },
+    "planner": {
+      "attempts": 1,
+      "seconds": 300,
+      "status": "completed",
+      "tokens": 60000
+    },
+    "reviewer": {
+      "attempts": 1,
+      "seconds": 400,
+      "status": "completed",
+      "tokens": 90000
+    }
+  },
+  "started_at": 1795004400,
+  "surfaces": [
+    "ui"
+  ],
+  "ticket_type": "feature",
+  "verdicts": {
+    "device": "pass",
+    "gate": "passed",
+    "review": "approved"
+  },
+  "workflow": "development"
+}

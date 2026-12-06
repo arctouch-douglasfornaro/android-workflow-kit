@@ -394,7 +394,8 @@ shows a stage that ran more than once as `stage.<name>.repeated`, its cause unkn
 
 `/android-workflow-improve` reads them (`CLI retro report`), keeps the signals seen in 3 runs or more,
 explains each from the records, and writes a plan (`retro/plans/<day>.md`) with the kit file to change,
-the rule to add and the eval cases that prove it. It changes the kit only for the items you approve,
+the change (a CLI check when the run's own files can show the failure, else the rule to add) and the
+tests or eval cases that prove it. It changes the kit only for the items you approve,
 runs their evals, and refuses a change that names an app the workflow has run on (`CLI retro guard`).
 It never pushes or opens a PR: you review the diff and commit.
 

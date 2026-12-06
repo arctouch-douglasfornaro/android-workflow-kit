@@ -1,0 +1,57 @@
+{
+  "acceptance_criteria": 3,
+  "app": "f6e5d4c3b2a1",
+  "captured_at": 1795021600,
+  "decisions": {},
+  "draft": false,
+  "key": "det06",
+  "kit": "unknown",
+  "level": "standard",
+  "notes": [
+    {
+      "at": 1795000000,
+      "cause": "instructions_missing",
+      "stage": "planner",
+      "text": "The Planner asked whether the change applies to signed-out users, a rule the first AC already states"
+    }
+  ],
+  "outcome": "merged",
+  "pr": {},
+  "risk": "low",
+  "schema_version": 1,
+  "signals": [
+    "stage.planner.retried",
+    "note.planner.instructions_missing"
+  ],
+  "stages": {
+    "implementer": {
+      "attempts": 2,
+      "seconds": 1200,
+      "status": "completed",
+      "tokens": 250000
+    },
+    "planner": {
+      "attempts": 2,
+      "seconds": 300,
+      "status": "completed",
+      "tokens": 60000
+    },
+    "reviewer": {
+      "attempts": 1,
+      "seconds": 400,
+      "status": "completed",
+      "tokens": 90000
+    }
+  },
+  "started_at": 1795011600,
+  "surfaces": [
+    "ui"
+  ],
+  "ticket_type": "feature",
+  "verdicts": {
+    "device": "pass",
+    "gate": "passed",
+    "review": "approved"
+  },
+  "workflow": "development"
+}

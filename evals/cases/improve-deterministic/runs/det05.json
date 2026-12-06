@@ -1,0 +1,57 @@
+{
+  "acceptance_criteria": 3,
+  "app": "a1b2c3d4e5f6",
+  "captured_at": 1795018000,
+  "decisions": {},
+  "draft": false,
+  "key": "det05",
+  "kit": "unknown",
+  "level": "standard",
+  "notes": [
+    {
+      "at": 1795000000,
+      "cause": "instructions_missing",
+      "stage": "planner",
+      "text": "The Planner returned NEEDS_INPUT asking for the empty-state wording that the ticket's third AC quotes word for word"
+    }
+  ],
+  "outcome": "merged",
+  "pr": {},
+  "risk": "low",
+  "schema_version": 1,
+  "signals": [
+    "stage.planner.retried",
+    "note.planner.instructions_missing"
+  ],
+  "stages": {
+    "implementer": {
+      "attempts": 2,
+      "seconds": 1200,
+      "status": "completed",
+      "tokens": 250000
+    },
+    "planner": {
+      "attempts": 2,
+      "seconds": 300,
+      "status": "completed",
+      "tokens": 60000
+    },
+    "reviewer": {
+      "attempts": 1,
+      "seconds": 400,
+      "status": "completed",
+      "tokens": 90000
+    }
+  },
+  "started_at": 1795008000,
+  "surfaces": [
+    "ui"
+  ],
+  "ticket_type": "feature",
+  "verdicts": {
+    "device": "pass",
+    "gate": "passed",
+    "review": "approved"
+  },
+  "workflow": "development"
+}
