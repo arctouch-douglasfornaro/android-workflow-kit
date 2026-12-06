@@ -705,6 +705,42 @@ class RunTests(unittest.TestCase):
             device_errors()
             self.assertIn("--draft", self.next()["command"])
 
+    def test_a_pass_on_byte_identical_variant_captures_is_refused(self) -> None:
+        self.visual_run()
+        with mock.patch("android_workflow.emulator.status", return_value={"status": "connected", "serial": "emu-1"}):
+            self.next()
+            report = "# Status\n\nPASS\n\n# Device\n\nemulator\n" + "x" * 420
+            (self.rundir / "device-report.md").write_text(report, encoding="utf-8")
+            (self.rundir / "replay.json").write_text(json.dumps({
+                "status": "replayed", "phase": "after", "fingerprint": source_fingerprint(self.root),
+                "flows": [{"flow": "home.yaml", "status": "passed"}],
+                "duplicate_captures": [["home-dark", "home-light"]]}), encoding="utf-8")
+            os.utime(self.rundir / "replay.json", (time.time() - 60, time.time() - 60))
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                refused = main(["log", "--target", self.target, "--stage", "Device", "--status", "completed",
+                                "--tokens", "1", "--note", "PASS"])
+            self.assertNotEqual(refused, 0)
+            self.assertIn("home-dark, home-light", out.getvalue())
+            (self.rundir / "device-report.md").write_text(
+                report + "\nSame capture on purpose: home-dark, home-light — the screen has no themed colors\n",
+                encoding="utf-8")
+            cli("log", "--target", self.target, "--stage", "Device", "--status", "completed", "--tokens", "1",
+                "--note", "PASS")
+
+    def test_duplicate_captures_group_stills_by_their_bytes(self) -> None:
+        from android_workflow.cli import unexplained_duplicates
+        from android_workflow.replay import duplicate_captures
+
+        folder = self.root / "after-shots"
+        folder.mkdir()
+        for name, data in {"home-light": b"A", "home-dark": b"A", "tablet": b"B", "phone": b"B", "detail": b"C"}.items():
+            (folder / f"{name}.png").write_bytes(data)
+        groups = duplicate_captures(folder)
+        self.assertEqual(groups, [["home-dark", "home-light"], ["phone", "tablet"]])
+        explained = "- Same capture on purpose: `phone`, `tablet` -- the layout has no large-screen variant\n"
+        self.assertEqual(unexplained_duplicates({"duplicate_captures": groups}, explained), [["home-dark", "home-light"]])
+
     def test_a_fail_with_a_real_flow_failure_still_gets_its_fix_round(self) -> None:
         self.visual_run()
         with mock.patch("android_workflow.emulator.status", return_value={"status": "connected", "serial": "emu-1"}):
@@ -1131,6 +1167,37 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(result["status"], "partial")
         failed = next(item for item in result["flows"] if item["flow"] == "b.yaml")
         self.assertIn("Assertion is false", failed["log_tail"])
+
+    def test_a_flow_naming_a_missing_helper_is_refused_before_it_runs(self) -> None:
+        (self.flows / "_nav.yaml").write_text("- launchApp\n", encoding="utf-8")
+        (self.flows / "a.yaml").write_text("- runFlow: _nav.yaml\n- runFlow:\n    file: _gone.yaml\n"
+                                           "- takeScreenshot: a-shot\n", encoding="utf-8")
+        result, _ = self.replay()
+        [item] = result["flows"]
+        self.assertEqual((item["status"], item["cause"], item["attempts"]), ("failed", "flow", 0))
+        self.assertIn("_gone.yaml", item["reason"])
+        self.assertNotIn("_nav.yaml,", item["reason"])
+
+    def test_a_capture_name_two_flows_declare_is_refused_in_the_later_flow(self) -> None:
+        (self.flows / "a.yaml").write_text("- takeScreenshot: shared\n", encoding="utf-8")
+        (self.flows / "b.yaml").write_text("- takeScreenshot: media/flows/shared\n", encoding="utf-8")
+        result, _ = self.replay()
+        by_flow = {item["flow"]: item for item in result["flows"]}
+        self.assertEqual(by_flow["a.yaml"]["status"], "passed")
+        self.assertEqual((by_flow["b.yaml"]["status"], by_flow["b.yaml"]["cause"]), ("failed", "flow"))
+        self.assertIn("a.yaml also captures", by_flow["b.yaml"]["reason"])
+
+    def test_a_flow_that_files_nothing_says_what_it_declares_and_wrote(self) -> None:
+        from android_workflow.replay import nothing_captured
+
+        folder = self.root / "out-a"
+        (folder / "2026/a/takeScreenshot").mkdir(parents=True)
+        (folder / "2026/a/takeScreenshot/home-dark.png").write_bytes(b"x")
+        (folder / "2026/a/takeScreenshot/failure-a.png").write_bytes(b"x")
+        reason = nothing_captured(["home_dark"], folder)
+        self.assertIn("declares home_dark; wrote home-dark", reason)
+        self.assertNotIn("failure-a", reason)
+        self.assertIn("wrote no capture", nothing_captured(["x"], self.root / "empty"))
 
     def test_next_offers_the_replay_when_flows_exist(self) -> None:
         (self.flows / "a.yaml").write_text("- launchApp\n", encoding="utf-8")

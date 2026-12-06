@@ -413,10 +413,21 @@ def _review_counts(review: dict[str, Any]) -> dict[str, int]:
     return {key: value for key, value in counts.items() if value}
 
 
+FLOW_CAUSES = frozenset({"step", "device", "timeout", "app_crash", "flow", "account", "events"})
+
+
+def _flow_causes(flows: Any) -> dict[str, int] | None:
+    """Why the replay's flows failed, by the fixed cause `replay` gives each one: counts only."""
+    counts = Counter(str(item.get("cause")) for item in flows or []
+                     if isinstance(item, dict) and item.get("status") == "failed" and item.get("cause") in FLOW_CAUSES)
+    return dict(sorted(counts.items())) or None
+
+
 def _replay(agent_dir: Path) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for phase in ("before", "after"):
-        replay = _read(agent_dir / f"replay-{phase}.json")
+        # The new build's replay is `replay.json` (replay.REPLAY_FILE); the base build's, `replay-before.json`.
+        replay = _read(agent_dir / ("replay.json" if phase == "after" else f"replay-{phase}.json"))
         if not replay:
             continue
         out[phase] = {key: value for key, value in {
@@ -427,6 +438,7 @@ def _replay(agent_dir: Path) -> dict[str, Any]:
             "identical_to_before": len(replay.get("identical_to_before") or []),
             "video_missing": len(replay.get("video_missing") or []),
             "video_unmapped": len(replay.get("video_unmapped") or []),
+            "causes": _flow_causes(replay.get("flows")),
             "failure_videos": sum(1 for item in replay.get("flows") or [] if isinstance(item, dict) and item.get("failure_video")),
             "over_budget": bool(replay.get("over_budget")),
             "seconds": round(replay["duration_seconds"]) if isinstance(replay.get("duration_seconds"), (int, float)) else None,
@@ -717,6 +729,8 @@ def signals(record: dict[str, Any]) -> list[str]:
             found.add(f"replay.{phase}.over_budget")
         if replay.get("missing"):
             found.add(f"replay.{phase}.missing_captures")
+        for cause in replay.get("causes") or {}:
+            found.add(f"replay.{phase}.flow_{cause}")  # a flow failed this way: step, device, flow (lint)…
         if replay.get("video_missing") or replay.get("video_unmapped"):
             found.add("device.video_missing")  # a behavior AC proved by stills, or not at all
     for name, stage in (record.get("stages") or {}).items():

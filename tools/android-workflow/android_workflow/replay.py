@@ -257,6 +257,81 @@ def launch_then_link(flow: Path) -> str | None:
     return None
 
 
+def missing_helpers(flow: Path) -> list[str]:
+    """The `runFlow` files a flow (or a helper it pulls in) names that are not in flows/: Maestro fails
+    on them at that step, after the device time the steps before it took."""
+    missing: list[str] = []
+    seen: set[Path] = set()
+    todo = [path for path in _own_files(flow) if path.suffix in {".yaml", ".yml"} and path.is_file()]
+    while todo:
+        path = todo.pop()
+        if path in seen:
+            continue
+        seen.add(path)
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            continue
+        for index, line in enumerate(lines):
+            step = re.match(r"^\s*-\s*runFlow\s*:\s*(.*?)\s*$", line)
+            if not step:
+                continue
+            nested = step.group(1) or next((raw.strip() for raw in lines[index + 1:index + 3] if "file" in raw), "")
+            helper = RUN_FLOW_FILE_RE.match(nested.strip())
+            if not helper:
+                continue  # an inline `commands:` block
+            found = flow.parent / helper.group(1)
+            if found.is_file():
+                todo.append(found)
+            elif helper.group(1) not in missing:
+                missing.append(helper.group(1))
+    return missing
+
+
+def flow_lint(flow: Path, declared: dict[str, list[str]]) -> str | None:
+    """What is wrong with a flow before it runs, read from the flow files alone: a `runFlow` file that
+    does not exist, or a capture name another flow also declares (the later flow overwrites the earlier
+    one's evidence). None when neither."""
+    missing = missing_helpers(flow)
+    if missing:
+        return (f"{flow.name}: runFlow names {', '.join(missing)}, which is not in flows/: add the helper or fix "
+                "the name")
+    shared = sorted({name for other, names in declared.items() if other != flow.name and other < flow.name
+                     for name in names} & set(declared.get(flow.name) or []))
+    if shared:
+        owners = sorted(other for other, names in declared.items() if other < flow.name and set(names) & set(shared))
+        return (f"{flow.name}: captures {', '.join(shared)}, which {', '.join(owners)} also captures: the later flow "
+                "overwrites that evidence; give each capture its own name")
+    return None
+
+
+def nothing_captured(declared: list[str], folder: Path) -> str:
+    """Why a flow that passed filed nothing: what it declares next to what it actually wrote."""
+    wrote = written_names(folder)
+    if not declared:
+        return ("the flow captured nothing it declares: it has no takeScreenshot or startRecording"
+                + (f" (it wrote {', '.join(wrote)})" if wrote else ""))
+    return (f"the flow captured nothing it declares (declares {', '.join(declared)}; "
+            + (f"wrote {', '.join(wrote)}" if wrote else "wrote no capture") + "): match the names, or the path Maestro writes to")
+
+
+def duplicate_captures(folder: Path) -> list[list[str]]:
+    """Stills of the new build with different names and the same bytes. Two captures meant to show
+    different things (dark and light, phone and tablet, before and after a tap) that come out identical
+    mean the variant never applied: the Device cannot pass an AC on them."""
+    groups: dict[str, list[str]] = {}
+    if folder.is_dir():
+        for path in sorted(folder.glob("*.png")):
+            groups.setdefault(_digest(path), []).append(path.stem)
+    return sorted(names for names in groups.values() if len(names) > 1)
+
+
+def written_names(folder: Path) -> list[str]:
+    """The captures a flow run left in its output folder (failure clips and screenshots left out)."""
+    return sorted({path.stem for pattern in ("*.png", "*.mp4") for path in folder.rglob(pattern)
+                   if not path.stem.startswith("failure-") and not path.stem.startswith("screenshot-")})
+
+
 def flow_hints(flow: Path, log_text: str) -> list[str]:
     """Known causes of a failed flow that the flow text or its log already show."""
     hints = []
@@ -1206,7 +1281,7 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
                             "reason": f"flaky in {flakes} replays: not scripted any more; verify its AC by hand "
                                       "(or list it under Not verified) or repair the flow, an edit runs it again"})
             continue
-        unsafe = launch_then_link(flow)
+        unsafe = launch_then_link(flow) or flow_lint(flow, declared)
         if unsafe:  # its captures could show the previous screen: fixed before it takes device time
             results.append({"flow": flow.name, "status": "failed", "cause": "flow", "digest": digest,
                             "captured": [], "attempts": 0, "seconds": 0.0, "reason": unsafe})
@@ -1308,7 +1383,8 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
                         **({"perf": measured} if measured else {}),
                         **({"events": events} if events else {}),
                         **({"log_tail": _tail(Path(log))} if code else {}),
-                        **({"reason": "the flow captured nothing it declares"} if code == 0 and not captured and status == "failed" else {})})
+                        **({"reason": nothing_captured(declared.get(flow.name) or [], folder)}
+                           if code == 0 and not captured and status == "failed" else {})})
         if phase == "after" and status == "failed":
             device_errors = device_errors + 1 if cause == "device" else 0
             if device_errors >= DEVICE_ERRORS_IN_A_ROW:
@@ -1332,6 +1408,7 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
         path.stem for path in after.glob("*.png")
         if (before / path.name).is_file() and _digest(before / path.name) == _digest(path)
     ) if phase == "after" and after.is_dir() else []
+    duplicates = duplicate_captures(after) if phase == "after" else []
     missing = sorted(name for name in expected_after if not (target_dir.is_dir() and any(target_dir.glob(name + ".*"))))
     passed = sum(item["status"] == "passed" for item in results)
     if phase == "before":  # before evidence is whatever the base build could show
@@ -1357,6 +1434,7 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
         **({"accounts": logins} if logins else {}),
         **({"tree": tree} if tree else {}),
         "identical_to_before": identical, "missing_from_after" if phase == "after" else "missing": missing,
+        **({"duplicate_captures": duplicates} if duplicates else {}),
         "build_seconds": build_seconds, "install_seconds": install_seconds, "flows_seconds": flows_seconds,
         "duration_seconds": total, "budget_seconds": budget,
         **({"base_apk": str(base)} if base is not None else {}),

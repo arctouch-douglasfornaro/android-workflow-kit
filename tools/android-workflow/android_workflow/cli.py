@@ -3796,6 +3796,17 @@ def device_unreachable(target: Path, agent_dir: Path) -> str | None:
 STALE_REPORT_SECONDS = 30  # a replay this much newer than device-report.md ran after the report was written
 
 
+SAME_CAPTURE_RE = re.compile(r"^\s*[-*]?\s*Same capture on purpose:\s*(.+?)\s+(?:—|-{1,2})\s+\S", re.M)
+
+
+def unexplained_duplicates(replayed: dict[str, Any], report: str) -> list[list[str]]:
+    """The replay's byte-identical capture groups that no `Same capture on purpose:` line names."""
+    explained = {name.strip().strip("`") for line in SAME_CAPTURE_RE.findall(report)
+                 for name in re.split(r"[,\s]+", line) if name.strip()}
+    return [names for names in replayed.get("duplicate_captures") or []
+            if isinstance(names, list) and not set(names) <= explained]
+
+
 def device_pass_unproven(target: Path, agent_dir: Path) -> str | None:
     """Why a Device PASS cannot be recorded yet, or None.
 
@@ -3826,6 +3837,13 @@ def device_pass_unproven(target: Path, agent_dir: Path) -> str | None:
     if PROOF_LINE in text and (load_state(target).get("render") or {}).get("fingerprint") == source_fingerprint(target):
         return None  # written by `CLI render verdict` from this source's renders, never by an agent
     replayed = read_json(agent_dir / "replay.json") if (agent_dir / "replay.json").is_file() else {}
+    same = unexplained_duplicates(replayed, text) if verdict == "pass" else []
+    if same and replayed.get("fingerprint") == source_fingerprint(target):
+        listed = "; ".join(", ".join(names) for names in same)
+        return (f"captures with the same bytes under different names ({listed}): the variant they should show "
+                "(theme, size, orientation, state) did not apply, so they prove no AC that tells them apart. Fix "
+                "the flow and replay, report that AC under Not verified (PARTIAL), or, when the screen really "
+                "does not change, add the line `Same capture on purpose: <names> — <why>` to device-report.md")
     proven = replayed.get("fingerprint") == source_fingerprint(target) and any(
         (item or {}).get("status") == "passed" for item in replayed.get("flows") or [])
     if proven:

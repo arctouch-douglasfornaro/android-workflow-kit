@@ -510,3 +510,21 @@ whenever the agent's result reports them.
 app (`<state>/ws/<name>/<fixture>`, next to `<state>/evals`) is no app, even when that eval ran with
 another `ANDROID_WORKFLOW_STATE_HOME`: otherwise the fixture's own names and ticket keys would flag
 every new eval case.
+
+## android-workflow: Attempt reasons and deterministic device checks
+
+- **Why an attempt ran.** `stage.planner.retried` showed in 32 of 56 runs (Nov to Dec 2026), and most of
+  those were a Planner resumed after the developer's answer, or the Delivery agent finishing what
+  `finish` drafted. Counting attempts could not tell that from rework, so each attempt now keeps its
+  reason, read from how the previous round closed, and only `rework` makes `stage.<name>.retried`.
+  `report` derives the signals again from each stored record, so a sharper rule applies to past runs;
+  a record without reasons reads as `stage.<name>.repeated` and the improve skill keeps it on `watch`.
+- **The retro missed the new build's replay.** `_replay` read `replay-after.json`, but the new build's
+  replay is `replay.json`: no `replay.after.*` signal ever reached the report. Fixed, and the record now
+  counts each failed flow's cause, so a recurring `step` or `device` failure has a name.
+- **Checks over instructions.** A failure the run's own files can show is refused by code where it
+  happens instead of a new line for an agent to read: a `runFlow` file that does not exist and a
+  capture name two flows declare (refused before the flow takes device time), and a Device PASS on
+  stills that are byte-identical under different names (a dark theme, a large screen or a rotation
+  that never applied). The PASS has one way out, `Same capture on purpose: <names> — <why>`, for a
+  screen that really does not change; the CLI message says so, so `aw-device.md` needs no new rule.

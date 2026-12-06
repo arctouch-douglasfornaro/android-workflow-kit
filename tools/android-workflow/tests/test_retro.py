@@ -176,6 +176,21 @@ class CaptureTests(Base):
         self.assertIn("stage.delivery.repeated", record["signals"])
         self.assertNotIn("stage.delivery.retried", record["signals"])
 
+    def test_the_new_build_replay_keeps_why_its_flows_failed(self) -> None:
+        self.app.development()
+        folder = self.app.root / ".ai/workflow/ZN-42"
+        write(folder / "replay.json", {"status": "partial", "flows": [
+            {"flow": "zebra-a.yaml", "status": "failed", "cause": "step", "log_tail": "Element not found: ZebraPay"},
+            {"flow": "b.yaml", "status": "failed", "cause": "device"},
+            {"flow": "c.yaml", "status": "failed", "cause": "made-up"},
+            {"flow": "d.yaml", "status": "passed"}]})
+        retro.capture(self.app.root)
+        [record] = self.stored()
+        self.assertEqual(record["replay"]["after"]["causes"], {"device": 1, "step": 1})
+        self.assertIn("replay.after.flow_step", record["signals"])
+        self.assertIn("replay.after.flow_device", record["signals"])
+        self.assertNotIn("Zebra", json.dumps(record))
+
     def test_same_run_same_key_and_outcome_from_the_caller(self) -> None:
         self.app.development()
         first = retro.capture(self.app.root)
