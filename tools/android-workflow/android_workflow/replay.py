@@ -123,7 +123,12 @@ def flow_digest(flow: Path) -> str:
 
 STALE_FAILS = 2  # an unchanged flow that failed this many replays on an unchanged source is not run again
 UNSTABLE_FLAKES = 2  # an unchanged flow flaky in this many replays is no longer run: its AC is checked by hand
-FLOW_HEALTH_FILE = "flow-health.json"  # RUN/: how often each flow (per digest) was flaky, across sources
+FLOW_HEALTH_FILE = "flow-health.json"  # RUN/: per flow digest, across sources: how often flaky, and whether it ever passed
+# On the new build, a flow that fails for one of these is rerun once from a clean app and driver: Maestro or
+# adb, not the app. A `step` or `events` failure is rerun only when the unchanged flow passed before (it may
+# be flaky); a flow that never passed fails the same way again (measured: 29 of 30 such retries), so the
+# Device agent gets its failure at once. A flaky one still shows up across replays (`flaky` below).
+RETRY_CAUSES = frozenset({"device", "timeout", "app_crash"})
 DEVICE_ERRORS_IN_A_ROW = 2  # this many flows in a row failing on device errors stop the replay
 MAESTRO_DRIVER_PACKAGES = ("dev.mobile.maestro", "dev.mobile.maestro.test")
 # The device or Maestro failed, not the app: gRPC statuses of Maestro's driver and adb's own errors.
@@ -1195,6 +1200,10 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
         entry = health.get(flow.name) or {}
         return int(entry.get("flaky") or 0) if entry.get("digest") == digest else 0
 
+    def passed_before(flow: Path, digest: str) -> bool:
+        entry = health.get(flow.name) or {}
+        return bool(entry.get("passed")) and entry.get("digest") == digest
+
     def streak_of(flow: Path, digest: str) -> int:
         last = earlier.get(flow.name) or {}
         return int(last.get("failed_streak") or 0) if last.get("digest") == digest else 0
@@ -1319,12 +1328,16 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
                                                        trace)
         attempts = 1
         first_failure: dict[str, Any] | None = None
-        # A real failure on the new build is rerun once, from a clean app and Maestro driver. On the base
-        # build a flow that looks for the new UI fails by design, so a second attempt only doubles the wait.
+        retry_skipped: str | None = None
+        # A failure on the new build may be rerun once, from a clean app and Maestro driver (RETRY_CAUSES). On
+        # the base build a flow that looks for the new UI fails by design, so a second attempt only doubles the wait.
         if code != 0 and phase == "after":
             first_failure = {"exit_code": code, "cause": "events" if events_off else
                              failure_cause(code, failure_text(Path(log), folder, serial, attempt_started)),
                              "log_tail": _tail(Path(log), 8)}
+            if first_failure["cause"] not in RETRY_CAUSES and not passed_before(flow, digest):
+                retry_skipped = f"not rerun: a {first_failure['cause']} failure of a flow that never passed repeats"
+        if code != 0 and phase == "after" and not retry_skipped:
             _reset_device(serial, app)
             if kind:
                 sign_in(serial, kind)  # a later batch may have logged another account in since
@@ -1368,7 +1381,9 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
         flaky = phase == "after" and status == "passed" and (first_failure is not None or (
             same_build and last.get("digest") == digest and last.get("status") == "failed" and not last.get("skipped")))
         if flaky:
-            health[flow.name] = {"digest": digest, "flaky": flakes + 1}
+            health[flow.name] = {"digest": digest, "flaky": flakes + 1, "passed": True}
+        elif phase == "after" and status == "passed":
+            health[flow.name] = {"digest": digest, "flaky": flakes, "passed": True}
         results.append({"flow": flow.name, "status": status, "exit_code": code, "captured": captured,
                         "digest": digest, **({"failed_streak": streak + 1} if status == "failed" else {}),
                         **({"cause": cause} if cause else {}),
@@ -1377,6 +1392,7 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
                         **({"hints": hints} if hints else {}),
                         **({"failure_video": failure_clips} if failure_clips else {}),
                         "attempts": attempts, "seconds": round(time.monotonic() - flow_started, 1),
+                        **({"retry_skipped": retry_skipped} if retry_skipped and status == "failed" else {}),
                         **({"batched": True} if flow.name in batch else {}),
                         **({"frames": metrics} if metrics else {}),
                         **({"compose": compose} if compose else {}),

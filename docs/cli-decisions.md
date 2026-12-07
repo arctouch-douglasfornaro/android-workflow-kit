@@ -528,3 +528,13 @@ every new eval case.
   stills that are byte-identical under different names (a dark theme, a large screen or a rotation
   that never applied). The PASS has one way out, `Same capture on purpose: <names> — <why>`, for a
   screen that really does not change; the CLI message says so, so `aw-device.md` needs no new rule.
+
+## A replay reruns a failed flow only when the failure may not be the flow's
+
+`device replay` used to rerun every flow that failed on the new build. Across 47 replays of PR reviews,
+29 of 30 reruns failed again at the same step (most often an assertion in the shared `_nav.yaml`), and
+those reruns were about a third of the replay time. A `step` or `events` failure of a flow that never
+passed is now reported at once (`retry_skipped`); a `device`, `timeout` or `app_crash` failure, or a step
+failure of an unchanged flow that passed before (`flow-health.json` keeps `passed` per digest), still gets
+its one rerun. A flaky flow is still caught: one that failed and then passes the next replay on the same
+build is marked `flaky`, as before.

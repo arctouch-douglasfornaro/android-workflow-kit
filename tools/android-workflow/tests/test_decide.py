@@ -1257,7 +1257,7 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(calls.count("logcat -v epoch"), 1)  # one read for the whole call
         self.assertNotIn("logcat -c", calls)  # never cleared between flows
 
-    def test_an_event_count_off_fails_the_flow_with_cause_events_after_one_retry(self) -> None:
+    def test_an_event_count_off_fails_the_flow_with_cause_events_without_a_retry(self) -> None:
         self.event_flows()
         (self.flows / "a.yaml").write_text(
             '- launchApp\n# aw-events: "eventName":"clicked"\n# aw-events-count: 1\n'
@@ -1266,8 +1266,8 @@ class ReplayTests(unittest.TestCase):
         self.assertNotEqual(before["flows"][0]["status"], "failed")
         result, _ = self.replay()
         flow = result["flows"][0]
-        self.assertEqual((flow["status"], flow["cause"], flow["attempts"]), ("failed", "events", 2))
-        self.assertEqual(flow["events"]["matches"], 2)  # the retry's own lines, not the first attempt's too
+        self.assertEqual((flow["status"], flow["cause"], flow["attempts"]), ("failed", "events", 1))
+        self.assertEqual(flow["events"]["matches"], 2)  # the flow's own lines
         self.assertIn("expected 1..1", flow["log_tail"])
 
     def test_an_unfilled_event_pattern_fails_instead_of_matching_everything(self) -> None:
@@ -1294,10 +1294,33 @@ class ReplayTests(unittest.TestCase):
         fixed, code = self.replay()
         self.assertEqual((fixed["status"], code), ("replayed", 0))
 
+    def passed_once(self, *names: str) -> None:
+        """Each flow `- FLAKY` passes one replay (its `.seen` marker set), then fails its next first attempt
+        on a new source: a flow that passed before, so a step failure is worth one retry."""
+        for name in names:
+            (self.flows / name).write_text(f"- FLAKY\n- takeScreenshot: {Path(name).stem}-shot\n", encoding="utf-8")
+            (self.flows / f"{name}.seen").touch()
+        first, _ = self.replay()
+        self.assertTrue(all(item["status"] == "passed" for item in first["flows"] if item["flow"] in names))
+        for name in names:
+            (self.flows / f"{name}.seen").unlink()
+        self.change_source(f"val passed = {len(names)}\n")
+
     def test_a_flaky_flow_is_rerun_once(self) -> None:
-        (self.flows / "a.yaml").write_text("- FLAKY\n- takeScreenshot: a-shot\n", encoding="utf-8")
+        self.passed_once("a.yaml")
         result, _ = self.replay()
         self.assertEqual((result["status"], result["flows"][0]["attempts"]), ("replayed", 2))
+
+    def test_a_step_failure_of_a_flow_that_never_passed_is_not_rerun(self) -> None:
+        (self.flows / "a.yaml").write_text("- FAILME\n", encoding="utf-8")
+        (self.flows / "b.yaml").write_text("- DEVICEDOWN\n- takeScreenshot: b-shot\n", encoding="utf-8")
+        result, _ = self.replay()
+        by_flow = {item["flow"]: item for item in result["flows"]}
+        self.assertEqual((by_flow["a.yaml"]["status"], by_flow["a.yaml"]["cause"], by_flow["a.yaml"]["attempts"]),
+                         ("failed", "step", 1))
+        self.assertIn("never passed", by_flow["a.yaml"]["retry_skipped"])
+        self.assertEqual((by_flow["b.yaml"]["cause"], by_flow["b.yaml"]["attempts"]), ("device", 2))  # Maestro or adb
+        self.assertNotIn("retry_skipped", by_flow["b.yaml"])
 
     def runs(self) -> list[str]:
         log = self.bin / "maestro-runs.log"
@@ -1312,7 +1335,7 @@ class ReplayTests(unittest.TestCase):
         return (run_dir(self.root) / "stage-log.md").read_text(encoding="utf-8")
 
     def test_a_flow_that_fails_then_passes_on_the_retry_is_flaky_not_failed(self) -> None:
-        (self.flows / "a.yaml").write_text("- FLAKY\n- takeScreenshot: a-shot\n", encoding="utf-8")
+        self.passed_once("a.yaml")
         result, _ = self.replay()
         flow = result["flows"][0]
         self.assertEqual((result["status"], flow["status"], flow["flaky"]), ("replayed", "passed", True))
@@ -1332,7 +1355,7 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual((second["flows"][0]["status"], second["flows"][0].get("flaky")), ("passed", True))
 
     def test_a_flow_flaky_in_two_replays_is_no_longer_run_until_it_is_edited(self) -> None:
-        (self.flows / "a.yaml").write_text("- FLAKY\n- takeScreenshot: a-shot\n", encoding="utf-8")
+        self.passed_once("a.yaml")
         self.replay()
         (self.flows / "a.yaml.seen").unlink()
         self.change_source("val x = 1\n")  # a new source: the flow runs again, and is flaky again
@@ -1364,6 +1387,7 @@ class ReplayTests(unittest.TestCase):
         return [line.split() for line in log.read_text(encoding="utf-8").splitlines()] if log.is_file() else []
 
     def test_the_maestro_flows_run_in_one_call_and_each_files_its_own_captures(self) -> None:
+        self.passed_once("b.yaml")  # alone: no batch yet
         (self.flows / "a.yaml").write_text("- takeScreenshot: a-shot\n", encoding="utf-8")
         (self.flows / "b.yaml").write_text("- FLAKY\n- takeScreenshot: b-shot\n", encoding="utf-8")
         (self.flows / "c.yaml").write_text("- takeScreenshot: c-shot\n", encoding="utf-8")
@@ -1372,7 +1396,7 @@ class ReplayTests(unittest.TestCase):
         (self.flows / "e.sh").write_text('#!/bin/sh\n"$AW_MAESTRO" --device "$AW_SERIAL" test --test-output-dir "$AW_OUT" "$AW_FLOW"\n',
                                          encoding="utf-8")
         os.chmod(self.flows / "e.sh", 0o755)
-        result, _ = self.replay()
+        result, _ = self.replay("--all")  # after the earlier replay: every flow, not a fix round
         self.assertEqual(self.batches(), [["a", "b", "c", "d"]])  # the script still runs on its own
         self.assertEqual(result["batch"]["flows"], ["a.yaml", "b.yaml", "c.yaml", "d.yaml"])
         by_flow = {item["flow"]: item for item in result["flows"]}
@@ -1380,10 +1404,11 @@ class ReplayTests(unittest.TestCase):
                          {"a.yaml": ["a-shot"], "c.yaml": ["c-shot"], "e.sh": ["e-shot"]})
         self.assertTrue(by_flow["a.yaml"]["batched"])
         self.assertNotIn("batched", by_flow["e.sh"])
-        # a failure in the call is retried alone: flaky when the retry passes, failed with its own log when not
+        # a failure in the call of a flow that passed before is retried alone (flaky when the retry passes);
+        # one that never passed fails at once with its own log
         self.assertEqual((by_flow["b.yaml"]["status"], by_flow["b.yaml"]["attempts"], by_flow["b.yaml"]["flaky"]),
                          ("passed", 2, True))
-        self.assertEqual((by_flow["d.yaml"]["status"], by_flow["d.yaml"]["attempts"]), ("failed", 2))
+        self.assertEqual((by_flow["d.yaml"]["status"], by_flow["d.yaml"]["attempts"]), ("failed", 1))
         self.assertIn("Assertion is false", by_flow["d.yaml"]["log_tail"])
         self.assertTrue((run_dir(self.root) / "media/replay-after/a/maestro.out").is_file())
         self.assertFalse((run_dir(self.root) / "media/replay-after/_batch").exists())
