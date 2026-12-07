@@ -159,6 +159,19 @@ class OpenWatchTest(unittest.TestCase):
         self.assertIn(f"cd {shlex.quote(str(tree))}", text)  # the session still runs in the worktree
         self.assertIn(str(review_inbox.pid_file(tree, 4, "WATCH")), text)
 
+    def test_a_worktree_watch_opens_with_the_main_checkouts_terminal(self) -> None:
+        main = Path(self.tmp.name) / "app"
+        main.mkdir()
+        git(main, "init", "-q")
+        git(main, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init")
+        (main / ".ai").mkdir()
+        (main / ".ai" / "android-workflow.json").write_text(json.dumps(
+            {"review": {"inbox": {"command": "open -a SomeTerm {script}"}}}))
+        tree = Path(self.tmp.name) / "wt-ABC-4"
+        git(main, "worktree", "add", "-q", "-b", "dev/ABC-4", str(tree))
+        found = review_inbox.open_watch(tree, 4, "ABC-4", dry_run=True)
+        self.assertIn("open -a SomeTerm", found["command"][-1])  # not the default Terminal.app
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -153,8 +153,8 @@ Every key of `.ai/android-workflow.json` (all may be left out; Setup writes the 
 | `review.inbox.skip_authors` | `["dependabot", "renovate", "github-actions"]` | `review inbox`: authors never started (bots always skipped) |
 | `review.inbox.auto_post` | `true` | `review inbox`: a session the inbox launched may post a clean APPROVE/COMMENT by itself; `false`: it always waits for the OK in its tab |
 | `review.inbox.max_parallel` | `5` | `review inbox`: sessions still reviewing at once; a session that only watches its PR does not count |
-| `review.inbox.terminal` | `auto` (iTerm when it runs there, else Terminal.app) | `review launch`: `terminal`, `iterm`, or `command` |
-| `review.inbox.command` | none | `review launch`: with `terminal: command`, a shell command with `{script}` that opens a tab running it |
+| `review.inbox.terminal` | `auto` (iTerm when it runs there, else Terminal.app) | `review launch`, `pr launch`: `terminal`, `iterm`, or `command`; a worktree with no config of its own uses the main checkout's |
+| `review.inbox.command` | none | `review launch`, `pr launch`: with `terminal: command`, a shell command with `{script}` that opens a tab running it |
 | `review.inbox.agent_command` | `claude -n {name} {prompt}` | `review launch`: the agent session started in the tab (`{name}`, `{prompt}`, `{pr}`, `{target}`) |
 
 Set `ANDROID_WORKFLOW_NO_WATCH=1` to keep the office from starting its background watcher (the tests do,

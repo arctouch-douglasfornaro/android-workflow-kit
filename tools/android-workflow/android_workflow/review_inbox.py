@@ -94,7 +94,12 @@ def _write(path: Path, value: dict[str, Any]) -> None:
 
 
 def inbox_config(target: Path) -> dict[str, Any]:
-    review = _read(target / ".ai" / "android-workflow.json").get("review") or {}
+    """`review.inbox` of TARGET, or of its main checkout when TARGET has no config: a PR's worktree is
+    created bare (the config is local-only), and its watch tab must open where the developer set it."""
+    path = target / ".ai" / "android-workflow.json"
+    if not path.is_file():
+        path = script_home(target) / ".ai" / "android-workflow.json"
+    review = _read(path).get("review") or {}
     overrides = review.get("inbox") if isinstance(review.get("inbox"), dict) else {}
     config = {**DEFAULT_INBOX, **{key: value for key, value in overrides.items() if key in DEFAULT_INBOX}}
     try:
