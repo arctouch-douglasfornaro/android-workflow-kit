@@ -298,7 +298,8 @@ class FlowTests(unittest.TestCase):
         write_profile(worktree)
         planner = review.next_action(worktree)
         self.assertEqual((planner["next"], planner["agent"], planner["mode"]), ("spawn", "aw-planner", "review"))
-        self.assertNotIn("also", planner)  # no UI change: no build starts with the Planner
+        # app code with no UI change: the APKs build while the Planner reads, in case a device AC comes up
+        self.assertEqual(planner["also"], ["CLI prebuild --target TARGET", "CLI device build --target TARGET"])
         agent_dir = Path(result["run"])
         spec = read_json(agent_dir / "ticket-spec.json")
         self.assertNotIn("T7", spec["route"])
@@ -997,7 +998,9 @@ class DeviceTests(unittest.TestCase):
             result = project.start()
             worktree, agent_dir = Path(result["worktree_path"]), Path(result["run"])
             write_profile(worktree)
-            review.next_action(worktree)
+            planner = review.next_action(worktree)
+            # app code with no UI: the APKs still build while the Planner reads (a device AC is likely)
+            self.assertEqual(planner["also"], ["CLI prebuild --target TARGET", "CLI device build --target TARGET"])
             (agent_dir / review.SPEC_FILE).write_text(json.dumps({"status": "ready", "acceptance": [
                 {"id": "AC1", "text": "profile_viewed is logged once", "evidence": "device"},
                 {"id": "AC2", "text": "load() returns 1", "evidence": "test"}]}))
@@ -1283,6 +1286,12 @@ class TriageTests(unittest.TestCase):
                      "app/src/androidTest/java/com/example/ProfileScreenUiTest.kt"]
             self.assertFalse(review.ui_change(Path(folder), "a", "b", files)["ui"])
             self.assertTrue(review.ui_change(Path(folder), "a", "b", [SCREEN])["ui"])
+
+    def test_only_app_code_or_resources_start_the_builds_early(self) -> None:
+        self.assertTrue(review.runtime_change([REPO]))
+        self.assertTrue(review.runtime_change(["app/src/main/res/values/strings.xml"]))
+        self.assertFalse(review.runtime_change(["app/src/test/java/com/example/ProfileScreenTest.kt",
+                                                "README.md", ".github/workflows/ci.yml", "app/build.gradle.kts"]))
 
     def test_media_is_read_only_when_it_can_prove_something(self) -> None:
         media = [{"id": "M1", "url": "https://github.com/user-attachments/assets/1", "status": "downloaded",

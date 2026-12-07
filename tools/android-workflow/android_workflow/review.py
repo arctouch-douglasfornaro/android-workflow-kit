@@ -478,6 +478,15 @@ def download_media(target: Path, agent_dir: Path, urls: list[str], env: dict[str
 # --- the UI-change rule --------------------------------------------------------------------------
 
 
+APP_SOURCE = re.compile(r"\.(kt|java)$|(^|/)res/|AndroidManifest\.xml$")
+
+
+def runtime_change(files: list[str]) -> bool:
+    """The PR changes code or resources the app runs (not only tests, docs, CI or build scripts): a device
+    check is likely even with no UI change (a request, an event, a stored value)."""
+    return any(APP_SOURCE.search(path) and not TEST_SOURCE.search(path) for path in files)
+
+
 def ui_change(target: Path, base: str, head: str, files: list[str]) -> dict[str, Any]:
     """Whether the PR changes UI, decided from the diff: resources, the manifest, Compose, views."""
     reasons: list[str] = []
@@ -1286,9 +1295,11 @@ def _decide(target: Path, record: bool, no_device: bool) -> dict[str, Any]:
             return _answer("wait", "the Planner is writing the review spec", agent="aw-planner",
                            if_returned="CLI log --target TARGET --stage Planner --status completed --note \"spec\"")
         _log_started(target, "Planner", "review spec from the PR text", record)
-        # A UI change will need both APKs: the builds take minutes, so they start with the Planner, not after
-        # the Reviewer. A spec that later waives the device only leaves a build nobody installs.
-        early = bool(((context.get("ui_change") or {}).get("ui") and not device_carried(agent_dir, context, state))
+        # A change to what the app runs will likely need both APKs: the builds take minutes, so they start
+        # with the Planner, not after the Reviewer (a UI change surely; any app code too, since a device AC
+        # is common there). A spec that later waives the device only leaves a build nobody installs.
+        likely = (context.get("ui_change") or {}).get("ui") or runtime_change(list(context.get("files") or []))
+        early = bool((likely and not device_carried(agent_dir, context, state))
                      or state.get("device_forced")) and not no_device
         return _answer("spawn", "derive what the PR claims to do (AC) before judging it", agent="aw-planner",
                        mode="review", stage="Planner", jira=context.get("jira"),

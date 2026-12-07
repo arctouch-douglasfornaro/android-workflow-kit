@@ -538,3 +538,12 @@ passed is now reported at once (`retry_skipped`); a `device`, `timeout` or `app_
 failure of an unchanged flow that passed before (`flow-health.json` keeps `passed` per digest), still gets
 its one rerun. A flaky flow is still caught: one that failed and then passes the next replay on the same
 build is marked `flaky`, as before.
+
+## A review starts both APK builds with the Planner whenever the PR changes app code
+
+The head APK takes 7 to 9 minutes to build. It used to start with the Planner only on a UI change; any
+other PR started it after the Planner, so a device check that came up later (an event, a request header)
+waited for the build. `review next` now starts the base build and the head APK with the Planner whenever
+the PR changes code or resources the app runs (`runtime_change`: non-test `.kt`/`.java`, `res/`, the
+manifest). A PR that only touches tests, docs, CI or build scripts still builds nothing early. A spec
+that later waives the device leaves a build nobody installs: that cost is accepted for the minutes saved.
