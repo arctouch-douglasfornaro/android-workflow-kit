@@ -1121,6 +1121,44 @@ class AutoPostTests(unittest.TestCase):
                 out = self.drafted(project, clean)
             self.assertEqual(out["next"]["next"], expected, (launched, inbox_auto_post))
 
+    def test_post_mode_full_posts_everything_but_a_security_finding_or_an_edited_draft(self) -> None:
+        blocking = {"status": "changes_requested", "blocking": [
+            {"id": "B1", "file": REPO, "line": 3, "problem": "crashes on null", "fix": "guard"}]}
+        unverified = {"status": "approved", "blocking": [], "acceptance": [{"id": "AC1", "status": "unverified"}]}
+        for findings, event in ((blocking, "REQUEST_CHANGES"), (unverified, "APPROVE")):
+            with Project({REPO: "package com.example\n\nclass ProfileRepository\n"}) as project:
+                out = self.drafted(project, findings, config={"post_mode": "full"})
+            self.assertEqual((out["draft"]["event"], out["next"]["next"]), (event, "post"))
+        self.assertIn("AC AC1 unverified", out["next"]["why"])
+        secret = {"status": "changes_requested", "blocking": [
+            {"id": "B1", "file": REPO, "line": 3, "problem": "token logged", "fix": "drop it", "security": True}]}
+        with Project({REPO: "package com.example\n\nclass ProfileRepository\n"}) as project:
+            out = self.drafted(project, secret, config={"post_mode": "full"})
+        self.assertIn("possible security issue: the developer decides", out["draft"]["gaps"])
+        self.assertEqual(out["next"]["next"], "ask_user")
+
+    def test_post_mode_manual_asks_and_auto_post_false_still_means_manual(self) -> None:
+        clean = {"status": "approved", "blocking": [], "acceptance": [{"id": "AC1", "status": "met"}]}
+        for config, expected in (({"post_mode": "manual"}, "ask_user"), ({"post_mode": "default"}, "post"),
+                                 ({"auto_post": False}, "ask_user"), ({"auto_post": False, "post_mode": "full"}, "post"),
+                                 ({"post_mode": "bogus"}, "post")):
+            with Project({REPO: "package com.example\n\nclass ProfileRepository\n"}) as project:
+                out = self.drafted(project, clean, config=config)
+            self.assertEqual(out["next"]["next"], expected, config)
+
+    def test_the_inbox_post_mode_overrides_the_project_one_for_its_sessions(self) -> None:
+        from android_workflow import review_inbox
+
+        blocking = {"status": "changes_requested", "blocking": [
+            {"id": "B1", "file": REPO, "line": 3, "problem": "crashes on null", "fix": "guard"}]}
+        for launched, inbox, expected in ((True, {"post_mode": "full"}, "post"), (False, {"post_mode": "full"}, "ask_user"),
+                                          (True, {"post_mode": "full", "auto_post": False}, "post")):
+            with Project({REPO: "package com.example\n\nclass ProfileRepository\n"}) as project, \
+                    mock.patch.object(review_inbox, "session_alive", return_value=launched), \
+                    mock.patch.object(review_inbox, "inbox_config", return_value={**review_inbox.DEFAULT_INBOX, **inbox}):
+                out = self.drafted(project, blocking)
+            self.assertEqual(out["next"]["next"], expected, (launched, inbox))
+
 
 class CarryOverTests(unittest.TestCase):
     """A delta round reuses what the new commits cannot have changed: the device PASS and the media review."""
@@ -1565,6 +1603,31 @@ class ReplyWatchTests(unittest.TestCase):
             with mock.patch.object(review, "fetch_pr", return_value=pr):
                 self.assertEqual(review.wait(worktree, timeout=0)["status"], "timed_out")  # both handled
             self.assertFalse((agent_dir / review.INBOX_FILE).exists())
+
+    def test_post_mode_full_posts_the_agents_replies_without_asking_until_the_developer_edits_them(self) -> None:
+        with Project(self.CHANGE) as project:
+            worktree = FlowTests().run_to_draft(project, {"status": "approved", "blocking": []})
+            agent_dir = review.agent_dir_for(worktree)
+            state = read_json(agent_dir / review.STATE_FILE)
+            state["posted"] = [{"head": project.head, "draft_id": "x", "at": 1_700_000_000}]
+            (agent_dir / review.STATE_FILE).write_text(json.dumps(state))
+            config_path = worktree / ".ai/android-workflow.json"
+            config = read_json(config_path) if config_path.is_file() else {}
+            config_path.write_text(json.dumps({**config, "review": {"post_mode": "full"}}))
+            pr = fake_pr(project.head, id="PR_node", reviewThreads={"nodes": [
+                thread("T1", ("c1", "bob", "cache() is never invalidated"), ("c2", "alice", "Why? It is cleared on logout.")),
+                thread("T2", ("c3", "bob", "nit: name"), ("c4", "alice", "Which one?"))]})
+            with mock.patch.object(review, "fetch_pr", return_value=pr):
+                review.wait(worktree, timeout=0)
+            (agent_dir / review.REPLIES_FILE).write_text(json.dumps({
+                "replies": [{"id": "R1", "body": "A token refresh does not clear it (Repo.kt:40)."}],
+                "ask_user": [{"id": "R2", "question": "rename to what?"}]}))
+            drafted = review.replies(worktree)
+            self.assertTrue(drafted["auto"])
+            self.assertIn("without asking", drafted["next"])
+            self.assertIn("ask_user items stay open", drafted["next"])
+            edited = review.replies(worktree, set_text=[["R2", "loadProfile"]])
+            self.assertNotIn("auto", edited)
 
     def test_a_settled_thread_we_opened_is_resolved_after_its_reply(self) -> None:
         with Project(self.CHANGE) as project:

@@ -151,8 +151,16 @@ device APK build never build in the same checkout at once.
   concerns and nits as comments) and its `gaps` is empty (CI is not one): the device
   PASS when the PR changes UI (or the Planner's waiver), no AC `unverified`, `unmet`, `unchecked` or
   `open`, and no security finding. REQUEST_CHANGES, any gap, a draft the developer edited on this head
-  (`touched` carries over a redraft) or `review.auto_post: false` keeps the `ask_user`, whose `why`
+  (`touched` carries over a redraft) or `review.post_mode: manual` keeps the `ask_user`, whose `why`
   lists the gaps.
+- **Post mode** (`review.post_mode`, `review.inbox.post_mode` for inbox sessions): one setting with
+  three values instead of more booleans. `default` is the rule above; `manual` asks for everything
+  (the old `auto_post: false`, still read when `post_mode` is unset); `full` posts every draft and
+  every reply batch the agent proposed. Even `full` holds two things: a possible security finding
+  (whether to write it on the PR at all is the developer's call) and a draft or batch the developer
+  edited (they are in the loop, so their OK posts it). An inbox `post_mode` wins over the project's
+  for the sessions it launched, so a developer can run unattended tabs fully automatic or fully
+  manual without changing how their own reviews post.
 - **Post**: one review via `POST /repos/{o}/{r}/pulls/{n}/reviews` pinned to the reviewed commit;
   refused when the draft changed since the OK, was never shown (`next` returning it with `show`, or
   `review shown`; every `edit` or redraft resets it), a check changed after the draft (`inputs_changed`)
@@ -179,7 +187,7 @@ device APK build never build in the same checkout at once.
 
 Config, per project in `.ai/android-workflow.json`:
 `{"review": {"max_inline_comments": 10, "allow_approve": true, "media_max_mb": 100,
-"nits_inline": true, "approve_with_concerns": true, "max_event": null, "auto_post": true,
+"nits_inline": true, "approve_with_concerns": true, "max_event": null, "auto_post": true, "post_mode": "default",
 "panel": "auto", "panel_threshold": 4}}` (`panel` and `panel_threshold` also apply to android-workflow).
 
 Attachments of a private repo download through the signed URL GitHub renders in the PR's

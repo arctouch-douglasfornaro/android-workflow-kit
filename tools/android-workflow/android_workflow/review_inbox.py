@@ -51,6 +51,8 @@ DEFAULT_INBOX = {
     "close_delay": 30,               # finish: seconds a session that ends itself keeps for its last message
     "auto_post": True,               # a session this inbox launched may post a clean APPROVE/COMMENT by
                                      # itself (review.auto_post must allow it too); false: it always asks
+    "post_mode": None,               # full | default | manual for the sessions this inbox launched;
+                                     # unset: review.post_mode (manual when auto_post above is false)
 }
 
 # Each agent's command and how it is asked to run a skill. {name} and {prompt} are shell-quoted.

@@ -70,8 +70,15 @@ DEFAULT_REVIEW = {
     "max_event": None,
     # An APPROVE or COMMENT draft with nothing left unchecked (device, every AC, no security finding)
     # is posted without asking; REQUEST_CHANGES or any gap still waits for the developer's OK.
+    # Legacy switch: false means post_mode "manual" when post_mode is unset.
     "auto_post": True,
+    # How drafts reach GitHub: "default" (as auto_post above), "full" (every draft and every proposed
+    # reply posts by itself, REQUEST_CHANGES and unchecked items included; only a possible security
+    # finding or a draft the developer edited waits), "manual" (everything waits for the OK).
+    # Unset: "default", or "manual" when auto_post is false.
+    "post_mode": None,
 }
+POST_MODES = ("full", "default", "manual")
 SMALL_DIFF_FILES = 5
 # Areas whose side effects a small diff hides: DI, persistence and serialization, navigation, the build,
 # coroutine scopes. Any hit keeps the strong Reviewer whatever the size.
@@ -169,7 +176,38 @@ def review_config(target: Path) -> dict[str, Any]:
         config["max_inline_comments"] = DEFAULT_REVIEW["max_inline_comments"]
     cap = str(config.get("max_event") or "").upper()
     config["max_event"] = cap if cap in EVENTS else None
+    config["post_mode"] = _mode(config.get("post_mode"), config.get("auto_post"))
     return config
+
+
+def _mode(value: Any, auto_post: Any = True) -> str:
+    """A post mode from `post_mode`, else from the legacy `auto_post` boolean."""
+    mode = str(value or "").strip().lower()
+    if mode in POST_MODES:
+        return mode
+    return "manual" if auto_post is False else "default"
+
+
+def post_mode(target: Path, state: dict[str, Any]) -> str:
+    """The post mode of this session: `review.inbox.post_mode` (or `review.inbox.auto_post: false`) for a
+    session the inbox launched, else `review.post_mode`. An unreadable inbox config asks (manual)."""
+    from android_workflow import review_inbox
+
+    base = review_config(target)["post_mode"]
+    main, number = state.get("main"), state.get("pr")
+    if not main or not number:
+        return base
+    try:
+        if not review_inbox.session_alive(Path(main), int(number)):
+            return base
+        inbox = review_inbox.inbox_config(Path(main))
+    except (OSError, TypeError, ValueError):
+        return "manual"
+    if str(inbox.get("post_mode") or "").lower() in POST_MODES:
+        return str(inbox["post_mode"]).lower()
+    if inbox.get("auto_post") is False:
+        return "manual"
+    return base
 
 
 def parse_pr(value: str | int) -> int:
@@ -1235,21 +1273,6 @@ def next_action(target: Path, record: bool = True, no_device: bool = False) -> d
     return answer
 
 
-def _inbox_post_blocked(state: dict[str, Any]) -> bool:
-    """True when the inbox launched this PR's session and `review.inbox.auto_post` is false: no one
-    is watching that session, so the developer can keep its reviews from posting by themselves."""
-    from android_workflow import review_inbox
-
-    main, number = state.get("main"), state.get("pr")
-    if not main or not number:
-        return False
-    try:
-        launched = review_inbox.session_alive(Path(main), int(number))
-        return launched and not review_inbox.inbox_config(Path(main))["auto_post"]
-    except (OSError, TypeError, ValueError):
-        return True  # unreadable config: ask rather than post
-
-
 def _decide(target: Path, record: bool, no_device: bool) -> dict[str, Any]:
     try:
         agent_dir = agent_dir_for(target)
@@ -1444,8 +1467,14 @@ def _decide(target: Path, record: bool, no_device: bool) -> dict[str, Any]:
         # Returned with `show`: the host prints this exact draft now, so it is the one an OK may post.
         draft["shown"] = draft["id"]
         _write(agent_dir / DRAFT_FILE, draft)
+    mode = post_mode(target, state)
     if draft.get("quiet"):
         count = len(draft.get("resolve") or [])
+        if mode == "full":
+            return _answer("post", "already approved and the new commits raise nothing new (review.post_mode full): "
+                                   f"resolve the {count} addressed thread(s) without asking",
+                           command=f"CLI review post --target TARGET --draft-id {draft['id']}",
+                           show=f"RUN/{DRAFT_MD}", draft_id=draft["id"], then="CLI review next --target TARGET")
         return _answer("ask_user", "already approved and the new commits raise nothing new: only our addressed "
                                    "threads are left to resolve; nothing is resolved before the OK",
                        question=f"Already approved on {str(draft.get('approved_head'))[:7]}; the new commits raise "
@@ -1455,14 +1484,19 @@ def _decide(target: Path, record: bool, no_device: bool) -> dict[str, Any]:
                                 "keep one open → CLI review edit --target TARGET --keep-open T1, then show it again",
                                 "post a review anyway → CLI review edit --target TARGET --event APPROVE, then show it again",
                                 "stop → resolve nothing"])
-    if (review_config(target)["auto_post"] and not _inbox_post_blocked(state)
-            and draft.get("event") in {"APPROVE", "COMMENT"}
-            and draft.get("gaps") == [] and not draft.get("edited") and not draft.get("touched")):
+    gaps = draft.get("gaps") or []
+    mine = draft.get("edited") or draft.get("touched")
+    if mode == "full" and not mine and not any(gap.startswith("possible security issue") for gap in gaps):
+        return _answer("post", f"{draft['event']} posted without asking (review.post_mode full)"
+                       + (": not checked, said in the body: " + "; ".join(gaps) if gaps else "")
+                       + "; print the draft, then post it",
+                       command=f"CLI review post --target TARGET --draft-id {draft['id']}",
+                       show=f"RUN/{DRAFT_MD}", draft_id=draft["id"], then="CLI review next --target TARGET")
+    if (mode == "default" and draft.get("event") in {"APPROVE", "COMMENT"} and gaps == [] and not mine):
         return _answer("post", f"{draft['event']} with every check done (device, each AC), comments and nits included: posted without "
                                "asking; print the draft, then post it",
                        command=f"CLI review post --target TARGET --draft-id {draft['id']}",
                        show=f"RUN/{DRAFT_MD}", draft_id=draft["id"], then="CLI review next --target TARGET")
-    gaps = draft.get("gaps") or []
     return _answer("ask_user", "show the draft and wait for the developer's OK; nothing is posted before it"
                    + (": not checked: " + "; ".join(gaps) if gaps else ""),
                    question=f"Post this review? ({draft['event']}, {len(draft.get('comments') or [])} inline comment(s)"
@@ -2964,6 +2998,16 @@ def replies(target: Path, drop: list[str] | None = None, set_text: list[list[str
         if item_id in (value.get("resolve") or []):
             lines += ["**Then resolve the thread** (keep it open: `--keep-open " + item_id + "`)", ""]
     (agent_dir / REPLIES_MD).write_text("\n".join(lines), encoding="utf-8")
+    # Full mode posts the agent's own proposal; once the developer edits the batch, their OK posts it.
+    if (value["replies"] or value.get("resolve")) and not (drop or keep_open or set_text) \
+            and post_mode(target, _read(agent_dir / STATE_FILE)) == "full":
+        return {"status": "draft", "auto": True, "draft_id": value["id"], "show": f"RUN/{REPLIES_MD}",
+                "replies": len(value["replies"]), "skipped": len(value["skipped"]),
+                "resolve": len(value.get("resolve") or []),
+                "ask_user": [{"id": key, "question": text} for key, text in value["ask_user"].items()],
+                "next": "review.post_mode full: show RUN/review-replies.md, then post it without asking: "
+                        f"CLI review reply --target TARGET --draft-id {value['id']}"
+                        + ("; the ask_user items stay open for the developer" if value["ask_user"] else "")}
     return {"status": "draft", "draft_id": value["id"], "show": f"RUN/{REPLIES_MD}",
             "replies": len(value["replies"]), "skipped": len(value["skipped"]), "resolve": len(value.get("resolve") or []),
             "ask_user": [{"id": key, "question": text} for key, text in value["ask_user"].items()],

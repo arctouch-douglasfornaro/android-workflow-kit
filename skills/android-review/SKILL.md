@@ -25,11 +25,13 @@ says (*How to delegate, per host*: `aw-<role>`, `AW_STAGE`, tiers).
 You are the **orchestrator**. **Read `~/.ai/skills/android-workflow/orchestrator.md` first**: the rules
 every orchestrator follows (your job, the CLI and its loop, logging completion, untrusted input, outward
 actions, tickets, retro notes). **Nothing reaches GitHub before the developer's OK** for one exact
-draft id. The one exception is the CLI's: `next` returns `post` for an APPROVE or
-COMMENT draft (concerns and nits included) with nothing left unchecked (device, every AC, no security finding; CI is never waited for), unless the
-developer already edited a draft of this head, `review.auto_post` is false, or the inbox launched this
-session and `review.inbox.auto_post` is false. A standing preference to be asked before a review is
-posted counts as `review.auto_post: false`: ask.
+draft id. The exceptions are the CLI's, set by `review.post_mode` (`review.inbox.post_mode` for a
+session the inbox launched): `default` makes `next` return `post` for an APPROVE or COMMENT draft
+(concerns and nits included) with nothing left unchecked (device, every AC, no security finding; CI is
+never waited for); `full` makes it return `post` for any draft (REQUEST_CHANGES and unchecked items
+included) except one with a possible security finding, and makes `replies` return `auto: true`;
+`manual` always asks. A draft or reply batch the developer edited always waits for their OK. A
+standing preference to be asked before a review is posted counts as `manual`: ask.
 
 ## Invocation
 
@@ -129,7 +131,8 @@ CLI review finish --target MAIN --pr N                                   (merged
    - `replies` (someone answered a thread we opened or replied in, or @mentioned us after the review):
      spawn `aw-pr-watcher` mode `review` (reads `RUN/review-inbox.json`, writes
      `RUN/review-replies.json`), then `CLI review replies --target WT`. Print `RUN/review-replies.md`
-     **as is** and ask: post, edit, or stop. Its `ask_user` items are the developer's call: their
+     **as is**. With `auto: true` (`review.post_mode: full`) post it right away with the command in its
+     `next` and tell the developer what went out; otherwise ask: post, edit, or stop. Its `ask_user` items are the developer's call: their
      answer → `--set R1 "text"`, nothing to say → `--drop R1`. Items marked *Then resolve the thread*
      are resolved right after their reply (`--keep-open R1` to leave one open). Only on an explicit OK →
      `CLI review reply --target WT --draft-id <id>`. Never on silence or with another id. A
@@ -144,9 +147,10 @@ CLI review finish --target MAIN --pr N                                   (merged
 
 `/android-review` with no PR is a **listener**: it never reviews by itself. Each PR gets its own
 agent session in a new terminal tab running the ordinary `/android-review N`. No one watches those tabs:
-an APPROVE or COMMENT with every check done posts by itself under the developer's account unless
-`review.inbox.auto_post` (or `review.auto_post`) is false; anything else stops at the draft for the
-developer's OK in that tab. Say which of the two applies in the first chat line.
+what posts by itself under the developer's account follows `review.inbox.post_mode` (else
+`review.post_mode`): `default` posts an APPROVE or COMMENT with every check done, `full` posts every
+review and reply but a possible security finding, `manual` (or `review.inbox.auto_post: false`) posts
+nothing before the developer's OK in that tab. Say which applies in the first chat line.
 
 1. First chat line: the repository, what is listened for (direct requests; teams and assignments per
    `review.inbox`), and that each review opens in a new tab. Then `CLI review inbox --target MAIN`
