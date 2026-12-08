@@ -373,6 +373,19 @@ def open_pull_request(
     return with_uploads({"status": "created", "url": urls[-1] if urls else None, "draft": draft})
 
 
+def add_team(target: Path, host: str, pr: dict[str, Any], branch: str, warnings: list[str]) -> None:
+    """The project's team (`pr.reviewers` / `pr.assignees`) joins once the PR is ready, never on a draft."""
+    if host != "github" or pr.get("status") not in {"created", "updated"} or pr.get("draft") or pr.get("ready") is False:
+        return
+    from android_workflow import pr_team
+
+    team = pr_team.apply(target, pr.get("url") or branch)
+    if team:
+        pr["team"] = team
+        if team.get("warning"):
+            warnings.append("team not added: " + team["warning"])
+
+
 def _videos_as_players(target: Path, agent_dir: Path, body_file: Path, branch: str) -> int:
     """Right after `gh --attach` put a clip on the PR as a link or a bare URL: one more edit shows it as a
     `<video>` player in its Before/After cell. Never fails delivery."""
@@ -668,6 +681,7 @@ def deliver(
         if keep_body and upload and media else None,
     )
     result["pr"] = pr
+    add_team(target, host, pr, branch, warnings)
     if media and pr.get("attached"):
         media["uploaded"] = len(pr_media.record(agent_dir, body_file.read_text(encoding="utf-8")))
     body_sent = pr.get("body") != "kept" or bool(pr.get("media_refreshed"))

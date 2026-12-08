@@ -176,6 +176,9 @@ laptop, keep 2 build slots or fewer and close Android Studio. Details: [`docs/cl
   is still open. It follows the repo's PR template and carries no tool or AI attribution unless the
   project sets `{"attribution": {"enabled": true}}` in `.ai/android-workflow.json` (the CLI then adds
   the host's `Generated with` line, and a `Co-Authored-By` trailer on Claude Code).
+- Your team on it once it is ready for review: `{"pr": {"reviewers": ["login", "org/team"]}}` asks them
+  for a review and assigns you (`pr.assignees`, `pr.reviewers_count` to ask only N of them). A draft
+  gets nobody until it is ready, also when you mark it ready on GitHub while the PR is watched.
 - Before/after evidence in `.ai/workflow/<TICKET>/media/`, with the PR template's Before/After table
   filled in. Nothing is uploaded: drag the files into the PR.
 - A log in `.ai/workflow/<TICKET>/stage-log.md`, with time and tokens per stage in `stage-metrics.json`, and what the run cost (US$ and tokens per stage, orchestrator included) under its `cost` once the run ends.

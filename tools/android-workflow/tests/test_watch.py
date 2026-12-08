@@ -284,6 +284,21 @@ class StatusTests(unittest.TestCase):
         self.assertEqual(desk["status"], "watching")
 
 
+    def test_a_pr_marked_ready_by_hand_gets_the_team_once(self) -> None:
+        from android_workflow import pr_team
+
+        with AndroidProject() as root:
+            finished_run(root)
+            with mock.patch.object(pr_team, "configured", return_value=True), \
+                    mock.patch.object(pr_team, "apply", return_value={"status": "added", "reviewers": ["ana"],
+                                                                      "assignees": []}) as applied:
+                self.run_status(root, pull_request(isDraft=True, mergeStateStatus="BLOCKED"))
+                self.assertFalse(applied.called)  # a draft gets nobody
+                ready = self.run_status(root, pull_request(mergeStateStatus="BLOCKED"))
+                self.run_status(root, pull_request(mergeStateStatus="BLOCKED"))
+            self.assertEqual(applied.call_count, 1)
+            self.assertEqual(ready["team"]["reviewers"], ["ana"])
+
 class ReplyTests(unittest.TestCase):
     def inbox(self, root: Path) -> None:
         watch._write(run_dir(root) / "pr-watch.json", {"pr": {"number": 5, "repo": "o/r", "node": "PR_1"}})

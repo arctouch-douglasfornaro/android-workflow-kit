@@ -546,6 +546,17 @@ def status(target: Path, number: int | None = None, record: bool = True) -> dict
     if decision["action"] in {"wait", "respond", "sync", "merge"} and over_max_hours(watch["started_at"], config, now):
         decision = {**decision, "action": "needs_user", "reason": f"watched for {config['max_hours']} hours"}
     decision["local"] = _local(target, decision.get("head"), pr.get("headRefName"))
+    # Marked ready on GitHub by hand: the project's team joins then (delivery adds it when it readies the PR).
+    if record and not pr.get("isDraft") and pr.get("state") == "OPEN" and not watch.get("team_added"):
+        from android_workflow import pr_team
+
+        team = pr_team.apply(target, number) if pr_team.configured(target) else None
+        if team and team.get("status") in {"added", "unchanged"}:
+            watch["team_added"] = round(now, 3)
+            if team.get("status") == "added":
+                decision["team"] = team
+        elif team:
+            decision["team"] = team
     auto: list[str] = []
     if decision["action"] == "respond":
         touched = _touched(target, pr.get("baseRefName")) if decision["ci"] else []
@@ -668,7 +679,7 @@ def _summary(decision: dict[str, Any]) -> str:
 def _compact(decision: dict[str, Any]) -> dict[str, Any]:
     """What the orchestrator reads: the action and its reason, never the comment bodies."""
     out = {key: decision[key] for key in ("action", "pr", "url", "reason", "waiting_for", "inbox", "auto_merge",
-                                          "draft", "reviewers", "local") if key in decision}
+                                          "draft", "reviewers", "team", "local") if key in decision}
     if decision["action"] == "respond":
         out["items"] = len(decision["items"])
         out["ci"] = [{"name": item["name"], "required": item["required"],

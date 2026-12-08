@@ -567,6 +567,18 @@ that falls between the run's start and its capture (`host_slept_seconds`, signal
 comparison can then leave that run out instead of blaming a stage. Nothing stops or retries because of a
 sleep: the run resumes as it was. `AW_HOST_SLEEP=0` turns the `pmset` read off.
 
+## A ready PR gets the project's team as reviewers and assignees
+
+- `pr.reviewers` / `pr.assignees` / `pr.reviewers_count` live under `pr`, not `team`: `team` already
+  means the Implementers the Tech Lead runs in parallel.
+- Added when the PR is ready (opened ready, readied by `deliver`, or marked ready by hand and seen by
+  the watch), never on a draft: a draft asking for review pings people for code that is not done.
+- The CLI reads the PR first and adds only who is missing, so a redelivery or a second watch poll adds
+  nobody twice, and a reviewer who already reviewed is not asked again (`pr rerequest` does that).
+- `reviewers_count` picks at random seeded by the PR number: spread across the team, stable for one PR.
+- A `gh` failure (an unknown login, no permission) is a warning in `delivery.json`: the PR is already
+  open, and losing it over a reviewer list would be worse.
+
 ## Setup suggests the kit options a project has not configured
 
 - `options.py` keeps a registry (key, since, what it does, how to guess a value). `setup` compares it with
