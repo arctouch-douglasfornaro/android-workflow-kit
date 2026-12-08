@@ -441,6 +441,7 @@ def _replay(agent_dir: Path) -> dict[str, Any]:
             "causes": _flow_causes(replay.get("flows")),
             "failure_videos": sum(1 for item in replay.get("flows") or [] if isinstance(item, dict) and item.get("failure_video")),
             "over_budget": bool(replay.get("over_budget")),
+            "host_slept_seconds": _int(replay.get("host_slept_seconds")),
             "seconds": round(replay["duration_seconds"]) if isinstance(replay.get("duration_seconds"), (int, float)) else None,
         }.items() if value not in (None, 0, False)}
     return out
@@ -694,6 +695,12 @@ def build_record(agent_dir: Path, workflow: str, outcome: str | None, app: str, 
     cost = _cost(agent_dir)
     if cost:
         record["cost"] = cost  # optional: records written before it was measured have none
+    from android_workflow.host_sleep import MIN_SECONDS, slept_seconds
+
+    started = record.get("started_at") or run_started(agent_dir)
+    slept = slept_seconds(started, record["captured_at"])
+    if slept and slept >= MIN_SECONDS:
+        record["host_slept_seconds"] = slept  # the stages' wall-clock times include it: nothing ran then
     record["signals"] = signals(record)
     return record
 
@@ -720,6 +727,11 @@ def signals(record: dict[str, Any]) -> list[str]:
         found.add("review.escape")  # a human asked for a change our Reviewer approved
     if pr.get("ci_ours"):
         found.add("ci.ours")
+    if record.get("host_slept_seconds"):
+        found.add("host.slept")  # the run's times include the Mac's sleep: leave it out of timing comparisons
+    for phase, replay in (record.get("replay") or {}).items():
+        if replay.get("host_slept_seconds"):
+            found.add("host.slept")
     if pr.get("ask_user"):
         found.add("pr.ask_user")
     for phase, replay in (record.get("replay") or {}).items():

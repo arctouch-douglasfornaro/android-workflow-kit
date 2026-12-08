@@ -47,6 +47,7 @@ AFTER_BUILD_FILE = "after-build.json"
 INSTALLABLE = frozenset({"passed", "no_build_command", "no_apk"})  # no APK to `adb install`: the install task builds
 FLOW_TIMEOUT_SECONDS = 180
 AFTER_BUDGET_SECONDS = 300
+HOST_SLEEP_SECONDS = 60  # wall clock past the monotonic one by this much: the host slept
 STATE_DIR = "_state"  # `AW_REPLAY_STATE`: emptied at each replay; scripts mark one-time setup done there
 CAPTURE_RE = re.compile(r"^\s*-?\s*(?:takeScreenshot|startRecording)\s*:\s*['\"]?([^'\"\n#]+?)['\"]?\s*(?:#.*)?$", re.M)
 
@@ -57,6 +58,13 @@ def maestro_path() -> str | None:
         return found
     default = Path.home() / ".maestro" / "bin" / "maestro"
     return str(default) if default.is_file() and os.access(default, os.X_OK) else None
+
+
+def host_slept(wall_started: float, monotonic_seconds: float, now: float | None = None) -> int | None:
+    """Seconds the host slept since `wall_started`: the wall clock ran past the monotonic one, which on macOS
+    stops while the Mac sleeps (the lid closed). None below `HOST_SLEEP_SECONDS`."""
+    slept = round((now if now is not None else time.time()) - wall_started - monotonic_seconds)
+    return slept if slept >= HOST_SLEEP_SECONDS else None
 
 
 def flows(target: Path) -> list[Path]:
@@ -1110,6 +1118,7 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
     out = agent_dir / "media" / f"replay-{phase}"
     out.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
+    wall_started = time.time()  # on macOS `monotonic` stops while the Mac sleeps; the wall clock does not
     install_seconds = 0.0
     result_file = agent_dir / (REPLAY_FILE if phase == "after" else f"replay-{phase}.json")
     fingerprint = source_fingerprint(target)
@@ -1453,6 +1462,8 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
         **({"duplicate_captures": duplicates} if duplicates else {}),
         "build_seconds": build_seconds, "install_seconds": install_seconds, "flows_seconds": flows_seconds,
         "duration_seconds": total, "budget_seconds": budget,
+        # The Mac slept during the replay (lid closed): Maestro's times include it, the timeouts did not run.
+        **({"host_slept_seconds": slept} if (slept := host_slept(wall_started, total)) else {}),
         **({"base_apk": str(base)} if base is not None else {}),
         **({"apk": built["apk"], "sha256": built.get("sha256")} if (built or {}).get("apk") and base is None else {}),
         # The budget is the agent's time on the device: the build ran before the device was held and the

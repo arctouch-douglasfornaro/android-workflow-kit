@@ -547,3 +547,14 @@ waited for the build. `review next` now starts the base build and the head APK w
 the PR changes code or resources the app runs (`runtime_change`: non-test `.kt`/`.java`, `res/`, the
 manifest). A PR that only touches tests, docs, CI or build scripts still builds nothing early. A spec
 that later waives the device leaves a build nobody installs: that cost is accepted for the minutes saved.
+
+## The retro records when the Mac slept during a run
+
+A PR review's Device stage once took 65 minutes, and its replay seemed to ignore its own 360 s timeout. The
+Mac had slept with the lid closed for 37 of those minutes. On macOS, Python's `time.monotonic` stops while
+the Mac sleeps, so no timeout could fire, while the stage log and Maestro's times use the wall clock and
+counted the whole sleep. A replay now writes `host_slept_seconds` when the wall clock runs 60 s or more
+past the monotonic one. `retro capture` reads `pmset -g log` once a minute at most and records the sleep
+that falls between the run's start and its capture (`host_slept_seconds`, signal `host.slept`). A timing
+comparison can then leave that run out instead of blaming a stage. Nothing stops or retries because of a
+sleep: the run resumes as it was. `AW_HOST_SLEEP=0` turns the `pmset` read off.
