@@ -151,7 +151,7 @@ command only to change one of them:
 ### 3. What happens
 
 1. Branch: on the base branch it creates `<user>/<TICKET>-<slug>`; on any other branch it keeps working there.
-2. Setup, first run only: learns the project's patterns and quality tools and saves them in `.ai/project-profile.md`, plus a map of the app's screens with their deep links and selectors in `.ai/feature-map.md`. Later tickets reuse both.
+2. Setup, first run only: learns the project's patterns and quality tools and saves them in `.ai/project-profile.md`, plus a map of the app's screens with their deep links and selectors in `.ai/feature-map.md`. Later tickets reuse both. When the kit gains an option the project has not set (a team of reviewers, how reviews post), the next run asks once: set it now, later, or never.
 3. Depth: `express`, `standard` or `full`, from the ticket (see the table above).
 4. Planner: reads the code and writes verifiable acceptance criteria. The unchanged app builds in the background in its own checkout, so the device can capture the before state.
 5. Implementer: writes the change and the unit tests that prove it, following the Android skills the ticket needs (your app's own first). When the plan has independent parts, a Tech Lead splits it and up to 3 Implementers build the slices at once.

@@ -977,6 +977,7 @@ def run_setup(
         "spawn": setup_spawns(steps),
         "feature_map": {key: map_status.get(key) for key in ("path", "status", "rows", "uncovered_count", "orphans")},
         **({"adopted_setup": adopted} if adopted else {}),
+        **({"new_options": new_options} if (new_options := _new_options(target)) else {}),
         "profile": str(target / PROFILE_FILE),
         "probe": helper.get("probe"),
         "overrides_file": str(target / OVERRIDES_FILE),
@@ -987,6 +988,16 @@ def run_setup(
         "jvm_modules": config.get("jvm_modules") or [],
         "jvm_module_commands": config.get("jvm_module_commands"),
     }
+
+
+def _new_options(target: Path) -> list[dict[str, Any]]:
+    """Kit options this project has neither set nor declined (`options.py`); never fails the setup."""
+    from android_workflow import options
+
+    try:
+        return options.pending(target)
+    except (OSError, ValueError):
+        return []
 
 
 def normalize_question(value: Any, index: int) -> dict[str, Any]:
@@ -4551,6 +4562,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     resume_parser.add_argument("--correct", action="store_true", help="replace an answer recorded earlier (run still paused)")
     status_parser = subparsers.add_parser("status")
     status_parser.add_argument("--target", required=True, type=Path)
+    options_parser = subparsers.add_parser("options", help="kit options this project has not configured yet")
+    options_parser.add_argument("--target", required=True, type=Path)
+    options_parser.add_argument("--set", dest="set_values", action="append", metavar="KEY=JSON")
+    options_parser.add_argument("--decline", action="append", metavar="KEY", help="never suggest it again")
+    options_parser.add_argument("--later", action="append", metavar="KEY", help="skip it for a day")
     setup_parser = subparsers.add_parser("setup")
     setup_parser.add_argument("--target", required=True, type=Path)
     setup_parser.add_argument("--force", action="store_true", help="re-probe even if nothing changed")
@@ -5044,6 +5060,12 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
 
         auto_capture(target, workflow="development")
         return delivered, 0
+    if args.command == "options":
+        from android_workflow import options
+
+        if args.set_values or args.decline or args.later:
+            return options.answer(target, args.set_values, args.decline, args.later), 0
+        return {"pending": options.pending(target)}, 0
     if args.command == "setup":
         result = run_setup(target, force=args.force, accept=args.accept, source_repo=args.source_repo)
         return result, 0

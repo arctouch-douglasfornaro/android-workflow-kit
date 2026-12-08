@@ -1024,6 +1024,18 @@ class SetupTests(unittest.TestCase):
         self.assertIn("prod, staging", joined)
         self.assertIn("Code patterns", joined)
 
+    def test_setup_lists_the_kit_options_the_project_has_not_answered_without_blocking(self) -> None:
+        from android_workflow import options
+        from android_workflow.cli import run_setup
+
+        with AndroidProject() as root:
+            first = run_setup(root)
+            options.answer(root, set_values=["review.post_mode=default"], decline=["pr.reviewers"])
+            second = run_setup(root)
+        self.assertEqual([o["key"] for o in first["new_options"]], ["pr.reviewers", "review.post_mode"])
+        self.assertFalse(any(step["step"] == "options" for step in first["missing_steps"]))  # never blocks
+        self.assertNotIn("new_options", second)
+
     def test_durable_overrides_survive_clean_and_redetection(self) -> None:
         with AndroidProject() as root:
             overrides = root / "o.json"

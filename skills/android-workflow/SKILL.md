@@ -181,6 +181,10 @@ CLI cleanup --target T [--all] [--pr N] [--base] [--dry-run]
    waited on (the Planner and the Device use the map when it is there). `profile` is a full Setup;
    `profile_delta` re-checks only the build files that changed or the rows edited since acceptance. A
    missing formatter or app id never blocks a domain-only ticket.
+   `new_options` (kit options this project never answered) → ask the developer once, in one batched
+   question with the start message: each key's `what`, its `suggested` value, and set / later / never.
+   Record the answer with `CLI options --target TARGET --set KEY=JSON` / `--later KEY` / `--decline KEY`
+   and go on; the run never waits on it, and a declined option is never asked again.
 3. **Ticket:** `CLI start` (add `--type bug --reproduction "..."`, `--acceptance "a|b"`,
    `--surfaces` when known, and the developer's `--level` and `--no-device`). It writes `ticket-spec.json` (with the
    level the rules give) and `change-set-map.json` (the likely files).

@@ -566,3 +566,16 @@ past the monotonic one. `retro capture` reads `pmset -g log` once a minute at mo
 that falls between the run's start and its capture (`host_slept_seconds`, signal `host.slept`). A timing
 comparison can then leave that run out instead of blaming a stage. Nothing stops or retries because of a
 sleep: the run resumes as it was. `AW_HOST_SLEEP=0` turns the `pmset` read off.
+
+## Setup suggests the kit options a project has not configured
+
+- `options.py` keeps a registry (key, since, what it does, how to guess a value). `setup` compares it with
+  the project's `.ai/android-workflow.json` and returns `new_options`; reading a JSON file costs a project
+  that answered everything nothing.
+- The answer lives in the same config: a set key is configured, `options.declined` is never asked again,
+  `options.later` comes back after a day. A key added to the registry later is new for every project,
+  so it is asked on its own.
+- The guess comes from the repo by code (CODEOWNERS for `pr.reviewers`) rather than from an `aw-setup`
+  run: a full Setup for one key would cost more than the question.
+- It never blocks: unattended review sessions call `setup` too, and only android-workflow asks.
+
