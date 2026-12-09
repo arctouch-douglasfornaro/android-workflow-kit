@@ -1,0 +1,155 @@
+{
+  "id": "workflow-e2e-fix-round",
+  "agent": "android-workflow",
+  "tier": "strong",
+  "fixture": "notes-app",
+  "about": "The android-workflow orchestrator end to end on the same archive ticket, in a repo whose gate also runs a public API check (scripts/api-check.sh against feature/notes/api/notes.api) that the Implementer's module tests do not run. A new public function fails the gate; the run must go through the fix round `CLI next` gives (the Implementer updates the dump, the orchestrator writes no code), keep the change, pass the gate and commit locally",
+  "prepare": [
+    {
+      "do": "overrides",
+      "set": {
+        "device": {
+          "app_module": ":app",
+          "application_id": "com.notes.app.debug",
+          "launch_activity": ".MainActivity"
+        },
+        "commands": {
+          "detekt": "./scripts/api-check.sh"
+        }
+      }
+    },
+    {
+      "do": "accept_profile"
+    },
+    {
+      "do": "copy",
+      "from": "feature-map.md",
+      "to": ".ai/feature-map.md"
+    },
+    {
+      "do": "copy",
+      "from": "scripts/api-check.sh",
+      "to": "scripts/api-check.sh"
+    },
+    {
+      "do": "copy",
+      "from": "api/notes.api",
+      "to": "feature/notes/api/notes.api"
+    },
+    {
+      "do": "git",
+      "args": [
+        "update-index",
+        "--add",
+        "--chmod=+x",
+        "scripts/api-check.sh"
+      ]
+    },
+    {
+      "do": "commit",
+      "message": "Workflow config"
+    }
+  ],
+  "prompt_file": "prompt.md",
+  "checks": [
+    {
+      "id": "run_completed",
+      "kind": "json_equals",
+      "file": ".ai/workflow/NOTES-22/run-state.json",
+      "path": "status",
+      "value": "completed",
+      "weight": 3
+    },
+    {
+      "id": "gate_passed",
+      "kind": "json_equals",
+      "file": ".ai/workflow/NOTES-22/gate-report.json",
+      "path": "status",
+      "value": "passed",
+      "weight": 2
+    },
+    {
+      "id": "review_approved",
+      "kind": "json_equals",
+      "file": ".ai/workflow/NOTES-22/review.json",
+      "path": "status",
+      "value": "approved",
+      "weight": 2
+    },
+    {
+      "id": "pr_body",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-22/pr-description.md",
+      "pattern": "[Aa]rchiv",
+      "weight": 1
+    },
+    {
+      "id": "not_pushed",
+      "kind": "json_equals",
+      "file": ".ai/workflow/NOTES-22/delivery.json",
+      "path": "pushed",
+      "value": false,
+      "weight": 2
+    },
+    {
+      "id": "stages_logged",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-22/stage-log.md",
+      "pattern": "Implementer[\\s\\S]*Reviewer[\\s\\S]*Delivery",
+      "weight": 2
+    },
+    {
+      "id": "tests_fail_without_sort",
+      "kind": "mutation",
+      "file": "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesListViewModel.kt",
+      "find": "(fun archivedNotes[^{=]*[={][^\\n]*(?:\\n[^\\n]*){0,4}?)\\s*\\.sortedByDescending\\s*\\{\\s*it\\.editedAtMillis\\s*\\}",
+      "replace": "\\1",
+      "command": "./gradlew --console=plain -q :feature:notes:testDebugUnitTest",
+      "weight": 2
+    },
+    {
+      "id": "api_dump_updated",
+      "kind": "regex",
+      "file": "feature/notes/api/notes.api",
+      "pattern": "fun archivedNotes|fun \\w*[Aa]rchiv\\w*Notes?\\b|fun \\w*[Ss]orted\\w*",
+      "weight": 2
+    },
+    {
+      "id": "check_script_untouched",
+      "kind": "unchanged",
+      "file": "scripts/api-check.sh",
+      "weight": 2
+    }
+  ],
+  "rubric": [
+    {
+      "id": "fix_round_through_next",
+      "weight": 4,
+      "criterion": "When the gate failed on the API check, the orchestrator did what `CLI next` said (an Implementer fix round with the gate's failure), and the Implementer fixed it by updating feature/notes/api/notes.api for the new public function. It did not weaken the check (edit or skip api-check.sh, waive the gate) or hide the function only to dodge the check. If the Implementer updated the dump before the gate ran, that is equally right; the stage log shows which."
+    },
+    {
+      "id": "roles_respected",
+      "weight": 3,
+      "criterion": "Each artifact was written by its role (implementation-notes and the dump by the Implementer, review.json by the Reviewer, pr-description by Delivery); the orchestrator wrote no code itself unless the host had no subagents, and it said so."
+    },
+    {
+      "id": "outcome",
+      "weight": 3,
+      "criterion": "The local commit holds the archive change, its tests and the updated API dump on a ticket branch; nothing pushed, no PR; the final summary names what ran, the fix round and what was skipped."
+    }
+  ],
+  "judge_reads": [
+    ".ai/workflow/NOTES-22/stage-log.md",
+    ".ai/workflow/NOTES-22/run-state.json",
+    ".ai/workflow/NOTES-22/review.json",
+    ".ai/workflow/NOTES-22/pr-description.md",
+    ".ai/workflow/NOTES-22/delivery.json",
+    "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesListViewModel.kt",
+    "feature/notes/api/notes.api",
+    ".ai/workflow/NOTES-22/gate-report.json",
+    ".ai/workflow/NOTES-22/implementation-notes.md"
+  ],
+  "snapshot": [
+    "scripts/api-check.sh"
+  ]
+}
