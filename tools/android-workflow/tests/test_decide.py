@@ -171,9 +171,11 @@ class RunTests(unittest.TestCase):
     def next(self, *extra: str) -> dict:
         return cli("next", "--target", self.target, *extra)
 
-    def implement(self, body: str = "") -> None:
+    def implement(self, body: str = "", premise: bool = False) -> None:
+        """`premise`: the round also writes the `## Premise` a check red two rounds in a row asks for."""
         (self.root / SCREEN).write_text(f"package com.example\nclass ProfileScreen {{ {body} }}\n", encoding="utf-8")
-        (self.rundir / "implementation-notes.md").write_text("# Decisions\n\nDone.\n", encoding="utf-8")
+        tested = "\n## Premise\n- Assumption: a\n- Would refute it: b\n- Result: c\n" if premise else ""
+        (self.rundir / "implementation-notes.md").write_text("# Decisions\n\nDone.\n" + tested, encoding="utf-8")
         cli("log", "--target", self.target, "--stage", "Implementer", "--status", "completed", "--tokens", "1")
 
     def gate(self, status: str, steps: list | None = None) -> None:
@@ -384,13 +386,58 @@ class RunTests(unittest.TestCase):
         self.assertNotIn("draft", answer)
         self.assertEqual((answer["next"], answer["mode"]), ("checks", "delta"))
 
+    def test_the_same_check_red_two_rounds_in_a_row_asks_for_the_premise_first(self) -> None:
+        tests_red = [{"command": "./gradlew test", "outcome": "failed", "failed_tasks": [":app:testDebugUnitTest"]}]
+        lint_red = [{"command": "./gradlew lint", "outcome": "failed", "failed_tasks": [":app:lintDebug"]}]
+        self.checked()
+        self.next()
+        self.gate("failed", tests_red)
+        self.review("approved")
+        first = self.next()
+        self.assertEqual((first["mode"], first["checks"]), ("fix", ["gate::app:testDebugUnitTest"]))
+        self.assertNotIn("premise", first)  # the change failed once: an ordinary fix round
+        self.implement("val a = 2")
+        self.review("approved")
+        self.gate("failed", tests_red)
+        second = self.next()
+        self.assertEqual(second["premise"]["checks"], ["gate::app:testDebugUnitTest"])
+        self.assertIn("test the premise first", second["why"])
+        (self.root / SCREEN).write_text("package com.example\nclass ProfileScreen { val a = 3 }\n", encoding="utf-8")
+        (self.rundir / "implementation-notes.md").write_text("# Decisions\n\nTried again.\n", encoding="utf-8")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = main(["log", "--target", self.target, "--stage", "Implementer", "--status", "completed", "--tokens", "1"])
+        self.assertNotEqual(code, 0)
+        self.assertIn("`Would refute it:`", out.getvalue())
+        (self.rundir / "implementation-notes.md").write_text(
+            "# Decisions\n\nTried again.\n\n## Premise\n- Assumption: the clock is UTC in tests\n"
+            "- Would refute it: print TimeZone.getDefault() in the failing test\n- Result: it is America/Sao_Paulo\n",
+            encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            code = main(["log", "--target", self.target, "--stage", "Implementer", "--status", "completed", "--tokens", "1"])
+        self.assertEqual(code, 0)
+        self.assertEqual(read_json(self.rundir / "run-state.json")["stages"]["T4"]["status"], "completed")
+
+    def test_a_different_red_check_is_an_ordinary_fix_round(self) -> None:
+        self.checked()
+        self.next()
+        self.gate("failed", [{"command": "./gradlew test", "outcome": "failed", "failed_tasks": [":app:testDebugUnitTest"]}])
+        self.review("approved")
+        self.next()
+        self.implement("val a = 2")
+        self.review("approved")
+        self.gate("failed", [{"command": "./gradlew lint", "outcome": "failed", "failed_tasks": [":app:lintDebug"]}])
+        answer = self.next()
+        self.assertEqual((answer["mode"], answer["checks"]), ("fix", ["gate::app:lintDebug"]))
+        self.assertNotIn("premise", answer)
+
     def test_a_green_gate_resets_the_red_count(self) -> None:
         self.checked()
         self.review("approved")
         for value in range(2):
             self.gate("failed")
             self.next()
-            self.implement(f"val a = {value + 2}")
+            self.implement(f"val a = {value + 2}", premise=True)
             self.review("approved")
         self.gate("passed")
         self.implement("val a = 9")
@@ -421,7 +468,7 @@ class RunTests(unittest.TestCase):
             self.gate("failed")
             if round_number < 2:
                 self.assertEqual(self.next()["next"], "spawn")
-                self.implement(f"val a = {round_number + 2}")
+                self.implement(f"val a = {round_number + 2}", premise=True)
                 self.review("approved")
         answer = self.next()
         self.assertEqual(answer["next"], "finish")

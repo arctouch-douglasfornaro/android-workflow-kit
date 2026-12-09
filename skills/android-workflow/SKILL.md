@@ -206,7 +206,8 @@ CLI cleanup --target T [--all] [--pr N] [--base] [--dry-run]
    - `update_spec` (express): run `CLI update-spec` as `how` says, with the AC and surfaces from the ticket text (a
      visible change is `ui`), then `next`.
    - `spawn`: spawn (or, with `resume`, resume) `agent` with `mode`, `level`, `ids` (fix-round
-     finding IDs) and `read` (the reports they come from), as in *How to delegate*. With `tier:
+     finding IDs), `read` (the reports they come from) and `premise` when present (the same check failed
+     two rounds in a row: pass it as is), as in *How to delegate*. With `tier:
      standard` use the standard tier (Claude Code: `model: sonnet`; Codex: `model: gpt-6.1-terra`, reasoning
      `medium`, when `spawn_agent` takes model overrides, else the agent's own `.toml` model).
      `also` lists commands to start in the same turn, in the background (the emulator, the base

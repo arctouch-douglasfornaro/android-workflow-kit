@@ -602,3 +602,19 @@ sleep: the run resumes as it was. `AW_HOST_SLEEP=0` turns the `pmset` read off.
   section's level or above. An agent that copied the rest of the body after the section would otherwise
   paste every later section a second time. Cutting beats refusing: the section is still updated, and the
   rest of the PR keeps the text that is there now.
+
+## A check that fails two rounds in a row makes the next fix test its premise
+
+- Two attempts that fail the same check usually share one wrong assumption; a third attempt on that
+  assumption fails too. So the round after them writes the assumption, the observation that would refute
+  it and that observation's result before it edits anything.
+- A check is named by what failed, not by its position: a gate step by its failed Gradle tasks (the `G<n>`
+  numbers shift when another step goes red or green), a review finding by its id (a delta review keeps the
+  ids still open), the device and the render as one check each.
+- The repeat is read from `decisions.jsonl`: each fix round records its `checks`, so the next one compares
+  with the round just handed, and a green round in between leaves no fix round to compare with.
+- The `log … completed` refusal is what makes it a requirement rather than advice: an Implementer that skips
+  the section is resumed, the same way a missing artifact is. Only the round handed last counts, so a later
+  PR round that rewrites the notes is not held to it.
+- The caps stay as they are (gate 2 fix rounds, review 1, device 2 fails): in practice the premise round is
+  the gate's second fix. It changes what that round does, not how many rounds a run gets.

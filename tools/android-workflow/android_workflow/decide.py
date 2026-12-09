@@ -232,6 +232,28 @@ def gate_failures(gate: dict[str, Any]) -> list[str]:
     return ids or (["G1"] if gate.get("status") == "failed" else [])
 
 
+def failing_checks(gate: dict[str, Any], review: dict[str, Any] | None) -> list[str]:
+    """A stable name for each check that fails now, the same across rounds (gate step numbers shift):
+    `gate:<failed tasks or command>`, `gate:secrets`, `gate:rules`, `review:<finding id>`."""
+    from android_workflow.cli import step_passes
+
+    keys: list[str] = []
+    if gate.get("status") == "failed":
+        for step in gate.get("steps") or []:
+            if not step_passes(step):
+                keys.append("gate:" + (",".join(sorted(step.get("failed_tasks") or [])) or str(step.get("command") or "")))
+        if (gate.get("secret_scan") or {}).get("status") == "failed":
+            keys.append("gate:secrets")
+        if (gate.get("review_rules") or {}).get("status") == "failed":
+            keys.append("gate:rules")
+    keys.extend(f"review:{item.get('id')}" for item in review_blocking(review or {}) if item.get("id"))
+    return list(dict.fromkeys(keys))
+
+
+PREMISE_SECTION = "## Premise"
+PREMISE_FIELDS = ("Assumption", "Would refute it", "Result")
+
+
 def review_blocking(review: dict[str, Any]) -> list[dict[str, Any]]:
     return [item for item in review.get("blocking") or [] if isinstance(item, dict)]
 
@@ -615,7 +637,9 @@ def _decide(target: Path, agent_dir: Path, no_device: bool, no_watch: bool = Fal
         if _fixed_before(agent_dir, fingerprint, float(state.get("created_at") or 0)):
             return _draft("a fix round ended without changing the code", state)
         return _fix_round(agent_dir, team, findings, review, "the gate or the review found problems", fingerprint,
-                          sources=[name for name, bad in (("gate-report.json", gate_failed), ("review.json", review_failed)) if bad])
+                          sources=[name for name, bad in (("gate-report.json", gate_failed), ("review.json", review_failed)) if bad],
+                          checks=failing_checks(gate, review if review_failed else None),
+                          since=float(state.get("created_at") or 0))
 
     route = spec.get("route") or []
     if "T7" in route and rendered_only:
@@ -699,7 +723,7 @@ def _decide(target: Path, agent_dir: Path, no_device: bool, no_watch: bool = Fal
             if _fixed_before(agent_dir, fingerprint, float(state.get("created_at") or 0)):
                 return _draft("a fix round ended without changing the code", state)
             return _fix_round(agent_dir, team, ["D1"], review, "the device check failed", fingerprint,
-                              sources=["device-report.md"])
+                              sources=["device-report.md"], checks=["device"], since=float(state.get("created_at") or 0))
         if device_state.get("status") == "started" and not rerun:
             return _answer("wait", "the Device agent is working", agent="aw-device",
                            if_returned=_returned("Device", "<verdict>"))
@@ -767,7 +791,7 @@ def _render_for_both(target: Path, agent_dir: Path, spec: dict[str, Any], proof:
         if _fixed_before(agent_dir, fingerprint, float(state.get("created_at") or 0)):
             return _draft("a fix round ended without changing the code", state)
         return _fix_round(agent_dir, team, ["R1"], review, "a JVM render shows an AC unmet", fingerprint,
-                          sources=[render.REVIEW_FILE])
+                          sources=[render.REVIEW_FILE], checks=["render"], since=float(state.get("created_at") or 0))
     return None
 
 
@@ -829,9 +853,44 @@ def _only_new_findings(agent_dir: Path, review: dict[str, Any], since: float = 0
     return bool(handed) and not current & handed
 
 
+def _last_fix_checks(agent_dir: Path, since: float = 0) -> list[str]:
+    """The checks the last fix round of this run was handed (none before this run's `start`)."""
+    last: list[str] = []
+    try:
+        lines = (agent_dir / DECISIONS_FILE).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return last
+    for line in lines:
+        try:
+            item = json.loads(line)
+        except ValueError:
+            continue
+        if item.get("fix_of") and float(item.get("at") or 0) >= since:
+            last = [str(value) for value in item.get("checks") or []]
+    return last
+
+
+def _premise(agent_dir: Path, checks: list[str], since: float) -> dict[str, Any] | None:
+    """Two rounds in a row failed the same check (the change, then a fix of it): the next fix tests the
+    assumption they shared before it edits, instead of a third try on the same idea."""
+    repeated = [key for key in checks if key in set(_last_fix_checks(agent_dir, since))]
+    if not repeated:
+        return None
+    return {"checks": repeated,
+            "write": f"RUN/implementation-notes.md `{PREMISE_SECTION}`, before any edit: "
+                     + "; ".join(f"`- {field}:`" for field in PREMISE_FIELDS)
+                     + " (the assumption both earlier attempts shared, the observation that would prove it wrong, "
+                       "and what running that observation showed)"}
+
+
 def _fix_round(agent_dir: Path, team: dict[str, Any], findings: list[str], review: dict[str, Any], why: str,
-               fingerprint: str, sources: list[str]) -> dict[str, Any]:
+               fingerprint: str, sources: list[str], checks: list[str] | None = None,
+               since: float = 0) -> dict[str, Any]:
     from android_workflow.team import owners as plan_owners
+
+    premise = _premise(agent_dir, checks or [], since)
+    if premise:
+        why += f"; {', '.join(premise['checks'])} failed two rounds in a row: test the premise first"
 
     if team and len(team.get("slices") or []) >= 2:
         owners = plan_owners(team)
@@ -845,9 +904,11 @@ def _fix_round(agent_dir: Path, team: dict[str, Any], findings: list[str], revie
             routed.setdefault("Tech Lead", []).extend(rest)
         # fix_of/ids as for one Implementer: a team round that changes nothing then ends in a draft, not a loop.
         return _answer("fix", why, agent="aw-implementer", routes=routed, read=sources, stage="Implementer",
-                       note="fix round: " + ", ".join(findings), ids=findings, fix_of=fingerprint)
+                       note="fix round: " + ", ".join(findings), ids=findings, fix_of=fingerprint, checks=checks,
+                       premise=premise)
     return _spawn("aw-implementer", why, mode="fix", ids=findings, read=sources, stage="Implementer",
-                  note="fix round: " + ", ".join(findings), resume=True, fix_of=fingerprint)
+                  note="fix round: " + ", ".join(findings), resume=True, fix_of=fingerprint, checks=checks,
+                  premise=premise)
 
 
 def base_cached(target: Path) -> bool:
@@ -1484,7 +1545,8 @@ def _keep_review_if_formatting_only(target: Path, agent_dir: Path, state: dict[s
 
 def _record(target: Path, agent_dir: Path, answer: dict[str, Any]) -> None:
     line = {"at": round(time.time(), 3),
-            **{key: answer[key] for key in ("next", "agent", "mode", "why", "fix_of", "ids") if key in answer}}
+            **{key: answer[key] for key in ("next", "agent", "mode", "why", "fix_of", "ids", "checks", "premise")
+               if key in answer}}
     try:
         with (agent_dir / DECISIONS_FILE).open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(line, ensure_ascii=False) + "\n")

@@ -88,6 +88,19 @@ Never claim gate, review or device PASS. A Device FAIL (or finding) whose fix wo
 AC or the plan's pattern to copy is the developer's call, not a redesign: edit nothing and return
 `NEEDS_DECISION: <the conflict, one question> (default: <your pick>)`.
 
+A spawn with `premise` means the same check failed after the change and after a fix of it. Before
+any edit, name the assumption both attempts shared and the cheapest observation that would prove it
+wrong (run the failing test alone, print the value, read the caller), run it, and append to the notes:
+
+```markdown
+## Premise
+- Assumption: <what both attempts took for true>
+- Would refute it: <the observation, as a command or a read>
+- Result: <what it showed>
+```
+
+Fix from the result. If the assumption held, say why the two fixes still failed before you try a third.
+
 **Finish by writing `RUN/implementation-notes.md` (a slice: `RUN/slices/<slice>.md`; a fix round appends to it)**: the file is your result, the return only sums it up. Never run `CLI log` yourself: the host logs your completion after you return, and its `log … --status completed` refuses a missing, empty, stub or older-than-this-round file, and you are resumed to write it.
 
 ## Return (≤8 lines)

@@ -3316,6 +3316,36 @@ def stage_artifact_error(agent_dir: Path, stage: str, since: Any) -> str | None:
             f"{agent} to write RUN/{names[0]}, then log `completed` again")
 
 
+def premise_error(agent_dir: Path) -> str | None:
+    """Why the Implementer's round cannot be logged `completed`: `next` handed it a premise to test (the
+    same check failed two rounds in a row) and implementation-notes.md has no `## Premise` with every field."""
+    from android_workflow.decide import DECISIONS_FILE, PREMISE_FIELDS, PREMISE_SECTION
+
+    since = float(read_json(agent_dir / "run-state.json").get("created_at") or 0) if (agent_dir / "run-state.json").is_file() else 0
+    premise = None
+    for line in text_if_exists(agent_dir / DECISIONS_FILE).splitlines():
+        try:
+            item = json.loads(line)
+        except ValueError:
+            continue
+        if (item.get("agent") == "aw-implementer" and item.get("next") in {"spawn", "fix"}
+                and float(item.get("at") or 0) >= since):
+            premise = item.get("premise")  # only the round handed last: a later round of another kind clears it
+    if not premise:
+        return None
+    notes = text_if_exists(agent_dir / "implementation-notes.md")
+    section = re.search(r"(?ms)^#{1,3}\s*Premise\b(.*?)(?=^#{1,3}\s|\Z)", notes)
+    body = section.group(1) if section else ""
+    missing = [field for field in PREMISE_FIELDS
+               if not re.search(rf"(?mi)^\s*[-*]?\s*{re.escape(field)}\s*:\s*\S", body)]
+    if not missing:
+        return None
+    return (f"{', '.join(premise.get('checks') or [])} failed two rounds in a row, so this fix round starts by testing "
+            f"the premise: RUN/implementation-notes.md needs `{PREMISE_SECTION}` with "
+            + ", ".join(f"`{field}:`" for field in missing)
+            + ". Resume aw-implementer to write it, then log `completed` again")
+
+
 def review_tree_error(target: Path, agent_dir: Path, opened: bool) -> str | None:
     """Why review.json does not describe the working tree as it is now, or None.
 
@@ -3397,7 +3427,8 @@ def _log_stage(
         clock = ((read_json(agent_dir / "stage-metrics.json").get("stages") or {}).get(stage) or {}).get("running_since")
         opened = (stages_now.get(stage) or {}).get("status") in OPENING_STATUSES
         missing = stage_artifact_error(agent_dir, stage, clock if opened else None) \
-            or (review_tree_error(target, agent_dir, opened) if stage == "T6" else None)
+            or (review_tree_error(target, agent_dir, opened) if stage == "T6" else None) \
+            or (premise_error(agent_dir) if stage == "T4" else None)
         if missing:
             with contextlib.suppress(OSError, ValueError):
                 # `next` reads this and resumes the agent instead of waiting for it forever.
