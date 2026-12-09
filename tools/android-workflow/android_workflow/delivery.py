@@ -414,7 +414,8 @@ STRINGS_FILE = re.compile(r"(^|/)res/values[^/]*/strings[^/]*\.xml$")
 
 
 def _item_key(text: str) -> str:
-    return re.sub(r"\s+", " ", COMMENT.sub("", text)).strip().lower()
+    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", COMMENT.sub("", text))  # `[label](url)` reads as its label
+    return re.sub(r"\s+", " ", text).strip().lower()
 
 
 def _drop_condition(comment: str, visual: bool, changed: list[str]) -> bool | None:
@@ -448,24 +449,139 @@ def link_ticket(body: str, key: str | None, url: str | None) -> tuple[str, int]:
     return "".join(part if part.startswith("<!--") else one(part) for part in parts), count
 
 
-def normalize_checklist(body: str, template: str, ticket_id: str | None, visual: bool, changed: list[str]) -> tuple[str, list[str]]:
+# What the Reviewer may claim for a checklist item, and what makes `deliver` tick it.
+CHECK_VERDICTS = ("done", "not_done", "human", "device", "performance")
+OPTIONAL_SECTION = re.compile(r"(?i)\bonly (needed|required|necessary|relevant) (if|when)\b|^\s*#+.*\(optional\)")
+OPTIONAL_LINE = re.compile(r"(?is)^\s*if\b.*\bdelete (it |this )?otherwise\b")
+HEADING = re.compile(r"^(#{1,6})\s+(.*)$")
+
+
+def _norm(text: str) -> str:
+    return re.sub(r"\s+", " ", COMMENT.sub("", text)).strip().lower()
+
+
+def optional_blocks(template: str) -> list[dict[str, Any]]:
+    """The template's blocks that apply only when someone wants them: a section whose text says it is
+    `only needed if …` (or a heading marked `(optional)`), and a line under an `<!-- If …, delete otherwise -->`
+    comment. `text` is the heading or the line, the name the Reviewer's `optional` rows use."""
+    lines = template.splitlines()
+    blocks: list[dict[str, Any]] = []
+    for index, line in enumerate(lines):
+        heading = HEADING.match(line)
+        if heading:
+            level = len(heading.group(1))
+            own = next((j for j in range(index + 1, len(lines)) if HEADING.match(lines[j])), len(lines))
+            if OPTIONAL_SECTION.search(line) or any(OPTIONAL_SECTION.search(item) for item in lines[index + 1:own]):
+                blocks.append({"kind": "section", "text": heading.group(2).strip(), "level": level})
+            continue
+        comment = COMMENT.fullmatch(line.strip())
+        if comment and OPTIONAL_LINE.search(comment.group(1)):
+            following = next((item for item in lines[index + 1:] if item.strip()), "")
+            if following and not HEADING.match(following) and not CHECKBOX.match(following):
+                blocks.append({"kind": "line", "text": following.strip(), "comment": line.strip()})
+    return blocks
+
+
+def _wanted(block: dict[str, Any], rows: list[dict[str, Any]]) -> dict[str, Any] | None:
+    key = _norm(block["text"])
+    for row in rows:
+        name = _norm(str(row.get("block") or row.get("text") or ""))
+        if name and (name == key or key.startswith(name) or name.startswith(key)):
+            return row
+    return None
+
+
+def drop_optional(body: str, template: str, rows: list[dict[str, Any]] | None) -> tuple[str, list[str]]:
+    """Each optional block of the template leaves the body unless the Reviewer's row for it says `keep`
+    (the ticket asks for it). A line the author filled in (it no longer reads as the template has it) stays."""
+    notes: list[str] = []
+    lines = body.splitlines()
+    for block in optional_blocks(template):
+        row = _wanted(block, rows or [])
+        if row and row.get("keep") is True:
+            continue
+        if block["kind"] == "section":
+            start = next((i for i, line in enumerate(lines)
+                          if (h := HEADING.match(line)) and _norm(h.group(2)) == _norm(block["text"])), None)
+            if start is None:
+                continue
+            level = len(HEADING.match(lines[start]).group(1))
+            end = next((j for j in range(start + 1, len(lines))
+                        if (h := HEADING.match(lines[j])) and len(h.group(1)) <= level), len(lines))
+            del lines[start:end]
+        else:
+            target = _norm(block["text"])
+            hits = [i for i, line in enumerate(lines) if _norm(line) == target]
+            if not hits:
+                continue  # filled in, or already gone
+            index = hits[0]
+            remove = {index}
+            if index and _norm(COMMENT.sub("x", lines[index - 1])) == "x":
+                remove.add(index - 1)  # its `<!-- If …, delete otherwise -->`
+            lines = [line for i, line in enumerate(lines) if i not in remove]
+        notes.append(f"removed optional: {_norm(block['text'])}" + (f" ({row.get('why')})" if row and row.get("why") else ""))
+    text = re.sub(r"\n{3,}", "\n\n", "\n".join(lines))
+    return text + ("\n" if body.endswith("\n") and not text.endswith("\n") else ""), notes
+
+
+def _row_for(key: str, rows: list[dict[str, Any]]) -> dict[str, Any] | None:
+    for row in rows:
+        name = _item_key(str(row.get("item") or ""))
+        if name and (name == key or key.startswith(name) or name.startswith(key)):
+            return row
+    return None
+
+
+def checklist_evidence(agent_dir: Path, device_config: dict[str, Any] | None = None) -> dict[str, Any]:
+    """What `deliver` needs to decide the checklist: the Reviewer's rows (`review.json` → `pr_checklist`),
+    whether the device check passed and whether the performance measurement shows no regression."""
+    from android_workflow.cli import device_report_status, read_json
+    from android_workflow import perf
+
+    review = read_json(agent_dir / "review.json") if (agent_dir / "review.json").is_file() else {}
+    rows = review.get("pr_checklist") if isinstance(review.get("pr_checklist"), dict) else {}
+    device = agent_dir / "device-report.md"
+    status = device_report_status(device.read_text(encoding="utf-8")) if device.is_file() else ""
+    try:
+        perf_status = perf.report(agent_dir, device_config or {}).get("status")
+    except (OSError, ValueError):
+        perf_status = None
+    return {
+        "items": [row for row in rows.get("items") or [] if isinstance(row, dict)],
+        "optional": [row for row in rows.get("optional") or [] if isinstance(row, dict)],
+        "device_passed": status in {"pass", "passed"},
+        "perf_ok": perf_status == "ok",
+    }
+
+
+def normalize_checklist(body: str, template: str, ticket_id: str | None, visual: bool, changed: list[str],
+                        evidence: dict[str, Any] | None = None) -> tuple[str, list[str]]:
     """The template's checklist, decided by code instead of the author's guess.
 
-    Each checklist item from the template goes back to the template's own state (a human ticks what a
-    human must check), except the ticket link, ticked when the body names the ticket. An item whose
-    `<!-- Delete if … -->` condition holds for this change (no strings changed, not a UI change) is
-    removed. Returns the body and one note per change made."""
+    Each checklist item from the template goes back to the template's own state, then:
+    - an item whose `<!-- Delete if … -->` condition holds for this change (no strings changed, not a UI
+      change) is removed;
+    - the ticket link is ticked when the body names the ticket;
+    - an item the Reviewer validated is ticked (`evidence` from `checklist_evidence`): `done` with its
+      evidence, `device` once the device check passed, `performance` once the measurement shows no
+      regression. `human`, `not_done` and items with no row stay as the template has them;
+    - an optional block (`optional_blocks`) is removed unless the Reviewer's row keeps it.
+    Returns the body and one note per change made."""
+    evidence = evidence or {}
+    notes: list[str] = []
+    if evidence or optional_blocks(template):
+        body, notes = drop_optional(body, template, evidence.get("optional"))
     template_items = {}
     for line in template.splitlines():
         match = CHECKBOX.match(line)
         if match:
             template_items[_item_key(match.group(4))] = (match.group(2), " ".join(COMMENT.findall(match.group(4))))
     if not template_items:
-        return body, []
-    notes: list[str] = []
+        return body, notes
     out: list[str] = []
     others = "\n".join(line for line in body.splitlines() if not CHECKBOX.match(line))
     names_ticket = bool(ticket_id) and str(ticket_id) in others
+    rows = evidence.get("items") or []
     for line in body.splitlines():
         match = CHECKBOX.match(line)
         key = _item_key(match.group(4)) if match else None
@@ -476,10 +592,19 @@ def normalize_checklist(body: str, template: str, ticket_id: str | None, visual:
         if _drop_condition(comment, visual, changed):
             notes.append(f"removed: {key}")
             continue
-        if re.search(r"\b(jira|issue|ticket)\b", key) and re.search(r"\blink", key) and names_ticket:
+        if re.match(r"link\b", key) and re.search(r"\b(jira|issue|ticket)\b", key) and names_ticket:
+            state = "x"
+        row = _row_for(key, rows)
+        verdict = str((row or {}).get("verdict") or "").lower()
+        proved = (verdict == "done" and str((row or {}).get("evidence") or "").strip()) \
+            or (verdict == "device" and evidence.get("device_passed")) \
+            or (verdict == "performance" and evidence.get("perf_ok"))
+        if proved:
             state = "x"
         if state.lower() != match.group(2).lower():
-            notes.append(f"{'ticked' if state == 'x' else 'unticked'}: {key}")
+            said = str(row.get("evidence") or "").strip()[:120] if proved and row else ""
+            why = f" ({verdict}{': ' + said if said else ''})" if proved and row else ""
+            notes.append(f"{'ticked' if state == 'x' else 'unticked'}: {key}{why}")
         out.append(f"{match.group(1)}{state}{match.group(3)}{match.group(4)}")
     return "\n".join(out) + ("\n" if body.endswith("\n") else ""), notes
 
@@ -591,7 +716,7 @@ def deliver(
 
         text, checklist = normalize_checklist(
             text, template_text, (spec.get("ticket") or {}).get("id"),
-            visual(spec), source_changes(target))
+            visual(spec), source_changes(target), checklist_evidence(agent_dir, device))
         if checklist:
             result["checklist"] = checklist
     plan_path = agent_dir / "plan.md"

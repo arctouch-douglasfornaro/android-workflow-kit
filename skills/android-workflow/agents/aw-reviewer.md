@@ -119,6 +119,35 @@ working tree any more (whitespace aside), and you are resumed to review the delt
 
 Delta round: review only the fix hunks and anything they touch; keep prior IDs.
 
+### `pr_checklist`: the PR template's checklist, validated
+
+When `ticket-spec.json` → `pr_template` names a template, read it after the review and write
+`pr_checklist` in review.json. `CLI deliver` ticks a box only from these rows, so a row is a claim you
+proved, never a guess:
+
+- `items`: one row per checklist item left for this change (`item`: its text without comments or link
+  URLs; `verdict`; `evidence`). Skip the ticket link and items whose `<!-- Delete if … -->` holds: the
+  CLI decides those.
+  - `done`: the change meets the item and you checked it on the diff. `evidence` names what you
+    checked (`file:line` of each element the item is about). When the item links a rule or doc, read
+    it (a link into this repository is a file in TARGET) and apply it to every element the diff adds or
+    changes: one that misses it is a `concern` and the row `not_done`.
+  - `performance`: a runtime claim about speed or recomposition: ticked only when the run's
+    performance measurement shows no regression. `device`: a claim the device check proves (tested on
+    a device, screenshots taken): ticked only when the device check passes.
+  - `human`: an action outside the repository (create or label a ticket, set a release, notify
+    someone). `not_done`: it applies and the change does not meet it, or you could not check it (say
+    why in `evidence`).
+- `optional`: one row per block the template marks as wanted only sometimes (a section that says it is
+  `only needed if …`, a line under `<!-- If …, delete otherwise -->`): `block` (the heading or the
+  line), `keep`, `why`. `keep: true` only when the ticket asks for it (its text, labels or comments
+  name it); the CLI removes every block without `keep: true`.
+
+Example: `"pr_checklist": {"items": [{"item": "Strings have translator context", "verdict": "done",
+"evidence": "values/strings.xml:41, :44 carry it"}], "optional": [{"block": "For external QA", "keep":
+false, "why": "the ticket asks for no QA pass"}]}`. Delta round: re-check only the rows the fix hunks
+touch; keep the rest.
+
 ## Mode `pr` / `pr-delta` (android-review: someone else's open PR)
 
 Same order and checks, on `git -C TARGET diff <base> HEAD` (`base` and `head` in

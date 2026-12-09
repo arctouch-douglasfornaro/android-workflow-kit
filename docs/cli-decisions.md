@@ -603,6 +603,19 @@ sleep: the run resumes as it was. `AW_HOST_SLEEP=0` turns the `pmset` read off.
   paste every later section a second time. Cutting beats refusing: the section is still updated, and the
   rest of the PR keeps the text that is there now.
 
+## The PR checklist is ticked from the Reviewer's proof, never the author's
+
+- The Reviewer writes `review.json` → `pr_checklist` because it already reads the whole diff and the
+  rules the project links; Delivery runs on a fast model and wrote the prose the boxes vouch for.
+- `deliver` ticks `done` only with evidence, `device` only on a PASS device report and `performance` only
+  when the measurement shows no regression: those two are proved after the review, so the Reviewer names
+  the kind of proof and the CLI checks it at delivery.
+- The item names stay in the project's template: the kit matches the Reviewer's rows by the item's text
+  (link URLs and comments ignored) and recognizes no app-specific item.
+- Optional blocks leave the PR by default: on most tickets nobody wants them, and a left-over block reads
+  as an unfinished checklist. The Reviewer keeps one only when the ticket asks for it; a line the author
+  filled in stays.
+
 ## A check that fails two rounds in a row makes the next fix test its premise
 
 - Two attempts that fail the same check usually share one wrong assumption; a third attempt on that

@@ -32,9 +32,11 @@ A project that opts in (`attribution.enabled`) gets that line from `CLI deliver`
 
 - Template present: copy its headings, order, checkboxes and HTML comments. Fill only those
   sections. 2–3 lines of prose total. Put review concerns and "Not verified" where the template
-  has room; otherwise one line. Leave every checkbox as the template has it: `CLI deliver` decides
-  them by code (it ticks the ticket link when the body names the ticket, leaves the rest for the
-  human, and removes an item whose `<!-- Delete if … -->` condition holds, e.g. no strings changed).
+  has room; otherwise one line. Copy optional blocks too. Leave every checkbox as the template has it:
+  `CLI deliver` decides them by code (it ticks the ticket link when the body names the ticket and each
+  item the Reviewer proved in `review.json` → `pr_checklist`, removes an item whose `<!-- Delete if … -->`
+  condition holds and each optional block the ticket does not ask for, and leaves the rest for the
+  human). Report its `checklist` notes in the return.
 - Ticket: write the key as the template asks (`Addresses [ABC-123]`). With `tickets.links` in
   `.ai/android-workflow.json`, `CLI deliver` turns every bare mention into a link to the ticket by
   code; never build the URL yourself.
@@ -86,7 +88,7 @@ The mechanical part is one command. Do not run `git add`, `commit`, `push` or `g
 
 ## Return (≤8 lines)
 
-Branch, commit SHA, PR URL (or compare URL), `warnings`, and either how many captures were uploaded
+Branch, commit SHA, PR URL (or compare URL), `warnings`, `checklist` (ticked or removed items), and either how many captures were uploaded
 or, when they were not, `media.files` (drag each into its Before/After cell when editing the PR on the web).
 
 ## Never

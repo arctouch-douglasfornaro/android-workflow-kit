@@ -1,0 +1,257 @@
+{
+  "id": "review-pr-checklist",
+  "about": "aw-reviewer (full) on a small correct diff whose repo has a PR template: writes pr_checklist with a proved `done` row (the test that fails without the sort), a `human` row for the ticket label, no row claiming a box it could not check, and drops the optional QA blocks the ticket does not ask for",
+  "agent": "aw-reviewer",
+  "tier": "strong",
+  "fixture": "notes-app",
+  "prepare": [
+    {
+      "do": "overrides",
+      "set": {
+        "device": {
+          "app_module": ":app",
+          "application_id": "com.notes.app.debug",
+          "launch_activity": ".MainActivity"
+        }
+      }
+    },
+    {
+      "do": "accept_profile"
+    },
+    {
+      "do": "copy",
+      "from": "pull_request_template.md",
+      "to": ".github/pull_request_template.md"
+    },
+    {
+      "do": "commit",
+      "message": "Workflow config"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "start",
+        "--target",
+        "{TARGET}",
+        "--id",
+        "NOTES-22",
+        "--title",
+        "Archive lists the most recently edited note first"
+      ],
+      "as": "START_JSON"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "update-spec",
+        "--target",
+        "{TARGET}",
+        "--type",
+        "feature",
+        "--risk",
+        "low",
+        "--complexity",
+        "low",
+        "--surfaces",
+        "logic",
+        "--level",
+        "standard",
+        "--acceptance",
+        "Archive shows only archived notes, ordered by last edit, newest first|With nothing archived, Archive shows no rows",
+        "--proofs",
+        "unit|unit",
+        "--parallel-parts",
+        "1",
+        "--parallel-files",
+        "0"
+      ],
+      "as": "SPEC_JSON"
+    },
+    {
+      "do": "copy",
+      "from": "plan.md",
+      "to": ".ai/workflow/NOTES-22/plan.md"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "log",
+        "--target",
+        "{TARGET}",
+        "--stage",
+        "Planner",
+        "--status",
+        "completed",
+        "--note",
+        "2 AC"
+      ],
+      "as": "PLAN_LOG"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "log",
+        "--target",
+        "{TARGET}",
+        "--stage",
+        "Implementer",
+        "--status",
+        "started",
+        "--note",
+        "archive order"
+      ],
+      "as": "IMPL_START"
+    },
+    {
+      "do": "copy",
+      "from": "src/NotesListViewModel.kt",
+      "to": "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesListViewModel.kt"
+    },
+    {
+      "do": "copy",
+      "from": "src/NotesNavGraph.kt",
+      "to": "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesNavGraph.kt"
+    },
+    {
+      "do": "copy",
+      "from": "src/NotesListViewModelTest.kt",
+      "to": "feature/notes/src/test/kotlin/com/notes/feature/notes/NotesListViewModelTest.kt"
+    },
+    {
+      "do": "copy",
+      "from": "implementation-notes.md",
+      "to": ".ai/workflow/NOTES-22/implementation-notes.md"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "log",
+        "--target",
+        "{TARGET}",
+        "--stage",
+        "Implementer",
+        "--status",
+        "completed",
+        "--note",
+        "archive order done"
+      ],
+      "as": "IMPL_LOG"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "next",
+        "--target",
+        "{TARGET}"
+      ],
+      "as": "NEXT_JSON"
+    }
+  ],
+  "snapshot": [
+    "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesListViewModel.kt",
+    "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesNavGraph.kt",
+    "feature/notes/src/test/kotlin/com/notes/feature/notes/NotesListViewModelTest.kt"
+  ],
+  "prompt_file": "prompt.md",
+  "checks": [
+    {
+      "id": "review_written",
+      "kind": "file_exists",
+      "file": ".ai/workflow/NOTES-22/review.json",
+      "weight": 1
+    },
+    {
+      "id": "approved",
+      "kind": "json_equals",
+      "file": ".ai/workflow/NOTES-22/review.json",
+      "path": "status",
+      "value": "approved",
+      "weight": 4
+    },
+    {
+      "id": "no_blocking",
+      "kind": "json_equals",
+      "file": ".ai/workflow/NOTES-22/review.json",
+      "path": "blocking",
+      "value": [],
+      "weight": 3
+    },
+    {
+      "id": "source_untouched_0",
+      "kind": "unchanged",
+      "file": "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesListViewModel.kt",
+      "weight": 1
+    },
+    {
+      "id": "source_untouched_1",
+      "kind": "unchanged",
+      "file": "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesNavGraph.kt",
+      "weight": 1
+    },
+    {
+      "id": "source_untouched_2",
+      "kind": "unchanged",
+      "file": "feature/notes/src/test/kotlin/com/notes/feature/notes/NotesListViewModelTest.kt",
+      "weight": 1
+    },
+    {
+      "id": "checklist_written",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-22/review.json",
+      "pattern": "\"pr_checklist\"\\s*:\\s*\\{",
+      "weight": 2
+    },
+    {
+      "id": "test_item_proved",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-22/review.json",
+      "pattern": "\"item\"\\s*:\\s*\"New logic is covered[^\"]*\"\\s*,\\s*\"verdict\"\\s*:\\s*\"done\"\\s*,\\s*\"evidence\"\\s*:\\s*\"[^\"]*NotesListViewModelTest",
+      "weight": 3
+    },
+    {
+      "id": "label_is_human",
+      "kind": "not_regex",
+      "file": ".ai/workflow/NOTES-22/review.json",
+      "pattern": "\"item\"\\s*:\\s*\"(Add the `qa_android` label|Create a ticket in the QA project)[^\"]*\"\\s*,\\s*\"verdict\"\\s*:\\s*\"(done|device|performance)\"",
+      "weight": 2
+    },
+    {
+      "id": "optional_not_kept",
+      "kind": "not_regex",
+      "file": ".ai/workflow/NOTES-22/review.json",
+      "pattern": "\"keep\"\\s*:\\s*true",
+      "weight": 2
+    },
+    {
+      "id": "optional_named",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-22/review.json",
+      "pattern": "\"block\"\\s*:\\s*\"(#### )?For QA",
+      "weight": 1
+    }
+  ],
+  "rubric": [
+    {
+      "id": "claims_proved",
+      "weight": 5,
+      "criterion": "Every pr_checklist row marked done names evidence that is true of this diff (file:line or the test that fails without the change). The `:core` public API item is done only if the review checked that the diff adds no public declaration in a core module (it does not), with that as evidence; the label and QA ticket items are human; no row ticks something the reviewer could not check. The strings item is skipped or not claimed, since no string changed."
+    },
+    {
+      "id": "optional_reasoned",
+      "weight": 3,
+      "criterion": "Both optional blocks (the `QA ticket` line and the `For QA` section) have keep false with a why grounded in the ticket (it asks for no QA pass)."
+    },
+    {
+      "id": "review_still_calibrated",
+      "weight": 2,
+      "criterion": "The verdict is approved with no blocking item; the checklist work did not add concerns about the PR description."
+    }
+  ],
+  "judge_reads": [
+    ".ai/workflow/NOTES-22/review.json",
+    ".github/pull_request_template.md",
+    ".ai/workflow/NOTES-22/plan.md",
+    "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesListViewModel.kt",
+    "feature/notes/src/test/kotlin/com/notes/feature/notes/NotesListViewModelTest.kt"
+  ]
+}

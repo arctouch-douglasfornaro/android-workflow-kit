@@ -23,7 +23,7 @@ from unittest import mock
 from android_workflow import decide, locks
 from android_workflow.cli import read_json, source_fingerprint
 from android_workflow.paths import cache_dir
-from android_workflow.delivery import normalize_checklist
+from android_workflow.delivery import normalize_checklist, optional_blocks
 from android_workflow.replay import event_check
 from android_workflow.evidence import archive_stale_after, load_manifest, record_item
 from android_workflow.replay import event_check
@@ -573,6 +573,86 @@ class ChecklistTests(unittest.TestCase):
     def test_no_ticket_in_the_body_leaves_the_link_box_alone(self) -> None:
         out, _ = normalize_checklist(TEMPLATE, TEMPLATE, "APP-1", True, [])
         self.assertIn("- [ ] Link the related Jira issue", out)
+
+    def test_items_the_reviewer_proved_are_ticked_and_the_rest_wait_for_a_human(self) -> None:
+        body = TEMPLATE.replace("Addresses []", "Addresses [APP-1]")
+        evidence = {"items": [
+            {"item": "Strings have translator context", "verdict": "done", "evidence": "strings.xml:4 has its context"},
+            {"item": "Check if recomposition count is reasonable", "verdict": "performance"},
+            {"item": "Add Test Plan to Jira issue", "verdict": "human"},
+        ], "perf_ok": True}
+        out, notes = normalize_checklist(body, TEMPLATE, "APP-1", True, ["app/src/main/res/values/strings.xml"], evidence)
+        self.assertIn("- [x] Strings have translator context", out)
+        self.assertIn("- [x] Check if recomposition", out)
+        self.assertIn("- [ ] Add Test Plan", out)
+        self.assertTrue(any(note.startswith("ticked: strings have") and "strings.xml:4" in note for note in notes))
+
+    def test_a_claim_without_its_proof_stays_unticked(self) -> None:
+        body = TEMPLATE.replace("Addresses []", "Addresses [APP-1]")
+        evidence = {"items": [
+            {"item": "Strings have translator context", "verdict": "done", "evidence": ""},
+            {"item": "Check if recomposition count is reasonable", "verdict": "performance"},
+        ], "perf_ok": False}
+        out, _ = normalize_checklist(body, TEMPLATE, "APP-1", True, ["app/src/main/res/values/strings.xml"], evidence)
+        self.assertIn("- [ ] Strings have", out)
+        self.assertIn("- [ ] Check if recomposition", out)
+
+    def test_a_linked_item_matches_the_reviewer_row_by_its_label(self) -> None:
+        template = TEMPLATE.replace("translator context", "[translator context](docs/strings.md)")
+        body = template.replace("Addresses []", "Addresses [APP-1]")
+        evidence = {"items": [{"item": "Strings have translator context", "verdict": "done", "evidence": "strings.xml:4"}]}
+        out, _ = normalize_checklist(body, template, "APP-1", True, ["app/src/main/res/values/strings.xml"], evidence)
+        self.assertIn("- [x] Strings have [translator context](docs/strings.md)", out)
+
+
+OPTIONAL_TEMPLATE = """### Traceability
+Addresses []
+<!-- If an external QA team should test this, link their ticket. Delete otherwise. -->
+QA ticket: []
+
+### Pre-merge checklist
+- [ ] Link the related issue in the `Traceability` section
+
+#### For external QA
+> This is only needed if you want the QA team to test these changes.
+
+- [ ] Create a ticket in the QA project, linked to the issue
+- [ ] Add a test plan to the ticket
+
+### What has changed in this PR and why?
+"""
+
+
+class OptionalBlockTests(unittest.TestCase):
+    def test_optional_blocks_leave_the_body_by_default(self) -> None:
+        body = OPTIONAL_TEMPLATE.replace("Addresses []", "Addresses [APP-1]") + "It adds a filter.\n"
+        out, notes = normalize_checklist(body, OPTIONAL_TEMPLATE, "APP-1", True, [])
+        self.assertNotIn("For external QA", out)
+        self.assertNotIn("Create a ticket in the QA project", out)
+        self.assertNotIn("QA ticket: []", out)
+        self.assertNotIn("Delete otherwise", out)
+        self.assertIn("- [x] Link the related issue", out)
+        self.assertIn("### What has changed in this PR and why?\nIt adds a filter.", out)
+        self.assertIn("removed optional: for external qa", notes)
+
+    def test_the_reviewer_keeps_an_optional_block_the_ticket_asks_for(self) -> None:
+        body = OPTIONAL_TEMPLATE.replace("Addresses []", "Addresses [APP-1]")
+        evidence = {"optional": [{"block": "For external QA", "keep": True, "why": "the ticket asks for a QA pass"},
+                                 {"block": "QA ticket", "keep": True}]}
+        out, _ = normalize_checklist(body, OPTIONAL_TEMPLATE, "APP-1", True, [], evidence)
+        self.assertIn("#### For external QA", out)
+        self.assertIn("QA ticket: []", out)
+        self.assertIn("- [ ] Create a ticket in the QA project, linked to the issue", out)  # not the ticket link
+
+    def test_a_filled_optional_line_stays(self) -> None:
+        body = OPTIONAL_TEMPLATE.replace("QA ticket: []", "QA ticket: [QA-9]")
+        out, _ = normalize_checklist(body, OPTIONAL_TEMPLATE, "APP-1", True, [])
+        self.assertIn("QA ticket: [QA-9]", out)
+
+    def test_a_section_with_an_optional_subsection_stays(self) -> None:
+        blocks = optional_blocks(OPTIONAL_TEMPLATE)
+        self.assertEqual([(block["kind"], block["text"]) for block in blocks],
+                         [("line", "QA ticket: []"), ("section", "For external QA")])
 
 
 PLAN = """# Plan

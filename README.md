@@ -180,6 +180,11 @@ laptop, keep 2 build slots or fewer and close Android Studio. Details: [`docs/cl
 - Your team on it once it is ready for review: `{"pr": {"reviewers": ["login", "org/team"]}}` asks them
   for a review and assigns you (`pr.assignees`, `pr.reviewers_count` to ask only N of them). A draft
   gets nobody until it is ready, also when you mark it ready on GitHub while the PR is watched.
+- The PR template's checklist filled in: the Reviewer validates each item against the diff (a rule the
+  item links included) and `deliver` ticks only what it proved, plus a runtime item once the device check
+  or the performance measurement passed. Actions outside the repo stay for you, and a block the template
+  marks as optional (`only needed if …`, `<!-- If …, delete otherwise -->`) leaves the PR unless the
+  ticket asks for it.
 - Before/after evidence in `.ai/workflow/<TICKET>/media/`, with the PR template's Before/After table
   filled in. Nothing is uploaded: drag the files into the PR.
 - A log in `.ai/workflow/<TICKET>/stage-log.md`, with time and tokens per stage in `stage-metrics.json`, and what the run cost (US$ and tokens per stage, orchestrator included) under its `cost` once the run ends.
