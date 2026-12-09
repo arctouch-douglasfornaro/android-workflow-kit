@@ -69,6 +69,29 @@ class SkillEvalTests(unittest.TestCase):
         row = next(r for r in skill_eval.report()["cases"] if r["case"] == "setup-app-id")
         self.assertEqual(row["score"], 10)
 
+    def test_report_marks_cases_at_the_ceiling_or_the_floor_over_their_last_runs(self):
+        def entry(case, score, failed=(), host="claude"):
+            return {"case": case, "host": host, "score": score, "checks": score, "judge": score, "kit": "k",
+                    "failed_checks": list(failed), "low_rubric": []}
+
+        known = list(skill_eval.cases())
+        top, low, failing, short, recovered = known[:5]
+        lines = ([entry(top, 9.6), entry(top, 9.8), entry(top, 10)]
+                 + [entry(low, 2), entry(low, 3), entry(low, 1)]
+                 + [entry(failing, 10), entry(failing, 10, ["x"]), entry(failing, 10)]
+                 + [entry(short, 10), entry(short, 10)]
+                 + [entry(recovered, 2), entry(recovered, 2), entry(recovered, 8)])
+        skill_eval.history_file().parent.mkdir(parents=True, exist_ok=True)
+        skill_eval.history_file().write_text("".join(json.dumps(line) + "\n" for line in lines))
+
+        result = skill_eval.report()
+        marks = {row["case"]: row["saturation"] for row in result["cases"] if row["host"] == "claude"}
+        self.assertEqual((marks[top], marks[low], marks[failing], marks[short], marks[recovered]),
+                         ("ceiling", "floor", None, None, None))
+        self.assertEqual((result["ceiling"], result["floor"]), ([f"{top} (claude)"], [f"{low} (claude)"]))
+        self.assertEqual(skill_eval.report(streak=2)["ceiling"], [f"{top} (claude)", f"{short} (claude)"])
+        self.assertEqual(skill_eval.report("codex")["ceiling"], [])  # each host keeps its own streak
+
     def test_a_profile_rewrite_outside_the_step_fails_the_scope_check(self):
         prepared = skill_eval.prepare("setup-app-id")
         profile = Path(prepared["workdir"]) / ".ai/project-profile.md"

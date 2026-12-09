@@ -54,7 +54,10 @@ commit, so a change is judged against the run before it.
    checks, rubric items under 7, and the reused scores marked as such. Then,
    for each loss, one line with the cause read from the judge's reasons and the check details
    (`~/.cache/android-workflow/evals/runs/<run>/run.json`), and the instruction that would fix it
-   (file and section of the agent's `.md`).
+   (file and section of the agent's `.md`). `EVAL report` also lists the cases at the `ceiling` (the
+   last 3 runs on that host at 9.5 or more with no failed check: a gain no longer shows) and at the
+   `floor` (the last 3 at 3 or less: a loss no longer shows); `--streak N` changes the 3. For those,
+   propose harder checks or rubric items to the developer; never change a case on your own.
 7. `EVAL clean` keeps the last 10 workspaces.
 
 ## On Codex

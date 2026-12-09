@@ -10,7 +10,7 @@ wrote, has a judge of another model score it against a rubric, and keeps the sco
   skill_eval.py agent   --run RUN --host codex|claude [--model M] [--effort E]   run the case's agent headless
   skill_eval.py judge   --run RUN [--judge codex|claude] [--model M]   (default: the model the agent did not run on)
   skill_eval.py record  --run RUN [--agent-model M]   score, appended to the history, delta vs the last one
-  skill_eval.py report  [--host H]         latest score per case and host, and its delta on that host
+  skill_eval.py report  [--host H] [--streak N]   latest score per case and host, its delta, and the cases at the ceiling or floor
   skill_eval.py clean   [--keep N]         remove old workspaces (default keeps the last 10)
 
 The workspace path and the app in it never say they are an eval: an agent that knows it is being
@@ -824,16 +824,38 @@ def run_cases(case_ids: list[str], host: str = "claude", model: str | None = Non
     return {"cases": rows, "cost_usd": round(sum(row.get("cost_usd") or 0 for row in rows), 2)}
 
 
-def report(host: str | None = None) -> dict[str, Any]:
+CEILING_SCORE = 9.5
+FLOOR_SCORE = 3.0
+
+
+def saturation(recent: list[dict[str, Any]], streak: int) -> str | None:
+    """`ceiling` when the last `streak` runs all scored at least CEILING_SCORE with no failed check: the case
+    can no longer show a gain. `floor` when they all scored FLOOR_SCORE or less: it can no longer show a
+    loss. Fewer runs than `streak` say nothing."""
+    if streak < 1 or len(recent) < streak:
+        return None
+    last = recent[-streak:]
+    if all(item["score"] >= CEILING_SCORE and not item.get("failed_checks") for item in last):
+        return "ceiling"
+    if all(item["score"] <= FLOOR_SCORE for item in last):
+        return "floor"
+    return None
+
+
+def report(host: str | None = None, streak: int = 3) -> dict[str, Any]:
     """The latest score of each case on each host, with its delta against that host's run before. A
-    case with no run on any host is listed once, empty; `host` keeps one host."""
+    case with no run on any host is listed once, empty; `host` keeps one host. Each row says whether the
+    case sits at the ceiling or the floor over its last `streak` runs on that host; `ceiling` and `floor`
+    list those cases, for the developer to decide whether to make them harder (never changed here)."""
     latest: dict[tuple[str, str], dict[str, Any]] = {}
     before: dict[tuple[str, str], dict[str, Any]] = {}
+    runs: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for item in history():
         key = (item["case"], host_of(item))
         if key in latest:
             before[key] = latest[key]
         latest[key] = item
+        runs.setdefault(key, []).append(item)
     hosts = sorted({key[1] for key in latest}) if host is None else [host]
     rows = []
     for case_id in cases():
@@ -845,8 +867,10 @@ def report(host: str | None = None) -> dict[str, Any]:
                          "judge": item and item["judge"], "judge_engine": item and item.get("judge_engine"),
                          "kit": item and item["kit"],
                          "delta": round(item["score"] - prior["score"], 2) if item and prior else None,
-                         "failed_checks": item and item["failed_checks"], "low_rubric": item and item["low_rubric"]})
-    return {"cases": rows}
+                         "failed_checks": item and item["failed_checks"], "low_rubric": item and item["low_rubric"],
+                         "saturation": saturation(runs.get((case_id, name), []), streak) if name else None})
+    marked = lambda kind: [f"{row['case']} ({row['host']})" for row in rows if row["saturation"] == kind]  # noqa: E731
+    return {"cases": rows, "ceiling": marked("ceiling"), "floor": marked("floor"), "streak": streak}
 
 
 def clean(keep: int = 10) -> dict[str, Any]:
@@ -863,6 +887,8 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("list")
     report_parser = sub.add_parser("report")
     report_parser.add_argument("--host", choices=("claude", "codex"))
+    report_parser.add_argument("--streak", type=int, default=3,
+                               help="runs in a row that mark a case at the ceiling (>= 9.5, no failed check) or floor (<= 3)")
     affected_parser = sub.add_parser("affected", help="the cases a kit change can move, minus those whose input is unchanged")
     affected_parser.add_argument("--since", default="HEAD", help="git ref the change is measured from (default: HEAD, i.e. uncommitted)")
     affected_parser.add_argument("--all", action="store_true", help="every case (still skipping unchanged input)")
@@ -918,7 +944,7 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "record":
             result = record(args.run, args.agent_model, args.checks_only)
         elif args.command == "report":
-            result = report(args.host)
+            result = report(args.host, args.streak)
         elif args.command == "agent":
             result = run_agent(args.run, args.host, args.model, args.effort)
         else:
