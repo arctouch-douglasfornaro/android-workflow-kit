@@ -591,3 +591,14 @@ sleep: the run resumes as it was. `AW_HOST_SLEEP=0` turns the `pmset` read off.
   run: a full Setup for one key would cost more than the question.
 - It never blocks: unattended review sessions call `setup` too, and only android-workflow asks.
 
+
+## The workflow never undoes what the developer changed in the PR description
+
+- A capture row deleted from the PR's Before/After table stays deleted: when every capture of that row
+  already went up to this PR unchanged (same hash in `media-uploads.json`) and the row is gone from the
+  table, `pr_media.fill` leaves it out. A new or re-recorded capture for that row brings it back, since
+  that is new evidence.
+- `pr body --section` uses only the section's own text: the file is cut at the next heading of the
+  section's level or above. An agent that copied the rest of the body after the section would otherwise
+  paste every later section a second time. Cutting beats refusing: the section is still updated, and the
+  rest of the PR keeps the text that is there now.

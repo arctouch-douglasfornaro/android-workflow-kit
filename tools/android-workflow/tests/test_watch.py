@@ -666,6 +666,16 @@ class PrBodySectionTests(unittest.TestCase):
         self.assertTrue(out.startswith("## Summary\nShows the streak banner.\n\n## Analytics events\n\n| Event"))
         self.assertTrue(out.endswith("```\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n"))
 
+    def test_section_text_that_runs_into_later_sections_never_duplicates_them(self) -> None:
+        # An agent copied the rest of the body after the section: only the section's own text is used.
+        tail = BODY[BODY.index("## Screenshots"):]
+        new = "## Analytics events\n| Event | How |\n|---|---|\n| streak_closed | tap X |\n\n### Notes\nnew note\n\n" + tail
+        out = watch.replace_section(BODY, "## Analytics events", new)
+        self.assertEqual(out.count("## Screenshots"), 1)
+        self.assertEqual(out.count("added-by-hand.png"), 1)
+        self.assertEqual(out.count("Generated with"), 1)
+        self.assertIn("| streak_closed | tap X |\n\n### Notes\nnew note\n\n## Screenshots", out)
+
     def test_a_bare_title_matches_and_a_missing_section_is_added_above_the_footer(self) -> None:
         out = watch.replace_section(BODY, "summary", "Shows the banner and logs it.")
         self.assertTrue(out.startswith("## Summary\n\nShows the banner and logs it.\n\n## Analytics events"))

@@ -230,6 +230,22 @@ class UploadTests(unittest.TestCase):
         self.assertIn("![a before](https://github.com/user-attachments/assets/b1) | ![a after](media/after/a.png)",
                       changed)
 
+    def test_a_row_deleted_on_the_pr_stays_deleted_until_a_new_capture_arrives(self) -> None:
+        agent_dir = media(self.dir, {"before/a.png": "", "after/a.png": "", "before/srs.png": ""})
+        text, _ = pr_media.apply(agent_dir, TEMPLATE, {"surfaces": ["ui"]}, upload=True)
+        live = text.replace("media/before/a.png", "https://github.com/user-attachments/assets/b1") \
+            .replace("media/after/a.png", "https://github.com/user-attachments/assets/a1") \
+            .replace("media/before/srs.png", "https://github.com/user-attachments/assets/s1")
+        pr_media.record(agent_dir, live)
+        edited = "\n".join(line for line in live.split("\n") if not line.startswith("srs |"))
+        again, _ = pr_media.apply(agent_dir, edited, {"surfaces": ["ui"]}, upload=True)
+        self.assertEqual(again, edited)  # the developer's deletion is kept
+        (agent_dir / "media/after/srs.png").parent.mkdir(parents=True, exist_ok=True)
+        (agent_dir / "media/after/srs.png").write_bytes(b"new evidence")
+        back, _ = pr_media.apply(agent_dir, edited, {"surfaces": ["ui"]}, upload=True)
+        self.assertIn("srs | ![srs before](https://github.com/user-attachments/assets/s1) | "
+                      "![srs after](media/after/srs.png)", back)
+
     def test_a_row_a_person_filled_stays_with_uploads_on(self) -> None:
         body = TEMPLATE.replace("tablet | Image_Before | Image_After",
                                 "a | ![x](https://example.test/b.png) | ![y](https://example.test/a.png)")

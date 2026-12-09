@@ -189,7 +189,18 @@ def fill(body: str, rows: list[dict[str, Any]], ui: bool, attach: dict[str, Any]
         urls = {entry["url"] for entry in (attach or {}).get("ledger", {}).values()}
         filled = [line for line in lines[header_index + 2:stop] if FILLED.search(_ours(line, urls))]
         piped = lines[header_index].strip().startswith("|")
-        missing = [row for row in rows if not any(row["name"] in _cells(line) for line in filled)]
+        listed = [line for line in lines[header_index + 2:stop]]
+        posted = (attach or {}).get("ledger", {})
+        hashes = (attach or {}).get("hashes", {})
+
+        def removed(row: dict[str, Any]) -> bool:
+            # Every capture of the row already went up to this PR unchanged, yet the row is gone from the
+            # table: someone deleted it there, and it stays deleted until a new capture arrives.
+            shots = [row[phase] for phase in ("before", "after") if row[phase]]
+            return (bool(shots) and not any(row["name"] in _cells(line) for line in listed)
+                    and all(path in posted and posted[path].get("sha256") == hashes.get(path) for path in shots))
+
+        missing = [row for row in rows if not any(row["name"] in _cells(line) for line in filled) and not removed(row)]
         lines[header_index + 2:stop] = filled + _rows(header, missing, piped, attach)
     else:
         built = ["Screen | Before | After", "---|---|---", *_rows(["Screen", "Before", "After"], rows, False, attach)]

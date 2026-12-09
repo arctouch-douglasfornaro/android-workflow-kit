@@ -923,6 +923,11 @@ def _headings(lines: list[str]) -> list[tuple[int, int, str]]:
     return found
 
 
+def section_end(lines: list[str], level: int) -> int:
+    """Index of the first heading of `level` or above in `lines` (a section's own text), else its length."""
+    return next((index for index, found, _ in _headings(lines) if found <= level), len(lines))
+
+
 def replace_section(body: str, heading: str, section: str) -> str:
     """`body` with only the section under `heading` replaced by `section`: from the heading to the next
     heading of the same or a higher level; everything else is kept, and so is an image the developer added
@@ -949,6 +954,9 @@ def replace_section(body: str, heading: str, section: str) -> str:
     headings = _headings(lines)
     match = next(((index, found_level) for index, found_level, text in headings
                   if text == title and (level is None or found_level == level)), None)
+    # The section ends at the next heading of its level or above, in the new text too: an agent that copied the
+    # rest of the body after it would otherwise paste every later section a second time.
+    content = content[:section_end(content, match[1] if match else (level or 2))]
     text = "\n".join(content).strip("\n")
     if match is None:
         start, end = len(lines), len(lines)
