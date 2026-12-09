@@ -27,12 +27,14 @@ approved.
 
 ```text
 /android-workflow-improve [--since DAYS] [--min N] [--workflow development|review|triage] [--limit N]
-                          [--store PATH] [--kit PATH] [--plan-only] [--rules APP]
+                          [--store PATH] [--kit PATH] [--plan-only] [--rules APP | --no-rules]
 ```
 
 Defaults: the last 30 days, a signal must appear in 3 runs, at most 3 items in the plan. `--plan-only`
-stops once the plan is written. `--rules APP` (the app's checkout) also proposes review rules for that
-app (Execute, step 6).
+stops once the plan is written. Review rules (Execute, step 6) run for the app the skill was invoked
+in: the current folder when it is an Android app's git checkout (a `settings.gradle` or
+`settings.gradle.kts` at its root), or the checkout `--rules APP` names; `--no-rules` skips them. Run
+from the kit or any other folder without `--rules`, the step is skipped and the summary says so.
 
 ## Rules
 
@@ -87,7 +89,9 @@ app (Execute, step 6).
    and field the check reads, or no with why), Change (the exact file and the check or rule, in the
    kit's plain English style), Proof (the eval cases it runs, or the new case to add) and
    Risk (what else that file drives; which cases could drop). Then show the developer the plan path
-   and one line per item, and ask which items to make. `--plan-only` → stop here.
+   and one line per item, and ask which items to make. With an APP (Invocation), run step 6's
+   `collect` and `patterns` first and list up to 3 rule candidates under the plan items, so the
+   developer answers both at once. `--plan-only` → stop here.
 
 4. **Make the approved items**, in the live kit, one at a time. Edits to `~/.ai` reach every host at
    once: a workflow run already in progress goes on with the edited kit (the change is only noted in
@@ -107,7 +111,8 @@ app (Execute, step 6).
    `reverted` (why), `watch` or `dropped`. A later run of this skill reads it to see whether the signal
    fell on runs captured with the new kit.
 
-6. **Review rules** (only with `--rules APP`). Follow `skills/android-workflow/review-rules.md` with
+6. **Review rules** (APP from Invocation; none → skip). The candidates were shown in step 3; write
+   the ones the developer approved, recording every call. Follow `skills/android-workflow/review-rules.md` with
    `MAIN` = APP: `CLI rules collect` reads only what is new since the last collect, `CLI rules patterns`
    lists the candidates not yet decided, and each call the developer makes is recorded with
    `CLI rules decide`. These rules live in the app's git-excluded `.ai/review-rules/`, never in the kit
@@ -116,7 +121,7 @@ app (Execute, step 6).
 
 ## Done
 
-Show: the plan path; per item its status, files and eval deltas; the guard result; with `--rules`, the
+Show: the plan path; per item its status, files and eval deltas; the guard result; with an APP, the
 rules written and the candidates decided; what the developer still has to do (review the diff, commit, push). Nothing pushed, no PR, no app touched.
 
 ## Notes during a run
