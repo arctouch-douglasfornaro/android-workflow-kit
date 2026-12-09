@@ -404,6 +404,19 @@ tests or eval cases that prove it. It changes the kit only for the items you app
 runs their evals, and refuses a change that names an app the workflow has run on (`CLI retro guard`).
 It never pushes or opens a PR: you review the diff and commit.
 
+## Picking the next tickets
+
+```text
+/next-work                           # --target PATH, --max N (default 2), --sources board,linear,jira,slack, --since 7d
+```
+
+It reads what you were doing (the workflow's runs, your open PRs and recent branches), then the sources
+this host connects: its task board, Linear, Jira and Slack mentions. The unstarted sub-tickets of the
+epics you are working on come first. A ticket that already has a run, a PR or a branch is left out,
+also when it moved to another tracker under the same title. It answers with at most 5 tickets, each with
+its `/android-workflow` command, and the batch that can run in parallel now (different screens, no
+link between them). It only lists: it never starts a run or changes a ticket.
+
 ## Tests
 
 ```bash
