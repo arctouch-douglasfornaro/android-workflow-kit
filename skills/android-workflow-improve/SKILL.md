@@ -9,6 +9,7 @@ description: >-
   path or code). Never pushes or opens a PR. Use when the user types /android-workflow-improve, or
   asks to improve the workflows from their runs ("melhora os workflows", "o que os runs dizem",
   "plan workflow improvements", "retro dos workflows").
+disable-model-invocation: true
 ---
 
 # Android Workflow Improve
