@@ -27,11 +27,12 @@ approved.
 
 ```text
 /android-workflow-improve [--since DAYS] [--min N] [--workflow development|review|triage] [--limit N]
-                          [--store PATH] [--kit PATH] [--plan-only]
+                          [--store PATH] [--kit PATH] [--plan-only] [--rules APP]
 ```
 
 Defaults: the last 30 days, a signal must appear in 3 runs, at most 3 items in the plan. `--plan-only`
-stops once the plan is written.
+stops once the plan is written. `--rules APP` (the app's checkout) also proposes review rules for that
+app (Execute, step 6).
 
 ## Rules
 
@@ -106,10 +107,17 @@ stops once the plan is written.
    `reverted` (why), `watch` or `dropped`. A later run of this skill reads it to see whether the signal
    fell on runs captured with the new kit.
 
+6. **Review rules** (only with `--rules APP`). Follow `skills/android-workflow/review-rules.md` with
+   `MAIN` = APP: `CLI rules collect` reads only what is new since the last collect, `CLI rules patterns`
+   lists the candidates not yet decided, and each call the developer makes is recorded with
+   `CLI rules decide`. These rules live in the app's git-excluded `.ai/review-rules/`, never in the kit
+   or the app's repository, so the generic-kit rule above does not apply to them; a rule still names
+   the API, never a person or PR text.
+
 ## Done
 
-Show: the plan path; per item its status, files and eval deltas; the guard result; what the developer
-still has to do (review the diff, commit, push). Nothing pushed, no PR, no app touched.
+Show: the plan path; per item its status, files and eval deltas; the guard result; with `--rules`, the
+rules written and the candidates decided; what the developer still has to do (review the diff, commit, push). Nothing pushed, no PR, no app touched.
 
 ## Notes during a run
 

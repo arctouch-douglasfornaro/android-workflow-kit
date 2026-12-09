@@ -9,8 +9,9 @@ Rules are ast-grep rule files (`*.yml`) in two local folders:
 A rule's `severity` is its mode: `error` blocks (the gate fails and the Implementer fixes it), anything
 else warns (reported, never a failure). `check` looks only at the lines the change adds, so code that was
 already there never trips a rule. `patterns` reads every archived `review.json` of the app (workflow
-runs and PR reviews) and groups the findings that share a code term across runs: the candidates for a
-new rule. A rule reaches the team only through `promote` in the skill, as a diff the developer opens.
+runs and PR reviews) plus what `rules collect` stored (`rule_mining.py`: the team's PR comments, the
+findings of removed worktrees) and groups the findings that share a code term across runs: the
+candidates for a new rule. A rule reaches the team only through `promote` in the skill, as a diff the developer opens.
 """
 from __future__ import annotations
 
@@ -225,16 +226,23 @@ def _code_term(word: str) -> bool:
     return len(word) >= 5 and bool(CAMEL.search(word)) and not re.fullmatch(r"(?:AC|PR|C|S|B)\d+", word)
 
 
-def terms(text: str, file: str | None) -> set[str]:
-    """The code terms a finding names (backticked or camelCase) and the name of its file: a file that
-    collects findings run after run is a pattern too."""
+LITERALS = frozenset({"true", "false", "null", "this", "that", "it", "val", "var", "fun", "Unit", "TODO", "nit",
+                      "Nit", "NIT", "Int", "String", "Boolean", "when", "if", "else", "return",
+                      "value", "data", "Loading"})
+
+
+def terms(text: str, file: str | None, include_file: bool = True) -> set[str]:
+    """The code terms a finding names (backticked or camelCase) and, with `include_file`, the name of its
+    file: a file our Reviewer flags run after run is a pattern too. A team comment leaves its file out:
+    a file people comment on often is a busy file, not a rule."""
     found: set[str] = set()
     for quoted, word in TERM.findall(text):
         if quoted:
-            found.add(quoted.strip())
+            if quoted.strip() not in LITERALS:
+                found.add(quoted.strip())
         elif _code_term(word):
             found.add(word.split(".")[-1] if "." in word and not word[0].isupper() else word)
-    name = Path(str(file or "").split(":", 1)[0].strip()).name
+    name = Path(str(file or "").split(":", 1)[0].strip()).name if include_file else ""
     if name and " " not in name:
         found.add(name)
     return {term for term in found if term}
@@ -280,14 +288,46 @@ def findings_of(run: str, path: Path) -> list[dict[str, Any]]:
     return rows
 
 
-def patterns(target: Path, minimum: int = 2) -> dict[str, Any]:
-    """Code terms that findings of `minimum` or more runs share, most runs first, with the findings and the
-    local rule that already names the term (if any)."""
+def _stored(target: Path, known: set[str]) -> list[dict[str, Any]]:
+    """Rows of the rule-mining store (`rules collect`) that the runs on disk no longer show: findings of
+    removed worktrees and the team's PR comments."""
+    from android_workflow.rule_mining import stored_rows
+
+    rows = []
+    for row in stored_rows(target):
+        if row["id"] in known or not row.get("text"):
+            continue
+        rows.append({"run": row.get("run") or row["source"], "kind": row.get("kind") or row["source"],
+                     "id": row["id"], "file": row.get("file"), "text": row["text"], "source": row["source"],
+                     "at": float(row.get("at") or 0), **({"url": row["url"]} if row.get("url") else {})})
+    return rows
+
+
+SHOWN_FINDINGS = 10
+
+
+def patterns(target: Path, minimum: int = 2, limit: int = 20) -> dict[str, Any]:
+    """Code terms that findings of `minimum` or more runs (a team comment counts its PR as a run) share,
+    most runs first, with the findings and the local rule that already names the term (if any).
+
+    Sources: every `review.json` still on disk plus the rule-mining store (`rules collect`). A term the
+    developer accepted or rejected (`rules decide`) is left out until a finding newer than the decision
+    names it again; `limit` caps the groups shown (0: all)."""
+    from android_workflow.rule_mining import decisions
+
     reviews = review_files(target)
-    rows = [row for run, path in reviews for row in findings_of(run, path)]
+    rows: list[dict[str, Any]] = []
+    for run, path in reviews:
+        try:
+            at = path.stat().st_mtime
+        except OSError:
+            at = 0.0
+        rows.extend({**row, "source": "review", "at": at} for row in findings_of(run, path))
+    rows.extend(_stored(target, {f"review:{row['run']}:{row['id']}" for row in rows}))
+    decided = decisions(target)
     by_term: dict[str, list[int]] = {}
     for index, row in enumerate(rows):
-        for term in terms(row["text"], row["file"]):
+        for term in terms(row["text"], row["file"], include_file=row["source"] != "team"):
             by_term.setdefault(term, []).append(index)
     groups: dict[tuple[int, ...], list[str]] = {}
     for term, indexes in by_term.items():
@@ -295,17 +335,37 @@ def patterns(target: Path, minimum: int = 2) -> dict[str, Any]:
             groups.setdefault(tuple(sorted(set(indexes))), []).append(term)
     rules_text = {path.stem: path.read_text(encoding="utf-8", errors="replace") for path in rule_files(target)}
     out = []
+    hidden = 0
     for indexes, names in groups.items():
         names.sort(key=lambda term: (-len(term), term))
+        calls = [dict(decided[term], term=term) for term in names if isinstance(decided.get(term), dict)]
+        reopened = None
+        if calls:
+            last = max(calls, key=lambda call: float(call.get("at") or 0))
+            newer = [i for i in indexes if rows[i]["at"] > float(last.get("at") or 0)]
+            if not newer:
+                hidden += 1
+                continue
+            reopened = {**last, "new_findings": len(newer)}
         covered = sorted(rule for rule, text in rules_text.items() if any(term in text for term in names))
         runs = sorted({rows[i]["run"] for i in indexes})
+        found = [{key: value for key, value in rows[i].items() if key != "at"} for i in indexes]
+        sources: dict[str, int] = {}
+        for item in found:
+            sources[item["source"]] = sources.get(item["source"], 0) + 1
         out.append({
             "terms": names,
             "runs": runs,
             "count": len(runs),
-            "findings": [rows[i] for i in indexes],
+            "sources": sources,
+            "findings": found[:SHOWN_FINDINGS],
+            **({"findings_total": len(found)} if len(found) > SHOWN_FINDINGS else {}),
             **({"covered_by": covered} if covered else {}),
+            **({"reopened": reopened} if reopened else {}),
         })
     out.sort(key=lambda group: (-group["count"], -len(group["findings"]), group["terms"][0]))
-    return {"reviews": len(reviews), "findings": len(rows), "minimum": minimum, "patterns": out,
+    shown = out[:limit] if limit else out
+    return {"reviews": len(reviews), "findings": len(rows), "minimum": minimum, "patterns": shown,
+            **({"more": len(out) - len(shown)} if len(shown) < len(out) else {}),
+            **({"decided_hidden": hidden} if hidden else {}),
             "rules_dir": str(main_checkout(target) / RULES_DIR), "global_rules_dir": str(home_rules_dir())}

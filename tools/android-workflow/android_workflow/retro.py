@@ -831,6 +831,10 @@ def auto_capture(target: Path, agent_dir: Path | None = None, outcome: str | Non
 def capture_worktree(path: Path, outcome: str | None) -> list[dict[str, Any]]:
     """Every run in a worktree that is about to be removed (cleanup, PR merged or closed)."""
     root = Path(path) / ".ai" / "workflow"
+    if root.is_dir():
+        from android_workflow.rule_mining import auto_collect
+
+        auto_collect(Path(path))  # the worktree's review findings outlive it in the rule-mining store
     results = []
     for agent_dir in sorted(root.glob("*/run-state.json")) + sorted(root.glob("*/review-state.json")):
         folder = agent_dir.parent

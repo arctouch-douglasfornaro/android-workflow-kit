@@ -137,6 +137,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "perf": {"budget_minutes": [10, 10, 60]},
     # Slack channels /next-work reads for requests besides the developer's mentions.
     "next_work": {"slack_channels": []},
+    # How far back the first `rules collect` reads the team's PR comments; later ones start at the cursor.
+    "rules": {"backfill_days": 90},
     # The office's sound and the macOS notification when a run waits for the developer.
     "office": {"alerts": {"sound": True, "notify": True}},
 }
@@ -4612,12 +4614,19 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     map_parser.add_argument("--source-repo", type=Path, help="main checkout that holds the shared map")
     map_parser.add_argument("--init", action="store_true", help="write the empty skeleton when there is no map")
     map_parser.add_argument("--learn", type=Path, help="merge this file's Surfaces / Not mapped rows into the map")
-    rules_parser = subparsers.add_parser("rules", help="personal review rules (ast-grep, local): patterns, check, test, list")
-    rules_parser.add_argument("rules_action", choices=("patterns", "check", "test", "list"))
+    rules_parser = subparsers.add_parser(
+        "rules", help="personal review rules (ast-grep, local): collect, patterns, decide, check, test, list")
+    rules_parser.add_argument("rules_action", choices=("collect", "patterns", "decide", "check", "test", "list"))
     rules_parser.add_argument("--target", required=True, type=Path)
     rules_parser.add_argument("--rule", type=Path, help="test: the rule file to try on the whole app")
     rules_parser.add_argument("--min", type=int, default=2, dest="minimum", help="patterns: runs a term must appear in")
     rules_parser.add_argument("--base", help="check: compare with this commit instead of the run's base")
+    rules_parser.add_argument("--limit", type=int, default=20, help="patterns: groups shown (0: all)")
+    rules_parser.add_argument("--backfill-days", type=int, help="collect: how far the first collect goes back")
+    rules_parser.add_argument("--local-only", action="store_true", help="collect: only the runs' findings, no GitHub")
+    rules_parser.add_argument("--term", help="decide: the candidate's term, as patterns shows it")
+    rules_parser.add_argument("--decision", choices=("accepted", "rejected"), help="decide: the developer's call")
+    rules_parser.add_argument("--rule-id", help="decide: the rule that covers an accepted candidate")
     gate_parser = subparsers.add_parser("gate")
     gate_parser.add_argument("--target", required=True, type=Path)
     log_parser = subparsers.add_parser("log")
@@ -5071,6 +5080,9 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
         from android_workflow.retro import auto_capture
 
         auto_capture(target, workflow="development")  # local, silent: never changes what finish answers
+        from android_workflow.rule_mining import auto_collect
+
+        auto_collect(target)  # the run's findings into the rule-mining store; no network, never fails finish
         return finished, 0
     if args.command == "prebuild":
         from android_workflow.prebuild import current_status, start_prebuild, wait_prebuild
@@ -5118,8 +5130,17 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
     if args.command == "rules":
         from android_workflow import review_rules
 
+        if args.rules_action == "collect":
+            from android_workflow.rule_mining import collect
+
+            result = collect(target, backfill=args.backfill_days, local_only=args.local_only)
+            return result, 1 if result.get("team_error") else 0
+        if args.rules_action == "decide":
+            from android_workflow.rule_mining import decide
+
+            return decide(target, args.term or "", args.decision or "", args.rule_id), 0
         if args.rules_action == "patterns":
-            return review_rules.patterns(target, max(1, args.minimum)), 0
+            return review_rules.patterns(target, max(1, args.minimum), max(0, args.limit)), 0
         if args.rules_action == "list":
             return {"rules": review_rules.listing(target), "rules_dir": str(review_rules.main_checkout(target) / review_rules.RULES_DIR),
                     "global_rules_dir": str(review_rules.home_rules_dir()), "ast_grep": review_rules.binary()}, 0

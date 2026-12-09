@@ -631,3 +631,20 @@ sleep: the run resumes as it was. `AW_HOST_SLEEP=0` turns the `pmset` read off.
   PR round that rewrites the notes is not held to it.
 - The caps stay as they are (gate 2 fix rounds, review 1, device 2 fails): in practice the premise round is
   the gate's second fix. It changes what that round does, not how many rounds a run gets.
+
+## Review-rule candidates are collected from a cursor and grouped over everything kept
+
+- Fetching is incremental: `rules collect` reads the team's PR comments from the cursor `collected_until`
+  on, in one paginated `repos/{repo}/pulls/comments?since=` call, so a collect three days after the last
+  one reads three days. The first collect goes back `rules.backfill_days` (90).
+- Grouping is not: `rules patterns` groups every row still kept (180 days), because a comment from two
+  months ago and one from today only become a pattern together. A window per collect would never reach
+  the minimum of two runs.
+- The cursor moves only after the rows are on disk, and every row keeps the comment's id: a failed or
+  repeated collect reads the same window again without duplicating anything.
+- A decision is kept per term, not per group: a group's term set changes as rows come in, its main term
+  does not. A decided term comes back (`reopened`) only when a finding newer than the decision names it.
+- The store keeps the comment text (redacted, 500 characters), never the author: the text is what a rule
+  is written from, and it stays on this machine, outside the app's repository.
+- `finish` and a worktree's cleanup copy the run's own findings in without the network, so they outlive
+  the worktree; the team's comments are fetched only when the developer runs `collect`.
