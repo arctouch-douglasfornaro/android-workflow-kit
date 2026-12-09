@@ -1547,6 +1547,9 @@ def _record(target: Path, agent_dir: Path, answer: dict[str, Any]) -> None:
     line = {"at": round(time.time(), 3),
             **{key: answer[key] for key in ("next", "agent", "mode", "why", "fix_of", "ids", "checks", "premise")
                if key in answer}}
+    from android_workflow.alerts import on_decision
+
+    on_decision(target, agent_dir, answer)
     try:
         with (agent_dir / DECISIONS_FILE).open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(line, ensure_ascii=False) + "\n")

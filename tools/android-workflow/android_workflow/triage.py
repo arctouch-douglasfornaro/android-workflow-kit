@@ -354,6 +354,9 @@ def next_action(target: Path, record: bool = True, no_device: bool = False) -> d
         try:
             agent_dir = _agent_dir(target)
             decide.settle_device(agent_dir, answer)
+            from android_workflow.alerts import on_decision
+
+            on_decision(target, agent_dir, answer)
             with (agent_dir / "triage-decisions.jsonl").open("a", encoding="utf-8") as handle:
                 handle.write(json.dumps({"at": round(time.time(), 3), "next": answer.get("next"),
                                          "why": answer.get("why")}, ensure_ascii=False) + "\n")

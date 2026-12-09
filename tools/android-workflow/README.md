@@ -141,6 +141,7 @@ Every key of `.ai/android-workflow.json` (all may be left out; Setup writes the 
 | `pr.assignees` | `["@me"]` when `pr.reviewers` is set, else `[]` | `deliver`, `pr`: assigned with the reviewers |
 | `pr.reviewers_count` | `0` (all) | `deliver`, `pr`: ask N of `pr.reviewers`, picked at random per PR (the same N for the same PR; reviewers already asked count) |
 | `next_work.slack_channels` | `[]` | `/next-work` (skill): Slack channels (names or ids) whose requests for Android work in the window are candidates even without a mention of the developer; a worktree uses the main checkout's |
+| `office.alerts.sound`, `office.alerts.notify` | `true`, `true` | When a run waits for the developer (a Planner question, or `next`/`review next`/`triage next` answered `ask_user`): `sound` lets the office page ring once per new wait (the page's bell button mutes it in this browser; browsers play sound only after a first click on the page); `notify` posts one macOS notification per new question (`osascript`; never in tests, evals or with `ANDROID_WORKFLOW_NO_NOTIFY`). The tab title counts the runs waiting and the favicon gets a red mark either way |
 | `watch.auto_merge` | `true` | `pr`: merge when ready; `false` stops at "ready to merge" |
 | `watch.post_replies` | `true` | `pr reply`: post answers on the PR; `false` holds each answer (`held`) until the developer's OK (`pr reply --item ID --approved`); fixes are still pushed |
 | `watch.require_review` | `true` | `pr`: wait for an approving review before merging |

@@ -137,6 +137,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "perf": {"budget_minutes": [10, 10, 60]},
     # Slack channels /next-work reads for requests besides the developer's mentions.
     "next_work": {"slack_channels": []},
+    # The office's sound and the macOS notification when a run waits for the developer.
+    "office": {"alerts": {"sound": True, "notify": True}},
 }
 
 

@@ -226,6 +226,11 @@ the file the Implementer is editing and the run's activity as a chat. Click a de
 agent produced: the plan, the gate's checks, the review, the device report with before/after
 screenshots, the PR description. One page covers every app and run.
 
+When a run waits for you (a question from the Planner, or any step that asks you), the Orchestrator
+raises its hand, the tab title counts the runs waiting ("(1) …"), the tab icon gets a red mark and the
+page rings once; the bell button mutes it in that browser. On a Mac the CLI also posts one notification
+per new question. `office.alerts.sound` / `office.alerts.notify` turn either off for a project.
+
 The office dresses for the date: the season where you are (the hemisphere comes from the browser's time
 zone) and, in their week, Christmas, Halloween, Easter and Valentine's Day (12 June in Brazil), with hats
 for the agents. The Decor picker in the top bar forces one of them or turns it off; the choice stays in

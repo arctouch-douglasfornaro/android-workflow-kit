@@ -882,6 +882,7 @@ def clean(keep: int = 10) -> dict[str, Any]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    os.environ.setdefault("ANDROID_WORKFLOW_NO_NOTIFY", "1")  # an eval's questions never reach the Mac's notifications
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("list")

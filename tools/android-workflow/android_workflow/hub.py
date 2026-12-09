@@ -143,7 +143,7 @@ def _summary(target: Path, data: dict[str, Any]) -> dict[str, Any]:
         "key": data["run_key"], "app": app_id(target), "ticket": data["ticket"], "title": data.get("title") or "",
         "status": data.get("status") or "idle", "live": bool(data.get("live")),
         "working": [desk["role"] for desk in desks if desk.get("state") == "working"],
-        "question": bool(data.get("question")), "pr": data.get("pr"), "draft": bool(data.get("draft")),
+        "question": bool(data.get("question") or data.get("needs_you")), "pr": data.get("pr"), "draft": bool(data.get("draft")),
         "created_at": data.get("created_at"), "updated_at": state.get("updated_at") or data.get("created_at") or 0,
         "src": run_src(data["run_key"]),
     }

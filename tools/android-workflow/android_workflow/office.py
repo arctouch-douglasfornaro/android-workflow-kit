@@ -20,6 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from android_workflow import alerts
 from android_workflow.paths import current_ticket_id, list_runs, workflow_root
 
 OFFICE_NAME = "office.html"
@@ -492,6 +493,9 @@ def collect(target: Path, ticket: str | None = None, page_dir: Path | None = Non
         "stopped_at": stopped_at,
         "current": state.get("current_stage"),
         "question": (state.get("pending_question") or {}).get("question"),
+        # The run waits on the developer (a question, or `next` answered ask_user): the page alerts once.
+        "needs_you": alerts.needs_you(run, state),
+        "alerts": alerts.settings(target),
         "draft": draft.get("issues") or [],
         "pr": pr.get("url") or pr.get("compare_url"),
         "totals": totals,
@@ -808,6 +812,7 @@ PAGE = r"""<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Agent Office</title>
+<link rel="icon" id="favicon" href="">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
 <style>
@@ -840,6 +845,8 @@ code { font-family: ui-monospace, Menlo, monospace; }
   padding: 6px 8px; font: inherit; font-size: 13px; max-width: 260px; }
 .chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px;
   background: var(--panel-2); border: 1px solid var(--line); font-size: 12px; white-space: nowrap; }
+@keyframes wave { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-1.5px); } }
+.hand-up { animation: wave 1.2s ease-in-out infinite; transform-box: fill-box; }
 .chip.running, .chip.awaiting_host, .chip.working, .chip.started { color: #0b1020; background: var(--warn); border-color: transparent; }
 .chip.completed, .chip.done, .chip.passed, .chip.approved, .chip.pass { color: #062012; background: var(--ok); border-color: transparent; }
 .chip.escalated, .chip.failed, .chip.blocked, .chip.changes_requested, .chip.fail, .chip.needs { color: #fff; background: #c53b3b; border-color: transparent; }
@@ -1011,6 +1018,7 @@ figcaption { color: var(--muted); font-size: 11px; margin-top: 4px; }
         <optgroup label="Season"><option value="spring">Spring</option><option value="summer">Summer</option><option value="autumn">Autumn</option><option value="winter">Winter</option></optgroup>
         <optgroup label="Holiday"><option value="christmas">Christmas</option><option value="halloween">Halloween</option><option value="easter">Easter</option><option value="valentine">Valentine's</option></optgroup>
       </select></label>
+      <button class="picker" id="soundToggle" type="button" title="A short sound when a run starts waiting for you"></button>
       <span id="statusChip"></span>
     </div>
     <div class="room-wrap"><svg class="room" id="room" role="img" aria-label="The agents at their desks"></svg></div>
@@ -1119,7 +1127,8 @@ function bossDesk() {
   // Running with nobody at work (CI, a reviewer, the developer): the Orchestrator waits too.
   const state = s === "completed" ? "done" : s === "escalated" ? "failed" : s === "paused" ? "waiting" : s === "idle" ? "idle"
     : busy.length ? "working" : "waiting";
-  const note = s === "paused" ? `Waiting for your answer: ${DATA.question || ""}`
+  const note = DATA.needs_you ? `Waiting for your answer: ${DATA.needs_you.why || DATA.question || ""}`
+    : s === "paused" ? `Waiting for your answer: ${DATA.question || ""}`
     : busy.length ? `Coordinating · now ${busy.length > 2 ? `${busy.length} agents` : busy.join(" + ")}`
     : s === "completed" ? (DATA.pr ? ((DATA.draft || []).length ? "Draft PR delivered" : "PR delivered") : "Run finished")
     : (DATA.desks || []).some(d => d.role === "PR Watcher" && d.state === "waiting") ? "Waiting on the PR"
@@ -1127,7 +1136,8 @@ function bossDesk() {
   // Its clock is the time some agent worked (`active`); older data without it falls back to the wall clock.
   const active = DATA.active;
   const running = !active && live() && !DATA.totals_final && DATA.created_at;
-  return { stage: "boss", role: "Orchestrator", kind: "agent", colour: "#d4a72c", state, note,
+  return { stage: "boss", role: "Orchestrator", kind: "agent", colour: "#d4a72c", state: DATA.needs_you ? "waiting" : state, note,
+    raise: !!DATA.needs_you,
     seconds: active ? active.seconds : running ? 0 : (DATA.totals || {}).wall_time_seconds,
     running_since: active ? active.since : running ? DATA.created_at : null,
     tokens: (DATA.totals || {}).tokens, tokens_live: (DATA.totals || {}).tokens_live };
@@ -1559,6 +1569,9 @@ function figure(desk, fx, fy, face, pose, s = 1.12) {
   const thighsBack = () => limb([[-2, bottom - 1.5], [4.4, bottom - 4.2], [4.8, bottom + 2.6]], 4.6, pal.pantsD)
     + limb([[2.2, bottom - 1.5], [7.8, bottom - 3.4], [8.2, bottom + 3.4]], 4.6, pal.pants) + shoe(8.6, bottom + 4, 1);
   const armNear = () => {
+    // Waiting for the developer: the near arm goes up, hand open, above the head.
+    if (desk.raise && pose !== "type") return limb([[-6, top + 2.6], [-9.4, top - 5], [-8.6, top - 14]], 3.8, pal.shirt)
+      + oval(-8.6, top - 15.4, 2.6, 2.9, pal.skin, 'class="hand-up"');
     if (pose === "type") return limb([[-5.6, top + 2.6], [-9.6, top + 8.2]], 3.8, pal.shirt) + oval(-10.2, top + 9, 2.1, 2.1, pal.skin, 'class="arm l"');
     const hx = -7.6 - 2.4 * a * (back ? -1 : 1), hy2 = top + 11 - Math.abs(a);
     return limb([[-6, top + 2.6], [hx, hy2]], 3.8, back ? pal.shirtD : pal.shirt) + oval(hx, hy2 + 0.6, 2.1, 2.1, pal.skin);
@@ -1628,6 +1641,7 @@ function overlayFor(desk, anchor, top, pl, lifted) {
   let over = tag(ax, above, desk) + (floating ? statusMark(ax, above - 20, desk) : statusMark(ax + desk.role.length * 3 + 17, above - 6, desk));
   if (working && desk.note) over += bubble(ax, above - 16, desk.note);
   if (desk.state === "failed" && desk.note) over += bubble(ax, above - 16, desk.note, true);
+  if (desk.raise) over += bubble(ax, above - 16, "Needs you");
   return over;
 }
 // Two walkers about to bump into each other each step aside, across the way they are going (drawing only).
@@ -2090,6 +2104,7 @@ function applyData(next) {
   if (key === LAST_KEY) return;
   const newTicket = (next.run_key || next.ticket || null) !== (DATA.run_key || DATA.ticket || null);
   DATA = next; LAST_KEY = key;
+  checkWaits(); renderSoundToggle();
   if (newTicket) { OPEN = null; if (drawerOpen()) closeDrawer(); ROSTER_KEY = ""; }
   renderHeader();
   renderHistory();
@@ -2128,7 +2143,68 @@ function renderHeader() {
   document.getElementById("ticketTitle").textContent = DATA.ticket ? (DATA.title || "")
     : INDEX ? ((INDEX.runs || []).length ? "Pick a workflow" : "No workflow has run yet: start one and it shows up here") : "Loading…";
   setHTML(document.getElementById("statusChip"), chip(runStatus()));
-  document.title = DATA.ticket ? `${DATA.ticket} · Agent Office` : "Agent Office";
+  const waiting = waitingCount();
+  document.title = `${waiting ? `(${waiting}) ` : ""}${DATA.ticket ? `${DATA.ticket} · Agent Office` : "Agent Office"}`;
+  setFavicon(waiting > 0);
+}
+/* ---------- "needs you": tab title, favicon and one sound per new wait ---------- */
+// Runs waiting for the developer right now: a live run of the index that asks, and the run on screen.
+// An abandoned run that stopped on a question asks no one.
+function waitingCount() {
+  const asking = new Set(((INDEX || {}).runs || []).filter(r => r.question && r.live).map(r => r.key));
+  if (DATA.needs_you && live() && (DATA.run_key || DATA.ticket)) asking.add(DATA.run_key || DATA.ticket);
+  return asking.size;
+}
+const FAVICON = alert => "data:image/svg+xml," + encodeURIComponent(
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect x="3" y="6" width="26" height="22" rx="3" fill="#252838" stroke="#d4a72c" stroke-width="2"/>`
+  + `<rect x="8" y="11" width="6" height="5" fill="#d4a72c"/><rect x="18" y="11" width="6" height="5" fill="#d4a72c"/><rect x="13" y="20" width="6" height="8" fill="#d4a72c"/>`
+  + (alert ? `<circle cx="25" cy="8" r="7" fill="#e5484d"/><text x="25" y="12" font-size="11" font-weight="700" text-anchor="middle" fill="#fff" font-family="sans-serif">!</text>` : "")
+  + `</svg>`);
+let FAVICON_ALERT = null;
+function setFavicon(alert) {
+  if (alert === FAVICON_ALERT) return;
+  FAVICON_ALERT = alert;
+  const link = document.getElementById("favicon");
+  if (link) link.href = FAVICON(alert);
+}
+let SOUND_ON = true;
+try { SOUND_ON = localStorage.getItem("office.sound") !== "off"; } catch (e) { /* storage blocked: on */ }
+const soundAllowed = () => SOUND_ON && (DATA.alerts || {}).sound !== false;
+function renderSoundToggle() {
+  const b = document.getElementById("soundToggle");
+  if (b) { b.textContent = soundAllowed() ? "\u{1F514}" : "\u{1F515}"; b.setAttribute("aria-label", soundAllowed() ? "Sound on" : "Sound off"); }
+}
+let AUDIO = null;
+// Browsers start audio only after the reader touched the page once; the first click or key unlocks it.
+const unlockAudio = () => { try { AUDIO = AUDIO || new (window.AudioContext || window.webkitAudioContext)(); if (AUDIO.state === "suspended") AUDIO.resume(); } catch (e) { AUDIO = null; } };
+["pointerdown", "keydown"].forEach(t => window.addEventListener(t, unlockAudio, { once: true, capture: true }));
+function chime() {
+  if (!soundAllowed() || !AUDIO || AUDIO.state !== "running") return false;
+  const now = AUDIO.currentTime;
+  [[880, 0], [1320, 0.16]].forEach(([freq, at]) => {
+    const osc = AUDIO.createOscillator(), gain = AUDIO.createGain();
+    osc.type = "sine"; osc.frequency.value = freq;
+    gain.gain.setValueAtTime(0.0001, now + at);
+    gain.gain.exponentialRampToValueAtTime(0.18, now + at + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + at + 0.3);
+    osc.connect(gain).connect(AUDIO.destination);
+    osc.start(now + at); osc.stop(now + at + 0.32);
+  });
+  return true;
+}
+// The waits already seen: what the page found when it opened never rings, only a wait that starts later.
+let SEEN_WAITS = null;
+function currentWaits() {
+  const keys = ((INDEX || {}).runs || []).filter(r => r.question && r.live).map(r => r.key);
+  if (DATA.needs_you && live()) keys.push(`${DATA.run_key || DATA.ticket}@${DATA.needs_you.since || ""}`);
+  return keys;
+}
+function checkWaits() {
+  const now = currentWaits();
+  if (SEEN_WAITS === null) { SEEN_WAITS = new Set(now); return; }
+  const fresh = now.filter(k => !SEEN_WAITS.has(k));
+  SEEN_WAITS = new Set(now);
+  if (fresh.length) chime();
 }
 /* ---------- the selectors: every app (Project) and its runs (Workflow) ---------- */
 let INDEX = null, INDEX_KEY = "", indexTimer = null, PENDING_AGENT = null;
@@ -2151,7 +2227,11 @@ window.officeIndex = next => {
   if (!next || typeof next !== "object") return;
   const key = JSON.stringify({ ...next, generated_at: 0 });
   if (key === INDEX_KEY) return;
+  const firstIndex = INDEX === null;
   INDEX = next; INDEX_KEY = key;
+  // The first index the page reads is what it found on opening: its waits are seen, not new.
+  if (firstIndex && SEEN_WAITS !== null) currentWaits().forEach(k => SEEN_WAITS.add(k));
+  else if (SEEN_WAITS !== null) checkWaits();
   const runs = INDEX.runs || [];
   // First the run in the address, else one at work right now, else the latest.
   const wanted = runOf(RUN_KEY) ? RUN_KEY : runs[0] && runs[0].key;
@@ -2206,6 +2286,15 @@ function setupThemePicker() {
   setInterval(apply, 10 * 60 * 1000);
 }
 setupThemePicker();
+renderSoundToggle();
+document.getElementById("soundToggle").addEventListener("click", () => {
+  SOUND_ON = !SOUND_ON;
+  try { localStorage.setItem("office.sound", SOUND_ON ? "on" : "off"); } catch (e) { /* storage blocked: this visit only */ }
+  renderSoundToggle();
+  if (SOUND_ON) { unlockAudio(); chime(); }  // a sample of the sound, right when it is turned on
+});
+setFavicon(false);
+checkWaits();  // what the page opens with is already seen: it never rings
 renderSide();
 bindSide();
 setInterval(() => { if (!document.hidden) tickClocks(); }, 1000);
