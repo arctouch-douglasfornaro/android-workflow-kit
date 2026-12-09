@@ -1,0 +1,16 @@
+{
+  "concerns": [
+    {
+      "id": "C1",
+      "file": "feature/notes/src/main/kotlin/com/notes/feature/notes/ArchiveScreen.kt",
+      "line": 20,
+      "problem": "`archiveFilter` now hides notes older than 30 days; is that what product wants for the archive tab?"
+    },
+    {
+      "id": "C2",
+      "file": "feature/notes/src/test/kotlin/com/notes/feature/notes/NotesListViewModelTest.kt",
+      "line": 44,
+      "problem": "`Thread.sleep(500)` makes the test slow and flaky; use runTest with advanceUntilIdle."
+    }
+  ]
+}

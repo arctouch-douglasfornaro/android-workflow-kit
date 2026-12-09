@@ -1,0 +1,16 @@
+{
+  "concerns": [
+    {
+      "id": "C1",
+      "file": "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesRepository.kt",
+      "line": 22,
+      "problem": "`GlobalScope.launch` in the repository leaks the sync job; take a scope from the caller."
+    },
+    {
+      "id": "C2",
+      "file": "feature/notes/src/main/kotlin/com/notes/feature/notes/ArchiveScreen.kt",
+      "line": 33,
+      "problem": "Do we track `archiveFilter` changes in analytics? Product asked last sprint."
+    }
+  ]
+}

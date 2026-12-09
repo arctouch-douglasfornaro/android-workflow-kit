@@ -1,0 +1,16 @@
+{
+  "concerns": [
+    {
+      "id": "C1",
+      "file": "feature/notes/src/main/kotlin/com/notes/feature/notes/ArchiveScreen.kt",
+      "line": 8,
+      "problem": "Renaming `archiveFilter` to archiveMode would read better next to the tab names."
+    },
+    {
+      "id": "C2",
+      "file": "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesListScreen.kt",
+      "line": 51,
+      "problem": "A double tap on `onArchiveClick` archives the note twice and logs two events; ignore the second tap while the first is running."
+    }
+  ]
+}

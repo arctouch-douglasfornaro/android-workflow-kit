@@ -1,0 +1,16 @@
+{
+  "concerns": [
+    {
+      "id": "C1",
+      "file": "feature/notes/src/test/kotlin/com/notes/feature/notes/NotesListViewModelTest.kt",
+      "line": 15,
+      "problem": "`Thread.sleep(1000)` in setUp slows the whole class; use the test dispatcher."
+    },
+    {
+      "id": "C2",
+      "file": "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesListScreen.kt",
+      "line": 90,
+      "problem": "Double tap on `onArchiveClick` sends two archive requests; guard it."
+    }
+  ]
+}

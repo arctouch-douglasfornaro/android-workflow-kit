@@ -1,0 +1,16 @@
+{
+  "concerns": [
+    {
+      "id": "C1",
+      "file": "feature/notes/src/test/kotlin/com/notes/feature/notes/NotesListViewModelTest.kt",
+      "line": 60,
+      "problem": "Another `Thread.sleep(200)` waiting for the flow; runTest plus advanceUntilIdle is deterministic."
+    },
+    {
+      "id": "C2",
+      "file": "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesListScreen.kt",
+      "line": 70,
+      "problem": "`onArchiveClick` can fire twice on a fast double tap and archive the next note in the list."
+    }
+  ]
+}

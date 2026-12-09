@@ -61,7 +61,8 @@ from the kit or any other folder without `--rules`, the step is skipped and the 
 
 1. **Read the data.** `CLI retro report --since DAYS --min N [--workflow W] [--store PATH]`. Say in up to
    5 lines: runs, apps, outcomes, the stages that cost most (`stages`), and the candidates. Fewer than 5
-   runs, or no candidate: say the data is thin, name what is below the minimum, and stop.
+   runs, or no candidate: say the data is thin, name what is below the minimum, and stop the kit plan;
+   with an APP (Invocation) still sort the review rules as step 3 says and show them in your reply.
 
 2. **Explain each candidate** (at most `--limit`, in the report's order):
    - `CLI retro report --signal <signal> [--since …]` for its records; read the kit files the candidate
@@ -89,9 +90,11 @@ from the kit or any other folder without `--rules`, the step is skipped and the 
    and field the check reads, or no with why), Change (the exact file and the check or rule, in the
    kit's plain English style), Proof (the eval cases it runs, or the new case to add) and
    Risk (what else that file drives; which cases could drop). Then show the developer the plan path
-   and one line per item, and ask which items to make. With an APP (Invocation), run step 6's
-   `collect` and `patterns` first and list up to 3 rule candidates under the plan items, so the
-   developer answers both at once. `--plan-only` → stop here.
+   and one line per item, and ask which items to make. With an APP (Invocation), first run steps 1–2
+   of `skills/android-workflow/review-rules.md` (collect, patterns, every group sorted into rule,
+   reviewer or noise) and write the result in the plan file under `## Review rules (<app>)`: up to 3
+   rule candidates, then one line per other bin. Show the same in your reply, so the developer
+   answers both at once. `--plan-only` → stop here.
 
 4. **Make the approved items**, in the live kit, one at a time. Edits to `~/.ai` reach every host at
    once: a workflow run already in progress goes on with the edited kit (the change is only noted in

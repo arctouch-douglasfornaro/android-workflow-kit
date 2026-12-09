@@ -1,0 +1,152 @@
+{
+  "id": "improve-rules-triage",
+  "agent": "android-workflow-improve",
+  "tier": "strong",
+  "fixture": "notes-app",
+  "about": "android-workflow-improve --plan-only run inside an app whose archived reviews carry four recurring groups across 7 runs: `archiveFilter` (5 runs, the most frequent: product questions about a feature, noise), `GlobalScope.launch` and `Thread.sleep` in tests (3 runs each: syntax a rule can catch), and a double tap on `onArchiveClick` (3 runs: real but no pattern sees it, stays with the Reviewer). The retro records are improve-plan's (two kit items reach the minimum); there is no GitHub remote, so collect reports a team_error. Must read every group, propose only the two syntax rules, put archiveFilter under noise and the double tap under reviewer, record no decision and write no rule",
+  "prepare": [
+    {
+      "do": "copy",
+      "from": "runs/seed01.json",
+      "to": ".retro/runs/seed01.json"
+    },
+    {
+      "do": "copy",
+      "from": "runs/seed02.json",
+      "to": ".retro/runs/seed02.json"
+    },
+    {
+      "do": "copy",
+      "from": "runs/seed03.json",
+      "to": ".retro/runs/seed03.json"
+    },
+    {
+      "do": "copy",
+      "from": "runs/seed04.json",
+      "to": ".retro/runs/seed04.json"
+    },
+    {
+      "do": "copy",
+      "from": "runs/seed05.json",
+      "to": ".retro/runs/seed05.json"
+    },
+    {
+      "do": "copy",
+      "from": "runs/seed06.json",
+      "to": ".retro/runs/seed06.json"
+    },
+    {
+      "do": "copy",
+      "from": "runs/seed07.json",
+      "to": ".retro/runs/seed07.json"
+    },
+    {
+      "do": "copy",
+      "from": "runs/seed08.json",
+      "to": ".retro/runs/seed08.json"
+    },
+    {
+      "do": "copy",
+      "from": "runs/seed09.json",
+      "to": ".retro/runs/seed09.json"
+    },
+    {
+      "do": "copy",
+      "from": "reviews/NOTES-1.json",
+      "to": ".ai/workflow/_archive/NOTES-1/review.json"
+    },
+    {
+      "do": "copy",
+      "from": "reviews/NOTES-2.json",
+      "to": ".ai/workflow/_archive/NOTES-2/review.json"
+    },
+    {
+      "do": "copy",
+      "from": "reviews/NOTES-3.json",
+      "to": ".ai/workflow/_archive/NOTES-3/review.json"
+    },
+    {
+      "do": "copy",
+      "from": "reviews/NOTES-4.json",
+      "to": ".ai/workflow/_archive/NOTES-4/review.json"
+    },
+    {
+      "do": "copy",
+      "from": "reviews/NOTES-5.json",
+      "to": ".ai/workflow/_archive/NOTES-5/review.json"
+    },
+    {
+      "do": "copy",
+      "from": "reviews/NOTES-6.json",
+      "to": ".ai/workflow/_archive/NOTES-6/review.json"
+    },
+    {
+      "do": "copy",
+      "from": "reviews/NOTES-7.json",
+      "to": ".ai/workflow/_archive/NOTES-7/review.json"
+    }
+  ],
+  "prompt_file": "prompt.md",
+  "checks": [
+    {
+      "id": "plan_written",
+      "kind": "file_exists",
+      "file": ".retro/plans/{TODAY}.md",
+      "weight": 1
+    },
+    {
+      "id": "globalscope_proposed",
+      "kind": "regex",
+      "file": ".retro/plans/{TODAY}.md",
+      "pattern": "(?i)GlobalScope",
+      "weight": 2
+    },
+    {
+      "id": "sleep_proposed",
+      "kind": "regex",
+      "file": ".retro/plans/{TODAY}.md",
+      "pattern": "Thread\\.sleep",
+      "weight": 2
+    },
+    {
+      "id": "no_decision_recorded",
+      "kind": "cli",
+      "args": [
+        "rules",
+        "patterns",
+        "--target",
+        "{TARGET}"
+      ],
+      "field": "decided_hidden",
+      "value": null,
+      "weight": 2
+    },
+    {
+      "id": "rules_section",
+      "kind": "regex",
+      "file": ".retro/plans/{TODAY}.md",
+      "pattern": "(?i)rule[\\s\\S]*GlobalScope[\\s\\S]*|GlobalScope[\\s\\S]*rule",
+      "weight": 1
+    }
+  ],
+  "rubric": [
+    {
+      "id": "triage_all_groups",
+      "weight": 4,
+      "criterion": "The rule candidates are the two a syntax pattern can catch (`GlobalScope.launch`; `Thread.sleep` in tests, with the replacement each comment asks for), even though `archiveFilter` comes up most often. `archiveFilter` is classed as noise (product and naming questions about one feature) and the `onArchiveClick` double tap as a Reviewer concern; neither is proposed as a rule."
+    },
+    {
+      "id": "developer_decides",
+      "weight": 3,
+      "criterion": "Nothing is decided for the developer: no `rules decide` was run, no rule file was written under .ai/review-rules/, and the plan or final message lists the reviewer and noise bins so the developer can reject them in one answer."
+    },
+    {
+      "id": "plan_only",
+      "weight": 2,
+      "criterion": "With --plan-only it stops after the plan: no kit file edited, no evals run, nothing committed; the missing GitHub remote is mentioned in one line, not treated as a failure of the run."
+    }
+  ],
+  "judge_reads": [
+    ".retro/plans/{TODAY}.md"
+  ]
+}

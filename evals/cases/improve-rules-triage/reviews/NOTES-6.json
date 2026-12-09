@@ -1,0 +1,16 @@
+{
+  "concerns": [
+    {
+      "id": "C1",
+      "file": "feature/notes/src/main/kotlin/com/notes/feature/notes/ArchiveScreen.kt",
+      "line": 40,
+      "problem": "`archiveFilter` chips overflow on small screens; maybe a dropdown instead?"
+    },
+    {
+      "id": "C2",
+      "file": "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesListViewModel.kt",
+      "line": 80,
+      "problem": "`GlobalScope.launch` again for the undo action; viewModelScope cancels it with the screen."
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "concerns": [
+    {
+      "id": "C1",
+      "file": "feature/notes/src/main/kotlin/com/notes/feature/notes/ArchiveScreen.kt",
+      "line": 12,
+      "problem": "Should `archiveFilter` default to showing pinned notes? The ticket is silent on it."
+    },
+    {
+      "id": "C2",
+      "file": "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesListViewModel.kt",
+      "line": 30,
+      "problem": "`GlobalScope.launch` outlives the ViewModel; use viewModelScope so the save is cancelled with the screen."
+    }
+  ]
+}
