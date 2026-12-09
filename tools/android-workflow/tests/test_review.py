@@ -1488,6 +1488,40 @@ class SignalTests(unittest.TestCase):
             rows = {r["id"]: r["status"] for r in review._acceptance(run, context, report)}
         self.assertEqual(rows, {"AC1": "met", "AC2": "unmet", "AC3": "unchecked", "AC4": "unverified"})
 
+    def test_a_reviewer_met_needs_the_device_pass_when_the_device_ran_partial(self) -> None:
+        report = "# Status\n\nPARTIAL\n\n# Scenarios\n\n- AC1 legacy: PASS. ok\n\n# Not verified\n\n- AC2 swipe.\n"
+        with tempfile.TemporaryDirectory() as folder:
+            run = Path(folder)
+            (run / "review.json").write_text(json.dumps({"acceptance": [
+                {"id": "AC1", "status": "met"}, {"id": "AC2", "status": "met"},
+                {"id": "AC3", "status": "met"}, {"id": "AC4", "status": "met"}]}))
+            (run / review.SPEC_FILE).write_text(json.dumps({"acceptance": [
+                {"id": "AC1", "text": "a", "evidence": "device"}, {"id": "AC2", "text": "b", "evidence": "device"},
+                {"id": "AC3", "text": "c", "evidence": "code"}, {"id": "AC4", "text": "d", "evidence": "device"}]}))
+            (run / review.MEDIA_FILE).write_text(json.dumps({"acceptance": [{"id": "AC4", "shown": True}]}))
+            partial = {r["id"]: r["status"] for r in review._acceptance(run, {}, report, None, "partial")}
+            passed = {r["id"]: r["status"] for r in review._acceptance(run, {}, report, None, "pass")}
+            rows = review._acceptance(run, {}, report, None, "partial")
+        self.assertEqual(partial, {"AC1": "met", "AC2": "unverified", "AC3": "met", "AC4": "met"})
+        self.assertEqual(passed, {"AC1": "met", "AC2": "met", "AC3": "met", "AC4": "met"})
+        for row, planned in zip(rows, ("device", "device", "code", "device")):
+            row["evidence"] = planned
+        device_open = [a for a in rows if a.get("evidence") == "device" and a["status"] in {"unverified", "unmet"}]
+        self.assertEqual([a["id"] for a in device_open], ["AC2"])  # so a PARTIAL device keeps its gap
+        self.assertEqual(review.unchecked(True, None, None, "partial", "partial", rows, [], {}),
+                         ["device partial", "AC AC2 unverified"])
+
+    def test_a_follow_up_ac_does_not_need_the_device(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            run = Path(folder)
+            (run / review.SPEC_FILE).write_text(json.dumps({"acceptance": [
+                {"id": "AC1", "text": "a", "evidence": "device", "follow_up": "the next PR of the stack"},
+                {"id": "AC2", "text": "b", "evidence": "code"}]}))
+            self.assertEqual(review.device_acceptance(run), [])
+            (run / review.SPEC_FILE).write_text(json.dumps({"acceptance": [
+                {"id": "AC1", "text": "a", "evidence": "device"}]}))
+            self.assertEqual(review.device_acceptance(run), ["AC1"])
+
     def test_acceptance_knows_template_items_base_failures_and_open_questions(self) -> None:
         report = "# Status\n\nFAIL\n\n# Scenarios\n\n- AC2 empty state: FAIL, also fails on base\n- AC3 retry: FAIL\n"
         self.assertEqual(review.device_on_base(report), {"AC2"})

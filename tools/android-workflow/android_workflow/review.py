@@ -1175,7 +1175,7 @@ def device_acceptance(agent_dir: Path) -> list[str]:
     when the diff changes no UI."""
     spec = _read(agent_dir / SPEC_FILE)
     return [str(a.get("id") or "?") for a in spec.get("acceptance") or []
-            if isinstance(a, dict) and a.get("evidence") == "device"]
+            if isinstance(a, dict) and a.get("evidence") == "device" and not str(a.get("follow_up") or "").strip()]
 
 
 def device_captures(agent_dir: Path) -> dict[str, Any]:
@@ -1966,7 +1966,8 @@ def _stems(folder: Path) -> set[str]:
 
 
 def _acceptance(agent_dir: Path, context: dict[str, Any] | None = None,
-                device_report: str = "", target: Path | None = None) -> list[dict[str, Any]]:
+                device_report: str = "", target: Path | None = None,
+                device_verdict: str | None = None) -> list[dict[str, Any]]:
     """One row per AC, reconciled with everything that ran after the Reviewer wrote it: a device
     scenario PASS proves an AC the code alone left unverified (FAIL makes it unmet), media shown proves
     it, and an attachment the tool could not download is our gap, not the author's (`unchecked`).
@@ -2011,6 +2012,9 @@ def _acceptance(agent_dir: Path, context: dict[str, Any] | None = None,
             status, by = "met", "carried"
         elif status == "unverified" and planned.get("evidence") == "media" and media_failed:
             status = "unchecked"
+        elif (status == "met" and planned.get("evidence") == "device" and device_verdict in {"partial", "blocked"}
+              and scenarios.get(key) != "pass" and key not in render_met and not shown.get(key) and not carried):
+            status = "unverified"  # the Reviewer's word from code or stills is not the device proof this AC needs
         follow_up = str(planned.get("follow_up") or item.get("follow_up") or "").strip()
         if follow_up and status != "met":
             status = "follow_up"  # deferred by the ticket or the PR: listed, never the verdict
@@ -2131,7 +2135,7 @@ def draft(target: Path, allow_quiet: bool = True) -> dict[str, Any]:
     if carried:
         device = str((state.get("device_carry") or {}).get("verdict") or "pass")
         report = text_if_exists(agent_dir / CARRIED_DEVICE_REPORT) or ""
-    acceptance = _acceptance(agent_dir, context, report, target)
+    acceptance = _acceptance(agent_dir, context, report, target, device)
     # A PARTIAL device run whose every device-checked AC passed is not a reason to hold the approval:
     # what it left out is listed in the body. It counts only while an AC the device should prove is open.
     device_open = [a for a in acceptance if a.get("evidence") == "device" and a["status"] in {"unverified", "unmet"}]
