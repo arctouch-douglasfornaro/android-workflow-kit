@@ -140,6 +140,7 @@ Every key of `.ai/android-workflow.json` (all may be left out; Setup writes the 
 | `pr.reviewers` | `[]` | `deliver`, `pr`: GitHub logins or `org/team` asked to review once the PR is ready (opened ready, readied by `deliver`, or marked ready by hand while watched); never on a draft, never the author, nobody twice; a `gh` failure is a warning in `delivery.json` (`pr.team`). A worktree with no config uses the main checkout's |
 | `pr.assignees` | `["@me"]` when `pr.reviewers` is set, else `[]` | `deliver`, `pr`: assigned with the reviewers |
 | `pr.reviewers_count` | `0` (all) | `deliver`, `pr`: ask N of `pr.reviewers`, picked at random per PR (the same N for the same PR; reviewers already asked count) |
+| `next_work.slack_channels` | `[]` | `/next-work` (skill): Slack channels (names or ids) whose requests for Android work in the window are candidates even without a mention of the developer; a worktree uses the main checkout's |
 | `watch.auto_merge` | `true` | `pr`: merge when ready; `false` stops at "ready to merge" |
 | `watch.post_replies` | `true` | `pr reply`: post answers on the PR; `false` holds each answer (`held`) until the developer's OK (`pr reply --item ID --approved`); fixes are still pushed |
 | `watch.require_review` | `true` | `pr`: wait for an approving review before merging |

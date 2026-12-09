@@ -135,6 +135,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "execution": {"command_timeout_seconds": 900},
     # Device minutes of performance measuring per level (0, 1, 2): past it the level drops by one.
     "perf": {"budget_minutes": [10, 10, 60]},
+    # Slack channels /next-work reads for requests besides the developer's mentions.
+    "next_work": {"slack_channels": []},
 }
 
 
