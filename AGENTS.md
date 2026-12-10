@@ -35,8 +35,9 @@ Add a case).
 ## Rule: run the unit tests after changing the CLI
 
 ```bash
-cd ~/.ai/tools/android-workflow && python3 -m unittest discover -s tests            # the CLI (~40 min)
+cd ~/.ai/tools/android-workflow && python3 tests/run_parallel.py                      # the CLI, in parallel (~3 min)
 cd ~/.ai/tools/android-workflow && python3 -m unittest discover -s tests -p "test_X.py"   # one file
+cd ~/.ai/tools/android-workflow && python3 -m unittest discover -s tests            # the CLI in sequence (~23 min)
 cd ~/.ai && python3 -m unittest discover -s bin -p "*_test.py"                      # bin/ helpers
 ```
 Run them from those folders: running a test module by name fails on its imports.

@@ -515,6 +515,10 @@ class TeamRunTests(unittest.TestCase):
             both_done = (state(root)["stages"]["T4"]["status"], state(root)["current_stage"])
             files = read_json(run_dir(root) / "t4-files.json")["files"]
             log(root, "--stage", "Tech Lead", "--status", "started", "--note", "integrating")
+            # The integration writes its notes: without a fresh artifact `completed` is refused, and the
+            # plan written above only passes while it is under ARTIFACT_CLOCK_SLACK_SECONDS old (flaky under load).
+            (run_dir(root) / "implementation-notes.md").write_text("# Implementation notes\n\nS1 and S2 integrated.\n",
+                                                                   encoding="utf-8")
             log(root, "--stage", "Tech Lead", "--status", "completed", "--tokens", "50")
             final = state(root)
             stage = metrics(root)["stages"]

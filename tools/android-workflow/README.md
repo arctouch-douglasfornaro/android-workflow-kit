@@ -212,5 +212,10 @@ in `~/.config/android-workflow/config.json` (every app) or the project's `.ai/an
 ## Tests
 
 ```bash
-python3 -m unittest discover -s tests
+python3 tests/run_parallel.py                      # every test, in parallel (one process per class or slice)
+python3 tests/run_parallel.py -p "test_perf*.py"   # some files; --durations N lists the N slowest tests
+python3 -m unittest discover -s tests              # the same tests in one process, one after the other
 ```
+
+`run_parallel.py` balances the work by the durations of its last run (`~/.cache/android-workflow/test-durations.json`)
+and gives each process its own state, office, temp and transcript folders.

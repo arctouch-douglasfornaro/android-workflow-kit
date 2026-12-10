@@ -431,7 +431,7 @@ link between them). It only lists: it never starts a run or changes a ticket.
 ## Tests
 
 ```bash
-cd ~/.ai/tools/android-workflow && python3 -m unittest discover -s tests
+cd ~/.ai/tools/android-workflow && python3 tests/run_parallel.py
 cd ~/.ai/bin && python3 -m unittest discover -p '*_test.py'
 ```
 

@@ -12,6 +12,11 @@ os.environ["ANDROID_WORKFLOW_NO_DEVICE_CHECK"] = "1"
 os.environ.setdefault("ANDROID_WORKFLOW_STATE_HOME", __import__("tempfile").mkdtemp(prefix="aw-state-"))
 # The developer\'s own autonomy config never reaches a test.
 os.environ["ANDROID_WORKFLOW_CONFIG"] = "/nonexistent/android-workflow-config.json"
+# Nothing a command captures at its end (`retro.auto_capture`) reads this machine: not the developer's
+# transcripts (seconds per capture, and their data) nor `pmset -g log`. Tests of those set their own.
+os.environ.setdefault("CLAUDE_CONFIG_DIR", __import__("tempfile").mkdtemp(prefix="aw-claude-"))
+os.environ.setdefault("CODEX_HOME", __import__("tempfile").mkdtemp(prefix="aw-codex-"))
+os.environ.setdefault("AW_HOST_SLEEP", "0")
 
 import json
 import re
