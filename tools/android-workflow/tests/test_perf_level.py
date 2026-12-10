@@ -20,7 +20,7 @@ from pathlib import Path
 
 from android_workflow import perf, perf_level
 from android_workflow.cli import main, read_json
-from android_workflow.flows import _perf_ticket
+from android_workflow.flows import _compose_checks, _perf_ticket
 from android_workflow.paths import run_dir
 from test_live_team_emulator import GitProject
 
@@ -92,9 +92,11 @@ class RunTests(unittest.TestCase):
             perf = spec_perf(root)
             picked = read_json(run_dir(root) / "skills.json")
             measures = _perf_ticket(run_dir(root))
+            checks = _compose_checks(run_dir(root))
         self.assertEqual(perf["level"], 0)
         self.assertNotIn("read", picked["perf"])
         self.assertFalse(measures)
+        self.assertTrue(checks)  # stability and one traced replay per flow
 
     def test_a_diff_with_a_lazy_list_gets_level_one_and_agents_get_the_instructions(self) -> None:
         with GitProject() as root:
@@ -120,10 +122,11 @@ class RunTests(unittest.TestCase):
             perf = spec_perf(root)
             picked = read_json(run_dir(root) / "skills.json")
             measures = _perf_ticket(run_dir(root))
+            checks = _compose_checks(run_dir(root))
             stability = perf_module_stability(root)
         self.assertIsNone(perf["level"])
         self.assertNotIn("perf", picked)
-        self.assertFalse(measures)
+        self.assertFalse(measures or checks)
         self.assertEqual(stability["status"], "skipped")
 
     def test_update_spec_answers_the_level_its_surfaces_settle(self) -> None:

@@ -1,6 +1,7 @@
 """Performance checks of a performance ticket: Compose recompositions at runtime and stability at compile time.
 
-Only a run at performance level 1 or more runs them (`perf_level.py`; `flows._perf_ticket` reads it).
+A run at performance level 0 (any @Composable change) runs stability and one traced run per replay flow;
+level 1 or more adds the repeated runs, frames, memory and cold start (`perf_level.py`).
 Nothing is added to the app: no dependency, no build file edit.
 
 **Recompositions (runtime).** While a replay flow runs, `atrace` on the device records the app's own
@@ -342,10 +343,11 @@ def stability(target: Path) -> dict[str, Any]:
     from android_workflow.paths import cache_dir, run_dir
 
     agent_dir = run_dir(target)
-    from android_workflow.flows import _perf_ticket
+    from android_workflow.flows import _compose_checks
 
-    if not _perf_ticket(agent_dir):
-        return {"status": "skipped", "reason": "performance level below 1 (ticket-spec.json → perf)"}
+    if not _compose_checks(agent_dir):
+        return {"status": "skipped", "reason": "no performance level: the change touches no @Composable code "
+                                               "(ticket-spec.json → perf)"}
     config_path = cache_dir(target) / "project-config.json"
     config = read_json(config_path) if config_path.is_file() else {}
     repo = base_build.repository(target)
@@ -845,7 +847,7 @@ def report(agent_dir: Path, device_config: dict[str, Any] | None = None) -> dict
             (agent_dir / REPORT_FILE).write_text(text, encoding="utf-8")
             return {"status": "none", "reason": "nothing measured: the level dropped", "file": str(agent_dir / REPORT_FILE),
                     "markdown": text}
-        return {"status": "none", "reason": "nothing measured: performance level below 1, or no replay yet"}
+        return {"status": "none", "reason": "nothing measured: no performance level, or no traced replay yet"}
     found = regressions(comparison, thresholds(device_config))
     no_frames = frame_problem(_read_before(agent_dir), after)
     if no_frames:
@@ -856,9 +858,14 @@ def report(agent_dir: Path, device_config: dict[str, Any] | None = None) -> dict
     runs = max((int(item.get("runs") or 0) for item in measured.values()), default=0)
     drawn = {"gpu": "GPU rendering", "software": "software rendering"}.get(str(device.get("renderer")))
     about = ", ".join(item for item in (drawn, f"API {device['api']}" if device.get("api") else None) if item)
-    lines.append(f"Medians of {runs} run(s) per build on {device.get('serial') or 'the device'}"
-                 + (" (an emulator: compare base and this change on it only)" if device.get("kind") == "emulator" else "")
-                 + (f" ({about})" if about else "") + ".")
+    blocks = perf_level.level(agent_dir) != 0  # level 0 only warns: one run per build is too noisy to block on
+    if runs:
+        lines.append(f"Medians of {runs} run(s) per build on {device.get('serial') or 'the device'}"
+                     + (" (an emulator: compare base and this change on it only)" if device.get("kind") == "emulator" else "")
+                     + (f" ({about})" if about else "") + ".")
+    elif comparison or measured:
+        lines.append("Compose recompositions of one traced run per flow, on the base build and on this change "
+                     "(same device). Indicative: no repeated runs.")
     if no_frames:
         lines += ["", f"No frames: {no_frames}. Frame time and jank are left out of the comparison; recompositions, "
                   "screen open, cold start and memory still count."
@@ -898,13 +905,16 @@ def report(agent_dir: Path, device_config: dict[str, Any] | None = None) -> dict
         lines += [f"- {c['kind'].replace('_', ' ')}: `{c['name']}`" + (f" `{c['param']}`" if c.get("param") else "")
                   + (f" ({c['location']})" if c.get("location") else "") for c in changes[:10]]
     if found:
-        lines += ["", "Regressions past the limits (the device check is PARTIAL until the developer decides):"]
+        lines += ["", "Regressions past the limits (the device check is PARTIAL until the developer decides):" if blocks
+                  else "Past the limits in a single run (a warning for the review; it does not block):"]
         lines += [f"- {_flow_name(r['flow'])}: {LABELS.get(r['metric'], r['metric'])} {_shown(r['metric'], r['before'])} → "
                   f"{_shown(r['metric'], r['after'])}" for r in found]
     text = "\n".join(lines).rstrip() + "\n"
     (agent_dir / REPORT_FILE).write_text(text, encoding="utf-8")
-    return {"status": "regressions" if found else "ok", "regressions": found, "file": str(agent_dir / REPORT_FILE),
-            "markdown": text}
+    # `ok` is the proof a checklist row about recompositions needs: base and change compared with nothing past
+    # the limits and no composable or class less stable. Anything less is `partial`: the PR shows it, unticked.
+    status = "regressions" if found else "ok" if (comparison or measured) and not changes else "partial"
+    return {"status": status, "regressions": found, "file": str(agent_dir / REPORT_FILE), "markdown": text}
 
 
 SECTION = re.compile(r"^###\s+Performance\s*$")
@@ -926,8 +936,13 @@ def pr_section(body: str, agent_dir: Path) -> str:
 
 
 def device_regressions(agent_dir: Path) -> list[dict[str, Any]]:
-    """The regressions past the limits on the current replay (what makes a device PASS a PARTIAL)."""
+    """The regressions past the limits on the current replay (what makes a device PASS a PARTIAL). Level 0
+    traced one run per build: its rises are warnings in the report, never a PARTIAL."""
+    from android_workflow import perf_level
     from android_workflow.cli import read_json
+
+    if perf_level.level(agent_dir) == 0:
+        return []
     from android_workflow.paths import CACHE_NAME
 
     config_path = agent_dir.parent / CACHE_NAME / "project-config.json"

@@ -177,7 +177,10 @@ the setting only when an AC is about what happens when it changes at runtime.
    `Performance level N: <reason>` line included (a level the CLI dropped, its budget spent, says why there) (the markdown lines of `RUN/perf-report.md`, never a summary
    in prose: the PR and the developer read the table); each regression it lists goes under Anomalies (the CLI already turns
    such a PASS into a PARTIAL). Judge performance only from those medians, base against this change on
-   the same device, never from one run, a feeling while driving, or another device's numbers; on an
+   the same device, never from one run, a feeling while driving, or another device's numbers. At level 0
+   (a Compose change, not a performance ticket) the CLI traces each flow once on both builds and puts
+   its recomposition table in the PR by itself: nothing to paste, and a rise it flags is never an Anomaly
+   (one run is a warning for the review, not a PARTIAL); on an
    emulator, say they compare the two builds on that emulator only and are indicative. A missing physical
    device never blocks or makes it PARTIAL: the emulator's relative comparison is the measurement. The flows of a performance AC repeat
    the interaction it is about (the scroll, the typing, the screen it opens), long enough to be measured.

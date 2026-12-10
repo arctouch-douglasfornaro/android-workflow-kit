@@ -152,9 +152,9 @@ class StabilityTests(unittest.TestCase):
         self.assertEqual(perf._variant({"commands": {"install": "./gradlew :app:installDevDebug"}}), "DevDebug")
         self.assertEqual(perf._variant({}), "Debug")
 
-    def test_skipped_outside_a_performance_ticket(self) -> None:
+    def test_skipped_without_a_compose_change(self) -> None:
         with mock.patch("android_workflow.paths.run_dir", return_value=self.dir), \
-                mock.patch("android_workflow.flows._perf_ticket", return_value=False):
+                mock.patch("android_workflow.flows._compose_checks", return_value=False):
             result = perf.stability(self.dir)
         self.assertEqual(result["status"], "skipped")
         self.assertFalse((self.dir / perf.STABILITY_FILE).exists())
@@ -462,6 +462,45 @@ class ReportTests(unittest.TestCase):
         self.assertFalse((self.dir / perf.REPORT_FILE).exists())
         self.write({}, measured=True)
         self.assertIn("No base run yet", perf.report(self.dir, {})["markdown"])
+
+    def level(self, value) -> None:
+        (self.dir / "ticket-spec.json").write_text(json.dumps({"perf": {"level": value, "reason": "r"}}))
+
+    def test_level_zero_flags_a_rise_as_a_warning_and_never_a_partial(self) -> None:
+        from android_workflow.cli import recorded_verdict
+
+        self.level(0)
+        (self.dir / "device-report.md").write_text("## Status: PASS\n\n## Device\nx\n\n## Scenarios\n- AC1: PASS\n\n"
+                                                   "## Evidence\nx\n\n## Not verified\nNone.\n\n## Anomalies\nNone.\n")
+        self.write({"list.yaml": {"recompositions": {"before": 10, "after": 40, "change_percent": 300.0}}}, measured=False)
+        result = perf.report(self.dir, {})
+        self.assertEqual(result["status"], "regressions")  # the checklist row stays unticked
+        self.assertIn("one traced run per flow", result["markdown"])
+        self.assertIn("a warning for the review; it does not block", result["markdown"])
+        self.assertNotIn("Medians of", result["markdown"])
+        self.assertEqual(perf.device_regressions(self.dir), [])
+        self.assertEqual(recorded_verdict(self.dir, "T7"), "pass")
+
+    def test_level_zero_is_ok_only_with_a_comparison_and_no_stability_loss(self) -> None:
+        self.level(0)
+        self.write({"list.yaml": {"recompositions": {"before": 10, "after": 11, "change_percent": 10.0}}}, measured=False)
+        self.assertEqual(perf.report(self.dir, {})["status"], "ok")
+        (self.dir / perf.STABILITY_FILE).write_text(json.dumps({"status": "ok", "changes": [
+            {"kind": "not_skippable", "name": "com.x.Row"}]}))
+        self.assertEqual(perf.report(self.dir, {})["status"], "partial")
+        self.write({}, measured=False)
+        (self.dir / perf.STABILITY_FILE).write_text(json.dumps({"status": "ok", "changes": []}))
+        self.assertEqual(perf.report(self.dir, {})["status"], "partial")  # stability alone is no recomposition count
+
+    def test_the_trace_plan_per_level(self) -> None:
+        from android_workflow.replay import trace_plan
+
+        app = "com.notes.app.debug"
+        self.assertEqual(trace_plan(False, True, app, {}), (app, 0))        # level 0: one traced run
+        self.assertEqual(trace_plan(True, True, app, {}), (app, 5))         # level 1: medians of 5 more
+        self.assertEqual(trace_plan(False, False, app, {}), (None, 0))      # no level: nothing
+        self.assertEqual(trace_plan(False, True, None, {}), (None, 0))      # no application id
+        self.assertEqual(trace_plan(False, True, app, {"perf_trace": False}), (None, 0))
 
     def test_a_regression_makes_a_device_pass_partial(self) -> None:
         from android_workflow.cli import recorded_verdict

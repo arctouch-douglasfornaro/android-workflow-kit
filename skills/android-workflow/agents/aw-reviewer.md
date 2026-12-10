@@ -41,9 +41,9 @@ first.
    the rule id, `block` as `blocking`, `warn` as a concern; one that is wrong here is a concern
    saying the rule misfires, so the developer can fix the rule.
    Also run `CLI perf stability --target TARGET` (full mode; a delta round when the delta touches
-   Compose): on a performance ticket it compiles the changed modules on the PR and on the base with the
-   Compose compiler reports and writes `RUN/compose-stability.json`; elsewhere it answers `skipped` at
-   once. Each `changes` entry is a candidate: confirm it on the code at its `location` (a class that
+   Compose): when the change touches `@Composable` code (`ticket-spec.json` → `perf.level` 0 or more) it
+   compiles the changed modules on the PR and on the base with the Compose compiler reports and writes
+   `RUN/compose-stability.json`; elsewhere it answers `skipped` at once. Each `changes` entry is a candidate: confirm it on the code at its `location` (a class that
    became unstable, a composable that stopped being skippable or restartable, a parameter that became
    unstable) and report the real ones as concerns, never `blocking`: the developer's rule is that
    performance reports and never blocks (a measured regression already makes the device check PARTIAL).

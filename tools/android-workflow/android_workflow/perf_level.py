@@ -1,7 +1,9 @@
 """How much performance measurement a ticket pays for: a level the CLI decides, stored in `ticket-spec.json`.
 
 - **0**: the change touches `@Composable` code and nothing frame-sensitive: the cheap checks only
-  (recomposition counts, stability; nothing measured on a device).
+  (`perf stability`, and the recompositions of each replay flow traced once on the base and on the change;
+  no extra runs, no medians, no frames). A rise past `device.perf_thresholds` is a warning in the PR and
+  for the Reviewer, never a PARTIAL device check.
 - **1**: a ticket that names jank, scrolling, slowness or frames, or a diff or plan with frame-sensitive
   code (a lazy list or grid, a pager, scroll/fling/nestedScroll, `animate*`/Animatable/transitions, image
   loading or decoding). Generic UI, navigation or interaction alone is 0 or nothing. The replay measures each flow (Compose
@@ -199,6 +201,12 @@ def current(agent_dir: Path) -> dict[str, Any]:
 
 def level(agent_dir: Path) -> int | None:
     return current(agent_dir).get("level")
+
+
+def checks(agent_dir: Path) -> bool:
+    """Level 0 or more: the change touches @Composable code, so `perf stability` diffs the compiler reports
+    and the replay traces Compose recompositions once per flow (base and change), with no extra runs."""
+    return level(agent_dir) is not None
 
 
 def measures(agent_dir: Path) -> bool:

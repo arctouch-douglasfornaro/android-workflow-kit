@@ -77,6 +77,13 @@ def accounts_named(lines: list[str], names: list[str]) -> dict[str, str]:
     return found
 
 
+def _compose_checks(agent_dir: Path) -> bool:
+    """The run checks Compose cheaply (level 0 or more): stability and one traced replay per flow."""
+    from android_workflow.perf_level import checks
+
+    return checks(agent_dir)
+
+
 def _perf_ticket(agent_dir: Path) -> bool:
     """The run measures performance: its level (`perf_level.py`) is 1 or more. A run from before levels
     falls back to the old rule (a performance skill picked)."""

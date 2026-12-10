@@ -391,6 +391,16 @@ on the device.
   developer decides (the developer's rule: performance reports, never blocks). The Device copies the table
   under Evidence and lists the regressions under Anomalies; the Reviewer gets a performance checklist on a
   performance ticket; the Planner writes performance AC as an interaction plus what must not get worse.
+- **Level 0: the cheap checks on every Compose change.** Many PR templates ask the author to check that
+  the recomposition count is reasonable. At level 0 (`@Composable` touched, nothing frame-sensitive) the
+  Reviewer's `perf stability` runs and the replay traces each flow's evidence run on the base and on the
+  change: no extra runs, no medians, no frames, no GPU device. The cost is the stability compile (the
+  base checkout and its build cache are shared) and the lost batching of the replay (each traced flow
+  runs alone, ~15 s of driver start per flow). One run per build is noisy, so a rise past
+  `device.perf_thresholds` is a warning in the PR table and never a PARTIAL. `perf report` answers `ok`
+  only when base and change were compared with nothing past the limits and no composable or class less
+  stable: that is what ticks a checklist row about recompositions; stability alone, or no valid base,
+  answers `partial` and leaves the row for the developer.
 - **Valid base.** A base flow that did not pass stopped early, so its numbers measure another path; a base
   measured on another serial than the new build compares two devices. Either way that flow (or the cold
   start) has no Base: `perf_no_base` in `replay.json`, `no valid base: …` in the table, never a regression.

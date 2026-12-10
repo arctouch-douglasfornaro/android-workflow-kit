@@ -1176,12 +1176,12 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
     from android_workflow.video import clean_prepared, host_recording
 
     record = host_recording(serial, device_config)
-    from android_workflow.flows import _perf_ticket
+    from android_workflow.flows import _compose_checks, _perf_ticket
 
-    # A performance ticket traces Compose in every flow, each run alone so one flow's numbers are its own.
+    # A Compose change (level 0+) traces Compose in every flow, each run alone so one flow's numbers are its
+    # own; a performance ticket (level 1+) also repeats each flow for medians, frames and memory.
     measuring = _perf_ticket(agent_dir)
-    trace = app if app and measuring and device_config.get("perf_trace", True) is not False else None
-    perf_runs = max(int(device_config.get("perf_runs", 5) or 0), 0) if trace else 0
+    trace, perf_runs = trace_plan(measuring, measuring or _compose_checks(agent_dir), app, device_config)
     from android_workflow import perf_level
 
     if measuring and not app:
@@ -1577,6 +1577,14 @@ def _compose_comparison(agent_dir: Path) -> dict[str, Any] | None:
         after["perf_no_frames"] = frame_problem(before, after)
     after_path.write_text(json.dumps(after, indent=2) + "\n", encoding="utf-8")
     return found
+
+
+def trace_plan(measuring: bool, checking: bool, app: str | None,
+               device_config: dict[str, Any]) -> tuple[str | None, int]:
+    """(the app to trace, extra runs per flow). Level 0 (`checking`): one traced run per flow, nothing more.
+    Level 1+ (`measuring`): `device.perf_runs` more runs for medians. `device.perf_trace: false` turns both off."""
+    trace = app if app and (measuring or checking) and device_config.get("perf_trace", True) is not False else None
+    return trace, (max(int(device_config.get("perf_runs", 5) or 0), 0) if trace and measuring else 0)
 
 
 def _measure_runs(flow: Path, maestro: str, serial: str, folder: Path, target: Path, phase: str, timeout: int,
