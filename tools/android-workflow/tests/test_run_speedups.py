@@ -98,6 +98,51 @@ class ChangedLinesLintTests(unittest.TestCase):
         self.assertEqual(lint["outcome"], "failed")
         self.assertEqual(lint["in_scope_findings"], 1)
 
+    def test_a_file_level_finding_in_a_file_the_change_only_added_to_is_waived(self) -> None:
+        with AndroidProject() as root:
+            code, lint = lint_gate(root, [f"{SCREEN}: Error: Project lacks a setting [RtlEnabled]"])
+        self.assertEqual(code, 0)
+        self.assertEqual(lint["outcome"], "waived")
+        self.assertEqual(lint["waiver"]["reason"], "findings_on_unchanged_lines")
+
+    def test_a_file_level_finding_in_a_file_the_change_removed_lines_from_still_fails(self) -> None:
+        with AndroidProject() as root:
+            fake_gradle_project(root, {
+                "tasks": {":app:lintDebug": "lint"},
+                "lint_issues": [f"{SCREEN}: Error: Project lacks a setting [RtlEnabled]"],
+            })
+            run(root, {"id": "L-1", "title": "Change ProfileScreen", "type": "chore"})
+            implement(root)
+            (root / SCREEN).write_text("package com.example\nfun empty() = Unit\n", encoding="utf-8")
+            code = main(["gate", "--target", str(root)])
+            report = read_json(run_dir(root) / "gate-report.json")
+            lint = next(step for step in report["steps"] if step["command"].endswith(":app:lintDebug"))
+        self.assertEqual(code, 1)
+        self.assertEqual(lint["outcome"], "failed")
+
+    def test_a_file_level_finding_in_a_file_where_the_change_appended_an_xml_attribute_is_waived(self) -> None:
+        from android_workflow.cli import only_adds_lines
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            subprocess.run(["git", "init", "-q", str(root)], check=True)
+            manifest = root / "app/src/main/AndroidManifest.xml"
+            manifest.parent.mkdir(parents=True, exist_ok=True)
+            manifest.write_text('<manifest>\n    <activity\n        android:name=".A">\n</manifest>\n', encoding="utf-8")
+            git(root, "add", "-A")
+            git(root, "commit", "-qm", "manifest")
+            base = git(root, "rev-parse", "HEAD")
+            manifest.write_text(
+                '<manifest>\n    <activity\n        android:name=".A"\n        android:windowSoftInputMode="adjustResize">\n'
+                "</manifest>\n",
+                encoding="utf-8",
+            )
+            appended = only_adds_lines(root, "app/src/main/AndroidManifest.xml", base)
+            manifest.write_text('<manifest>\n    <activity\n        android:name=".B">\n</manifest>\n', encoding="utf-8")
+            replaced = only_adds_lines(root, "app/src/main/AndroidManifest.xml", base)
+        self.assertTrue(appended)
+        self.assertFalse(replaced)
+
     def test_changed_files_scope_keeps_old_findings_in_a_touched_file_failing(self) -> None:
         with AndroidProject() as root:
             code, lint = lint_gate(

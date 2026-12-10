@@ -2190,12 +2190,43 @@ def changed_lines(target: Path, relative: str, base: str | None) -> set[int] | N
     return lines
 
 
+def only_adds_lines(target: Path, relative: str, base: str | None) -> bool:
+    """Whether this change only added text to `relative`: new lines, or an old line kept whole but for
+    its closing `>`/`/>` (an XML attribute appended to a tag). A file-level lint finding (no line
+    number, such as RtlEnabled on a manifest) then reports something the base already lacked."""
+    result = subprocess.run(
+        ["git", "-C", str(target), "diff", "--no-ext-diff", "--unified=0", *([base] if base else []), "--", relative],
+        text=True, capture_output=True, check=False,
+    )
+    if result.returncode != 0:
+        return False
+    hunks: list[tuple[list[str], list[str]]] = []
+    for row in result.stdout.splitlines():
+        if HUNK_PATTERN.match(row):
+            hunks.append(([], []))
+        elif hunks and row.startswith("-") and not row.startswith("---"):
+            hunks[-1][0].append(row[1:])
+        elif hunks and row.startswith("+") and not row.startswith("+++"):
+            hunks[-1][1].append(row[1:])
+
+    def kept(old: str, added: list[str]) -> bool:
+        stem = old.rstrip()
+        for closing in ("/>", ">"):
+            if stem.endswith(closing):
+                stem = stem[: -len(closing)].rstrip()
+                break
+        return bool(stem.strip()) and any(line.rstrip().startswith(stem) for line in added)
+
+    return bool(hunks) and all(kept(old, added) for removed, added in hunks for old in removed)
+
+
 def apply_lint_scope(target: Path, config: dict[str, Any], steps: list[dict[str, Any]]) -> list[str]:
     """Waive lint and format failures whose findings all predate this change.
 
     `changed_lines` (the default) also waives an Android lint finding in a touched file when its line
     is one this change did not write, so a problem the base branch already had never costs a fix
-    round. A finding without a line number, past the end of the file, or in a new file still fails.
+    round. A finding without a line number is waived only when the change only added lines to that
+    file. A finding past the end of the file, or in a new file, still fails.
     `changed_files` keeps every finding in a touched file; `all` turns the waiver off. A failure whose
     findings cannot all be read (fewer parsed than the report announces, or none) also stays failed.
     Each waiver is recorded, never silent.
@@ -2209,11 +2240,13 @@ def apply_lint_scope(target: Path, config: dict[str, Any], steps: list[dict[str,
     warnings: list[str] = []
 
     def predates(path: str, line: int | None) -> bool:
-        if line is None or path not in touched:  # type: ignore[operator]
+        if path not in touched:  # type: ignore[operator]
             return False
         if path not in written:
             written[path] = changed_lines(target, path, base)
         lines = written[path]
+        if line is None:
+            return lines is not None and only_adds_lines(target, path, base)
         file = target / path
         length = len(file.read_text(encoding="utf-8", errors="replace").splitlines()) if file.is_file() else 0
         return lines is not None and 0 < line <= length and line not in lines
