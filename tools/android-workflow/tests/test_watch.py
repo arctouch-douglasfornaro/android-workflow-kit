@@ -632,6 +632,45 @@ class DeliverKeepBodyTests(unittest.TestCase):
         self.assertEqual(local, "## S\nedited on GitHub\n")  # the local copy follows the PR
 
 
+class RerequestTests(unittest.TestCase):
+    def test_only_reviewers_who_commented_or_asked_for_changes_and_did_not_approve_are_asked_again(self) -> None:
+        pr = pull_request(
+            author=user(ME),
+            reviewRequests={"nodes": [{"requestedReviewer": user("caio")}]},
+            latestOpinionatedReviews={"nodes": [{"author": user("ana"), "state": "APPROVED", "submittedAt": OLD},
+                                                {"author": user("bia"), "state": "CHANGES_REQUESTED", "submittedAt": OLD}]},
+            reviews={"nodes": [
+                {"id": "R1", "author": user("ana"), "state": "COMMENTED", "body": "", "submittedAt": OLD, "url": "u"},
+                {"id": "R2", "author": user("bia"), "state": "CHANGES_REQUESTED", "body": "x", "submittedAt": OLD, "url": "u"},
+                {"id": "R3", "author": user("duda"), "state": "COMMENTED", "body": "nit", "submittedAt": OLD, "url": "u"},
+                {"id": "R4", "author": user("caio"), "state": "COMMENTED", "body": "?", "submittedAt": OLD, "url": "u"},
+                {"id": "R5", "author": user(ME), "state": "COMMENTED", "body": "self", "submittedAt": OLD, "url": "u"},
+                {"id": "R6", "author": bot("lint-bot"), "state": "COMMENTED", "body": "b", "submittedAt": OLD, "url": "u"},
+            ]})
+        self.assertEqual(watch.reviewers_to_rerequest(pr, ME), ["bia", "duda"])
+
+    def test_a_pushed_feedback_round_re_requests_them_and_a_failure_only_warns(self) -> None:
+        pr = pull_request(author=user(ME), reviews={"nodes": [
+            {"id": "R1", "author": user("bia"), "state": "COMMENTED", "body": "x", "submittedAt": OLD, "url": "u"}]})
+        data = {"viewer": {"login": ME}, "repository": {"pullRequest": pr}}
+        with AndroidProject() as root:
+            finished_run(root)
+            with mock.patch.object(watch, "_env", return_value={}), \
+                    mock.patch.object(watch, "_remote", return_value=("github.com", "o/r")), \
+                    mock.patch.object(watch, "_graphql", return_value=data), \
+                    mock.patch.object(watch, "_gh", return_value=subprocess.CompletedProcess([], 0, "{}", "")) as gh:
+                shown: dict = {"url": "https://github.com/o/r/pull/5", "status": "updated"}
+                warnings: list[str] = []
+                delivery.rerequest_reviewers(root, shown, warnings)
+            with mock.patch.object(watch, "rerequest_after_push", side_effect=ValueError("403")):
+                failed: list[str] = []
+                delivery.rerequest_reviewers(root, {"url": "https://github.com/o/r/pull/5"}, failed)
+        self.assertEqual(gh.call_args.args[0],
+                         ["api", "-X", "POST", "repos/o/r/pulls/5/requested_reviewers", "-f", "reviewers[]=bia"])
+        self.assertEqual((shown["rerequested"], warnings), (["bia"], []))
+        self.assertIn("403", failed[0])
+
+
 BODY = """## Summary
 Shows the streak banner.
 

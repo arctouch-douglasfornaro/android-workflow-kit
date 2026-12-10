@@ -79,8 +79,7 @@ Write `RUN/pr-feedback.json`:
               "files": ["path"], "device": false}],
  "answered": ["<id>"], "skipped": ["<id>"],
  "ask_user": [{"items": ["<id>"], "reason": "product|breaks_ac|large_scope|second_disagreement",
-               "recommendation": "<the option you would take, and why>", "question": "<one question, with the options>"}],
- "rerequest": ["<login of a reviewer who requested changes, when all their items are changes>"]}
+               "recommendation": "<the option you would take, and why>", "question": "<one question, with the options>"}]}
 ```
 
 A change is made in this round, so its `what` never waits on anyone ("once we decide", "depends on the
@@ -102,8 +101,9 @@ often: turn an `ask_user` into a `change`, or post the reply) and rerun until `o
 
 The fix is pushed; you get the commit (`sha`) and the change IDs in it. For every item of those
 changes: `CLI pr reply --target TARGET --item <id> --body "<what changed> (<short sha>)"`, one or two
-sentences specific to that comment. For each reviewer in `rerequest`: `CLI pr rerequest --target
-TARGET --reviewer <login>`. Leave threads open: resolving is the reviewer's call. A change that alters
+sentences specific to that comment. `deliver` already asked every reviewer who commented or requested
+changes, and has not approved, to review again (its `pr.rerequested`); on its warning `reviewers not
+re-requested`, run `CLI pr rerequest --target TARGET --reviewer <login>` for each. Leave threads open: resolving is the reviewer's call. A change that alters
 what the PR description says: rewrite only that section, starting from it as it is in
 `RUN/pr-description.md`, into `RUN/pr-section.md`, and run `CLI pr body --target TARGET --section "<its
 heading>" --file RUN/pr-section.md`. Never rewrite the whole body.

@@ -904,6 +904,45 @@ def rerequest(target: Path, logins: list[str]) -> dict[str, Any]:
     return {"rerequested": logins}
 
 
+def reviewers_to_rerequest(pr: dict[str, Any], viewer: str) -> list[str]:
+    """People who reviewed with comments or a change request and have not approved since: after a fix is
+    pushed, each is asked to review again (GitHub's re-request button). Never the author, us, a bot, or
+    someone whose review is already requested."""
+    author = _login(pr)
+    requested = {str((node.get("requestedReviewer") or {}).get("login") or "")
+                 for node in (pr.get("reviewRequests") or {}).get("nodes") or []}
+    approved = {_login(node) for node in (pr.get("latestOpinionatedReviews") or {}).get("nodes") or []
+                if node.get("state") == "APPROVED"}
+    reviewed = [node for node in ((pr.get("reviews") or {}).get("nodes") or [])
+                + ((pr.get("latestOpinionatedReviews") or {}).get("nodes") or [])
+                if node.get("state") in {"COMMENTED", "CHANGES_REQUESTED"} and not _is_bot(node)]
+    skip = requested | approved | {author, viewer, "ghost"}
+    return sorted({_login(node) for node in reviewed} - skip)
+
+
+def rerequest_after_push(target: Path, number: int | None = None) -> dict[str, Any]:
+    """Once a feedback round is pushed: ask every reviewer who commented or requested changes, and has
+    not approved, to review again."""
+    agent_dir = run_dir(target)
+    watch = load_watch(agent_dir)
+    env = _env(target, watch)
+    _host, repo = _remote(target)
+    number = pr_number(target, agent_dir, watch, env, number)
+    owner, name = repo.split("/", 1)
+    data = _graphql(env, QUERY, owner=owner, repo=name, number=number)
+    pr = (data.get("repository") or {}).get("pullRequest") or {}
+    logins = reviewers_to_rerequest(pr, str((data.get("viewer") or {}).get("login") or ""))
+    if not logins:
+        return {"rerequested": []}
+    args = ["api", "-X", "POST", f"repos/{repo}/pulls/{number}/requested_reviewers"]
+    for login in logins:
+        args += ["-f", f"reviewers[]={login}"]
+    result = _gh(args, env=env)
+    if result.returncode != 0:
+        raise ValueError(f"could not request the review: {(result.stderr or result.stdout).strip()[-300:]}")
+    return {"rerequested": logins}
+
+
 POSTED_BODY_FILE = "pr-body-posted.md"  # the description the workflow last published on the PR
 HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
 FENCE = re.compile(r"^\s*(```|~~~)")

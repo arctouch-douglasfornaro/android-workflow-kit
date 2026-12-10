@@ -329,7 +329,8 @@ CLI cleanup --target T [--all] [--pr N] [--base] [--dry-run]
       a draft) and the PR says the device was not re-checked. A partial device check the developer
       already accepted is accepted again without asking. Never commit or push with plain git: a
       refused `finish` or `deliver` is a toolkit gap to report. Then, with no Delivery agent:
-      `CLI deliver --target TARGET --subject "<ID>: <what this round changed>" --keep-body`. Then resume
+      `CLI deliver --target TARGET --subject "<ID>: <what this round changed>" --keep-body` (it also
+      asks every reviewer who commented or requested changes without approving to review again). Then resume
       `aw-pr-watcher` mode `reply` with the pushed `sha` and the change IDs (`--keep-body` keeps the
       developer's edits; when the round changes what the description says, the watcher updates that
       section with `CLI pr body`). A gate or review that stays

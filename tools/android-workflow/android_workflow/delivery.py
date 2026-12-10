@@ -386,6 +386,21 @@ def add_team(target: Path, host: str, pr: dict[str, Any], branch: str, warnings:
             warnings.append("team not added: " + team["warning"])
 
 
+def rerequest_reviewers(target: Path, pr: dict[str, Any], warnings: list[str]) -> None:
+    """A feedback round was pushed: whoever commented or requested changes without approving is asked to
+    review again. Never fails delivery."""
+    from android_workflow import watch
+
+    found = re.search(r"/pull/(\d+)", str(pr.get("url") or ""))
+    try:
+        asked = watch.rerequest_after_push(target, int(found.group(1)) if found else None)["rerequested"]
+    except Exception as error:  # noqa: BLE001 - a reviewer not re-requested never undoes the push
+        warnings.append(f"reviewers not re-requested: {str(error)[-300:]}")
+        return
+    if asked:
+        pr["rerequested"] = asked
+
+
 def _videos_as_players(target: Path, agent_dir: Path, body_file: Path, branch: str) -> int:
     """Right after `gh --attach` put a clip on the PR as a link or a bare URL: one more edit shows it as a
     `<video>` player in its Before/After cell. Never fails delivery."""
@@ -807,6 +822,8 @@ def deliver(
     )
     result["pr"] = pr
     add_team(target, host, pr, branch, warnings)
+    if keep_body and host == "github" and pr.get("status") == "updated" and not pr.get("draft"):
+        rerequest_reviewers(target, pr, warnings)
     if media and pr.get("attached"):
         media["uploaded"] = len(pr_media.record(agent_dir, body_file.read_text(encoding="utf-8")))
     body_sent = pr.get("body") != "kept" or bool(pr.get("media_refreshed"))
