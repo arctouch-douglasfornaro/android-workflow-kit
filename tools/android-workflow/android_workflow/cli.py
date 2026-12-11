@@ -2217,7 +2217,8 @@ def changed_lines(target: Path, relative: str, base: str | None) -> set[int] | N
 def only_adds_lines(target: Path, relative: str, base: str | None) -> bool:
     """Whether this change only added text to `relative`: new lines, or an old line kept whole but for
     its closing `>`/`/>` (an XML attribute appended to a tag). A file-level lint finding (no line
-    number, such as RtlEnabled on a manifest) then reports something the base already lacked."""
+    number, such as RtlEnabled on a manifest) then reports something the base already lacked. A file
+    whose content is back to the base's (a reverted edit) has no hunks and counts too."""
     result = subprocess.run(
         ["git", "-C", str(target), "diff", "--no-ext-diff", "--unified=0", *([base] if base else []), "--", relative],
         text=True, capture_output=True, check=False,
@@ -2241,7 +2242,7 @@ def only_adds_lines(target: Path, relative: str, base: str | None) -> bool:
                 break
         return bool(stem.strip()) and any(line.rstrip().startswith(stem) for line in added)
 
-    return bool(hunks) and all(kept(old, added) for removed, added in hunks for old in removed)
+    return all(kept(old, added) for removed, added in hunks for old in removed)
 
 
 def apply_lint_scope(target: Path, config: dict[str, Any], steps: list[dict[str, Any]]) -> list[str]:

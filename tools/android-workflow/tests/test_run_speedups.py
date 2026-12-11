@@ -140,8 +140,11 @@ class ChangedLinesLintTests(unittest.TestCase):
             appended = only_adds_lines(root, "app/src/main/AndroidManifest.xml", base)
             manifest.write_text('<manifest>\n    <activity\n        android:name=".B">\n</manifest>\n', encoding="utf-8")
             replaced = only_adds_lines(root, "app/src/main/AndroidManifest.xml", base)
+            manifest.write_text('<manifest>\n    <activity\n        android:name=".A">\n</manifest>\n', encoding="utf-8")
+            reverted = only_adds_lines(root, "app/src/main/AndroidManifest.xml", base)
         self.assertTrue(appended)
         self.assertFalse(replaced)
+        self.assertTrue(reverted)
 
     def test_changed_files_scope_keeps_old_findings_in_a_touched_file_failing(self) -> None:
         with AndroidProject() as root:
