@@ -68,6 +68,39 @@ class DeviceReportStatusTests(unittest.TestCase):
                          ["- a toast flashed", "### detail", "seen once"])
 
 
+class SurfaceTests(unittest.TestCase):
+    def test_surfaces_split_on_any_separator_and_lowercase(self) -> None:
+        from android_workflow.cli import parse_surfaces
+
+        self.assertEqual(parse_surfaces("ui|Navigation; analytics ui"), ["ui", "navigation", "analytics"])
+        self.assertEqual(parse_surfaces(["ui|domain"]), ["ui", "domain"])
+        self.assertEqual(parse_surfaces(""), [])
+        with self.assertRaisesRegex(ValueError, "unknown surface data"):
+            parse_surfaces("data")
+
+    def test_only_main_source_set_resources_manifest_and_composables_count_as_visible(self) -> None:
+        from android_workflow.cli import device_visible_changes
+
+        with __import__("tempfile").TemporaryDirectory() as temp:
+            root = Path(temp)
+            subprocess.run(["git", "init", "-q", str(root)], check=True)
+            files = {
+                "app/src/main/res/values/strings.xml": "<resources/>",
+                "app/src/free/AndroidManifest.xml": "<manifest/>",
+                "app/src/main/java/com/example/Card.kt": "@Composable\nfun Card() {}\n",
+                "app/src/main/java/com/example/Repo.kt": "class Repo\n",
+                "app/src/test/java/com/example/CardTest.kt": "@Composable\nfun Fake() {}\n",
+                "app/src/androidTest/res/values/strings.xml": "<resources/>",
+            }
+            for name, text in files.items():
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text(text, encoding="utf-8")
+            subprocess.run(["git", "-C", str(root), "add", "app/src/main/res"], check=True)  # the rest stays untracked
+            self.assertEqual(sorted(device_visible_changes(root)), [
+                "app/src/free/AndroidManifest.xml", "app/src/main/java/com/example/Card.kt",
+                "app/src/main/res/values/strings.xml"])
+
+
 class ReturnedTests(unittest.TestCase):
     def test_a_wait_tells_the_host_how_to_log_the_returned_agent(self):
         # Agents never log their own `completed`: the host runs this once the agent is back.
@@ -272,6 +305,46 @@ class RunTests(unittest.TestCase):
         self.review("approved")
         answer = self.next()
         self.assertEqual((answer["next"], answer["command"]), ("finish", "CLI finish --target TARGET"))
+
+    def test_a_composable_change_on_a_route_without_device_puts_the_device_back(self) -> None:
+        self.start("--level", "express")
+        cli("update-spec", "--target", self.target, "--acceptance", "a", "--surfaces", "domain")
+        self.assertNotIn("T7", read_json(self.rundir / "ticket-spec.json")["route"])
+        self.next()
+        (self.root / SCREEN).write_text("package com.example\n@Composable\nfun ProfileScreen() {}\n", encoding="utf-8")
+        (self.rundir / "implementation-notes.md").write_text("# Decisions\n\nDone.\n", encoding="utf-8")
+        cli("log", "--target", self.target, "--stage", "Implementer", "--status", "completed", "--tokens", "1")
+        self.next()
+        spec = read_json(self.rundir / "ticket-spec.json")
+        self.assertIn("T7", spec["route"])
+        self.assertEqual((spec["surfaces"], spec["device_from_diff"]), (["ui"], [SCREEN]))
+        self.assertIn("diff changes what a user sees", (self.rundir / "stage-log.md").read_text())
+
+    def test_a_logic_only_change_keeps_a_route_without_device(self) -> None:
+        self.checked()
+        self.next()
+        self.assertNotIn("T7", read_json(self.rundir / "ticket-spec.json")["route"])
+
+    def test_no_device_keeps_a_composable_change_off_the_device(self) -> None:
+        self.start("--level", "express", "--no-device")
+        cli("update-spec", "--target", self.target, "--acceptance", "a", "--surfaces", "domain")
+        self.next()
+        (self.root / SCREEN).write_text("package com.example\n@Composable\nfun ProfileScreen() {}\n", encoding="utf-8")
+        self.next()
+        self.assertNotIn("T7", read_json(self.rundir / "ticket-spec.json")["route"])
+
+    def test_update_spec_reads_piped_surfaces_and_refuses_unknown_ones(self) -> None:
+        self.start()
+        cli("update-spec", "--target", self.target, "--surfaces", "UI|analytics")
+        spec = read_json(self.rundir / "ticket-spec.json")
+        self.assertEqual(spec["surfaces"], ["ui", "analytics"])
+        self.assertIn("T7", spec["route"])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = main(["update-spec", "--target", self.target, "--surfaces", "ui,data"])
+        self.assertNotEqual(code, 0)
+        self.assertIn("unknown surface data", out.getvalue())
+        self.assertEqual(read_json(self.rundir / "ticket-spec.json")["surfaces"], ["ui", "analytics"])
 
     def test_one_fix_round_carries_gate_and_review_findings(self) -> None:
         self.checked()

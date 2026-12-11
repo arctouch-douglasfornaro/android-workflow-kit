@@ -149,6 +149,8 @@ class CaptureTests(Base):
             self.assertNotIn(leaked, dumped)
         self.assertEqual((record["ticket_type"], record["level"], record["risk"], record["surfaces"]),
                          ("bug", "standard", "high", ["ui"]))
+        self.assertEqual(record["invalid_surfaces"], 1)  # counted, never named
+        self.assertIn("spec.invalid_surface", record["signals"])
         self.assertEqual(record["acceptance_criteria"], 2)
         self.assertEqual(record["decisions"], {"ask.business_question": 1, "fix.gate_or_review": 1, "device.partial": 1})
         self.assertEqual(record["rounds"], {"gate_failures": 1, "review_changes_requested": 1, "device_not_passed": 1})

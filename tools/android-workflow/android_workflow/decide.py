@@ -450,6 +450,9 @@ def _decide(target: Path, agent_dir: Path, no_device: bool, no_watch: bool = Fal
             return _answer("watch", "the PR is open", command="CLI pr wait --target TARGET", also=stop)
         return _answer("done", "the run is delivered", command="CLI status --target TARGET", also=stop)
 
+    if not no_device and "T7" not in (spec.get("route") or []):
+        spec = _device_from_diff(target, agent_dir, spec, record)
+
     from android_workflow import render
 
     # How the visible AC are proved (device, JVM renders, or both): decided by code once the Planner
@@ -909,6 +912,30 @@ def _fix_round(agent_dir: Path, team: dict[str, Any], findings: list[str], revie
     return _spawn("aw-implementer", why, mode="fix", ids=findings, read=sources, stage="Implementer",
                   note="fix round: " + ", ".join(findings), resume=True, fix_of=fingerprint, checks=checks,
                   premise=premise)
+
+
+def _device_from_diff(target: Path, agent_dir: Path, spec: dict[str, Any], record: bool) -> dict[str, Any]:
+    """Put the Device back on a route that lost it while the diff changes what a user sees.
+
+    The Planner's surfaces decide the route, and a wrong one (a typo, `domain` on a screen change) used to
+    finish the run with the device `not_required` and nothing said. Only the developer's --no-device skips
+    a device the change needs."""
+    from android_workflow.cli import append_stage_log, device_visible_changes, write_json
+
+    files = device_visible_changes(target)
+    if not files:
+        return spec
+    route = list(spec.get("route") or [])
+    at = route.index("T8") if "T8" in route else len(route)
+    surfaces = [item for item in spec.get("surfaces") or [] if item != "domain"]
+    spec = {**spec, "route": [*route[:at], "T7", *route[at:]],
+            "surfaces": surfaces if "ui" in surfaces else ["ui", *surfaces], "device_from_diff": files[:10]}
+    if record:
+        write_json(agent_dir / "ticket-spec.json", spec)
+        shown = ", ".join(files[:3]) + (f" and {len(files) - 3} more" if len(files) > 3 else "")
+        append_stage_log(agent_dir, "T7", "required", "cli",
+                         f"the surfaces left the device out, but the diff changes what a user sees ({shown})")
+    return spec
 
 
 def base_cached(target: Path) -> bool:

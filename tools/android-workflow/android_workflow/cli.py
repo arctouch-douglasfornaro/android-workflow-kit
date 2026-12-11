@@ -1016,23 +1016,45 @@ def normalize_question(value: Any, index: int) -> dict[str, Any]:
     return {"id": f"business-{index}", "question": str(value), "answer": None}
 
 
+# A surface in this set puts the Device stage (T7) on the route; `domain` is the one that does not.
+DEVICE_SURFACES = frozenset({
+    "ui", "navigation", "permissions", "lifecycle", "runtime_di", "room_migration",
+    "notifications", "deeplink", "workmanager", "audio", "analytics",
+})
+SURFACES = DEVICE_SURFACES | {"domain"}
+
+
+def parse_surfaces(value: Any) -> list[str]:
+    """Surfaces as an agent writes them: a list, or names split by comma, pipe, semicolon or space, any case.
+
+    An unknown name is refused: kept, it matched no device surface and the route silently lost the Device
+    (`"ui|analytics"` read as one name did exactly that)."""
+    items = value if isinstance(value, (list, tuple)) else [value]
+    names: list[str] = []
+    for item in items:
+        for name in re.split(r"[,|;\s]+", str(item or "").strip().lower()):
+            if name and name not in names:
+                names.append(name)
+    unknown = [name for name in names if name not in SURFACES]
+    if unknown:
+        raise ValueError(f"unknown surface {', '.join(unknown)}; use {','.join(sorted(SURFACES))} "
+                         "(comma-separated; domain is the one that skips the device)")
+    return names
+
+
 def route_for(ticket_type: str, complexity: str, risk: str, surfaces: list[str]) -> list[str]:
     route = ["T0", "T1", "T2"]
     if ticket_type == "bug" or complexity != "low" or risk != "low":
         route.append("T3")
     route.extend(["T4", "T5", "T6"])
-    device_surfaces = {
-        "ui", "navigation", "permissions", "lifecycle", "runtime_di", "room_migration",
-        "notifications", "deeplink", "workmanager", "audio", "analytics",
-    }
-    if device_surfaces.intersection(surfaces):
+    if DEVICE_SURFACES.intersection(surfaces):
         route.append("T7")
     route.extend(["T8", "T9"])
     return route
 
 
 def infer_surfaces(ticket: dict[str, Any]) -> list[str]:
-    explicit = [str(item).strip() for item in ticket.get("surfaces") or [] if str(item).strip()]
+    explicit = parse_surfaces(ticket.get("surfaces") or [])
     if explicit:
         return explicit
     criteria = " ".join(str(item) for item in ticket.get("acceptance_criteria") or [])
@@ -2888,6 +2910,29 @@ def source_changes(target: Path) -> list[str]:
     return sorted(changed)
 
 
+def device_visible_changes(target: Path) -> list[str]:
+    """Changed app code a user can see or feel on the device: a resource, the manifest, or a Kotlin file
+    with a @Composable, in a main or flavor source set (never a test source set)."""
+    found: list[str] = []
+    # `git status` shows a new folder as one entry; a new screen in a new package must still count.
+    new = [name for name in git_lines(target, "ls-files", "--others", "--exclude-standard") or []
+           if Path(name).suffix in {".kt", ".xml"} and ".ai" not in Path(name).parts]
+    for name in dict.fromkeys([*source_changes(target), *new]):
+        parts = Path(name).parts
+        if "src" not in parts[:-1]:
+            continue
+        at = parts.index("src")
+        source_set = parts[at + 1] if at + 1 < len(parts) - 1 else ""
+        if not source_set or "test" in source_set.lower():
+            continue
+        path = target / name
+        if parts[-1] == "AndroidManifest.xml" or (at + 2 < len(parts) - 1 and parts[at + 2] == "res"):
+            found.append(name)
+        elif path.suffix == ".kt" and path.is_file() and "@Composable" in path.read_text(encoding="utf-8", errors="replace"):
+            found.append(name)
+    return found
+
+
 WORKFLOW_AI_ENTRIES = frozenset({"workflow", "android-workflow.json", "project-profile.md", "feature-map.md", "review-rules"})
 
 
@@ -2957,7 +3002,7 @@ def update_spec(target: Path, args: argparse.Namespace) -> dict[str, Any]:
     agent_dir = run_dir(target)
     spec = read_json(agent_dir / "ticket-spec.json")
     if args.surfaces is not None:
-        spec["surfaces"] = [item.strip() for item in args.surfaces.split(",") if item.strip()]
+        spec["surfaces"] = parse_surfaces(args.surfaces)
     if args.acceptance is not None:
         spec["acceptance_criteria"] = [item.strip() for item in args.acceptance.split("|") if item.strip()]
     for field in ("type", "complexity", "risk", "reproduction"):
@@ -3048,7 +3093,7 @@ def pause_for_planner(target: Path, spec: dict[str, Any]) -> None:
 def ticket_from_flags(args: argparse.Namespace) -> dict[str, Any]:
     if args.ticket:
         return read_json(args.ticket)
-    surfaces = [item.strip() for item in (args.surfaces or "").split(",") if item.strip()]
+    surfaces = parse_surfaces(args.surfaces or "")
     return {
         "id": args.id,
         "title": args.title,

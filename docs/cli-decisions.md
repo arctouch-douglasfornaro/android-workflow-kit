@@ -658,3 +658,16 @@ sleep: the run resumes as it was. `AW_HOST_SLEEP=0` turns the `pmset` read off.
   is written from, and it stays on this machine, outside the app's repository.
 - `finish` and a worktree's cleanup copy the run's own findings in without the network, so they outlive
   the worktree; the team's comments are fetched only when the developer runs `collect`.
+
+## A route without the Device is checked against the diff
+
+The Planner's surfaces decide whether the Device runs. In real runs the Planner wrote `--surfaces "ui|analytics"`,
+copying the `|` of `--acceptance`; the CLI split on commas only, kept one unknown name, found no device surface,
+and `next` finished with the device `not_required` and nothing said. Now `--surfaces` accepts any separator and
+refuses an unknown name, so the Planner fixes it on the spot. Behind that, `next` compares the route with the
+diff: a changed resource, manifest or `@Composable` (outside test source sets) puts T7 back and records the
+files in `device_from_diff`. A file with a `@Composable` may change only logic; running the device then costs
+minutes, while a missed device check ships an unseen screen. Only the developer's `--no-device` keeps it off.
+`retro` counts unknown surfaces (`spec.invalid_surface`) and diff-added devices (`spec.device_from_diff`) so
+a Planner habit that keeps missing shows up in `retro report`.
+

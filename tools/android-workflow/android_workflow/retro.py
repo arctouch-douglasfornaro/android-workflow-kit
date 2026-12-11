@@ -83,6 +83,7 @@ DECISION_SIGNALS: tuple[tuple[str, re.Pattern[str], str], ...] = (
 # cases cover them. `report` lists the cases from evals/cases/*/case.json.
 SIGNAL_TARGETS: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (
     ("ask.business_question", ("skills/android-workflow/agents/aw-planner.md",), ("aw-planner",)),
+    ("spec.", ("skills/android-workflow/agents/aw-planner.md", "tools/android-workflow/"), ("aw-planner",)),
     ("ask.reproduction_needed", ("skills/android-workflow/agents/aw-planner.md",), ("aw-planner",)),
     ("ask.gate_", ("tools/android-workflow/", "skills/android-workflow/SKILL.md"), ()),
     ("ask.device_", ("skills/android-workflow/agents/aw-device.md", "skills/device-driving/SKILL.md"), ("aw-device",)),
@@ -498,9 +499,9 @@ def _development(agent_dir: Path, outcome: str | None) -> dict[str, Any]:
     delivery = _read(agent_dir / "delivery.json")
     pr = delivery.get("pr") if isinstance(delivery.get("pr"), dict) else {}
     try:
-        from android_workflow.cli import SURFACE_KEYWORDS
+        from android_workflow.cli import SURFACES
 
-        surfaces = {name for name, _ in SURFACE_KEYWORDS}
+        surfaces = set(SURFACES)
     except Exception:  # noqa: BLE001
         surfaces = set()
     gate_failures = sum(1 for item in gate.get("prior_runs") or [] if isinstance(item, dict) and item.get("status") == "failed")
@@ -521,6 +522,10 @@ def _development(agent_dir: Path, outcome: str | None) -> dict[str, Any]:
         "level": _word(spec.get("level"), LEVELS),
         "risk": _word(spec.get("risk"), RISKS),
         "surfaces": sorted(item for item in spec.get("surfaces") or [] if item in surfaces),
+        # Only the count: an unknown name is free text an agent wrote. Before `parse_surfaces` refused them,
+        # one such name ("ui|analytics") dropped the Device from the route without a word.
+        "invalid_surfaces": sum(1 for item in spec.get("surfaces") or [] if item not in surfaces) if surfaces else 0,
+        "device_from_diff": bool(spec.get("device_from_diff")),
         "acceptance_criteria": len(spec.get("acceptance_criteria") or []),
         "outcome": outcome,
         "draft": bool(pr.get("draft") or (state.get("draft") or {}).get("issues")),
@@ -716,6 +721,10 @@ def signals(record: dict[str, Any]) -> list[str]:
         found.add("review.changes_requested")
     if rounds.get("device_not_passed"):
         found.add("device.not_passed")
+    if record.get("invalid_surfaces"):
+        found.add("spec.invalid_surface")
+    if record.get("device_from_diff"):
+        found.add("spec.device_from_diff")  # the Planner's surfaces left the Device out of a change it can see
     verdicts = record.get("verdicts") or {}
     if verdicts.get("device") in {"partial", "blocked", "fail"}:
         found.add(f"device.{verdicts['device']}")
