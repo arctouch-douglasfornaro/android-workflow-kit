@@ -68,6 +68,7 @@ The repository mirrors `~/.ai`, which is where every host reads it from.
 | `skills/android-bug-triage/` | Bug triage: reproduces a reported bug on the device, finds the cause and drafts the ticket, then hands the run to `/android-workflow`. |
 | `skills/investigate-first/` | Finding the cause of a bug or crash before editing: symptom, traced path, ranked hypotheses, cause with `file:line` or the blocker. |
 | `skills/create-ticket/` | Writes a ticket (title, description, acceptance criteria, tech detail) as text; filing it in a tracker is a separate step. |
+| `skills/android-autopilot/` | One command for the day: a background supervisor keeps your PRs watched, starts reviews and the next tickets (`/next-work`) in their own tabs, in the agent that started it. |
 | `skills/next-work/` | Lists the next tickets to run with `/android-workflow` (from the developer's runs, PRs and branches, the host's task board, Linear, Jira and Slack) and which can run in parallel. Read-only; starts nothing. |
 | `skills/android/` | Universal Android skills (Compose, Compose performance, performance, navigation, edge-to-edge, screenshots, Android CLI, ktlint) and `catalog.json`, the topics each one covers. The workflow picks them per ticket. |
 | `tools/android-workflow/` | The Python package behind the `android-workflow` CLI, with its tests. |
@@ -427,7 +428,29 @@ channels listed in `.ai/android-workflow.json` → `next_work.slack_channels`. T
 epics you are working on come first. A ticket that already has a run, a PR or a branch is left out,
 also when it moved to another tracker under the same title. It answers with at most 5 tickets, each with
 its `/android-workflow` command, and the batch that can run in parallel now (different screens, no
-link between them). It only lists: it never starts a run or changes a ticket.
+link between them). It only lists: it never starts a run or changes a ticket. The autopilot below
+calls it with `--auto --json --running …` to get the same answer as JSON.
+
+## Running everything on autopilot
+
+```text
+/android-autopilot                   # start (default) | status | pause | resume | stop
+```
+
+Run it once at the start of the day, from Claude Code or Codex, in the app's checkout. It starts a
+supervisor in the background (`CLI autopilot start`) and returns; the supervisor keeps going after the
+chat closes and, every two minutes:
+
+- opens a PR Watcher tab for each of your open PRs that has none (watches take no slot);
+- opens a review tab for each PR that asks for your review, at most `autopilot.max_reviews` (2) at once;
+- while fewer than `autopilot.max_in_progress` (3) tickets are being built, asks `/next-work` (headless)
+  which tickets can start beside them and opens `/android-workflow <ID> "<title>" --worktree` for each.
+  A ticket stops counting when its PR opens, so PRs waiting for review never hold up the next ticket.
+
+Every tab runs the agent that started the autopilot: start it in Codex and the reviews, watches and
+tickets run in Codex. Only tickets assigned to you start by themselves; each tab still stops for the
+questions and approvals it would ask when you start it by hand. The limits and the brakes (8 new
+tickets a day, a pause after three failed launches) are in `.ai/android-workflow.json` → `autopilot`.
 
 ## Tests
 

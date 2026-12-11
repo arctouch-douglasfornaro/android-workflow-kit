@@ -17,6 +17,13 @@ comment or react anywhere.
 - `--max N`: tickets per parallel batch. Default 2 (one device and one build slot per run).
 - `--sources board,linear,jira,slack`: limit the sources. Default: every one this host offers.
 - `--since 7d`: how far back to read context and Slack. Default 7 days.
+- `--running A-1,B-2`: tickets already being built (the autopilot passes them; `none` for none). They are
+  in progress (left out), and the batch in step 4 is what can start **beside them**.
+- `--auto`: the answer is acted on without the developer (the autopilot). Mark each ticket `assigned`
+  (true only when it is assigned to the developer in its tracker); never ask anything.
+- `--json`: answer with the JSON of step 5 only (no other text), for the autopilot to read.
+- `--context FILE`: step 1 already done by the autopilot. Read FILE (`runs` with status and PR, `branches`,
+  `open_prs` (null: not read), `recent_commits`) instead of running step 1's commands; go on from step 2.
 
 ## 1. What the developer was doing
 
@@ -72,6 +79,9 @@ Rank: continues the current work > current cycle or sprint > priority > oldest.
 
 ## 4. Parallel batches
 
+With `--running`, the running tickets fill the first places of the batch: a candidate joins only when it
+can run beside every one of them, and the batch takes at most `--max` new tickets.
+
 Two tickets can run at once when neither blocks the other and they change different screens or
 modules (judge from the ticket text, components and labels; when unsure, keep them apart). Among
 siblings with no explicit links, the one that builds the base the others use (a ViewModel, state, a
@@ -97,3 +107,16 @@ Sources: board, Linear, GitHub · not connected: Jira, Slack
 ```
 
 At most 5 tickets. Nothing to suggest → say so in one line and name the sources read.
+
+With `--json`, only this object (no fence, no other text), same ranking and rules:
+
+```json
+{"tickets": [{"key": "ABC-101", "title": "<title>", "source": "linear", "assigned": true,
+              "batch": "now", "why": "<one sentence>"}],
+ "left_out": ["ABC-9: iOS only"],
+ "sources": {"read": ["board", "linear", "github"], "missing": ["jira"]}}
+```
+
+`batch` is `now` (can start beside the running tickets) or `next`. A ticket offered in Slack but not
+assigned is `"assigned": false`. Nothing to suggest → `"tickets": []`. Never invent a key: only keys you
+read in a source.

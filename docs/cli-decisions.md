@@ -758,3 +758,26 @@ An AC that no rung of the ladder reached (other data, new data, another account,
 render) but that unit tests of this change prove (`ACn: state unreachable: …; unit tests: …`, each named
 test found in the change's test files) counts as proved. The developer's rule: the PR opens ready for
 review and says so.
+
+## The autopilot is a Python supervisor, not an agent session in a loop
+
+The developer wanted one command that does each day what they used to do by hand: start the review
+listener, look for the next tickets, start a run for each, and start the next ticket when one finishes.
+An agent session polling for hours would pay for every idle pass and grow its context until it died
+with the host. The loop needs no judgement, so it is plain Python (`autopilot.py`) started in its own
+session. Judgement stays where it already was: `next-work` picks the tickets (run headless only when a
+slot is free, its answer reused for 30 min), and each review, watch and ticket is the ordinary workflow
+in its own tab, with the same questions and posting rules as when the developer starts it.
+
+A ticket holds a slot only until its PR opens. The developer's case: several PRs waiting for review
+while there is work to do; counting those PRs would stop new work for days. Watches take no slot.
+
+The host is whoever runs `start`, recorded once: the supervisor runs detached, so it cannot read the
+session's environment later. Each tab exports ANDROID_WORKFLOW_HOST and drops the launching session's
+own variables; without that, Codex opened from Claude Code read `CLAUDECODE` and took itself for Claude,
+and a watch handed to a new tab from Codex opened Claude. A configured `review.inbox.agent_command` that
+starts with the other agent is ignored for that agent for the same reason.
+
+Only tickets assigned to the developer start by themselves, and a ticket is launched once: it never
+starts again because a run, a branch or an earlier launch exists. Three failed launches in a row pause
+tickets, so a broken setup cannot open tab after tab.

@@ -3278,7 +3278,7 @@ def dispatch(target: Path, args: Any) -> tuple[dict[str, Any], int]:
             return review_inbox.inbox(target, wait=args.wait, timeout=args.timeout), 0
         if not args.pr:
             raise ValueError("launch requires --pr")
-        result = review_inbox.launch(target, args.pr, dry_run=args.dry_run)
+        result = review_inbox.launch(target, args.pr, dry_run=args.dry_run, agent=getattr(args, "agent", None))
         return result, 0 if result["status"] in {"launched", "running", "dry_run"} else 1
     if action == "finish":
         from android_workflow import review_inbox

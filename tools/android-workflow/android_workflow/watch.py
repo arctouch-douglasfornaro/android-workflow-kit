@@ -1472,11 +1472,12 @@ def dispatch(target: Path, args: Any) -> tuple[dict[str, Any], int]:
         if args.pr and own_pr(target) != int(args.pr):  # one of the developer's PRs, from the main checkout
             from android_workflow import pr_inbox
 
-            result = pr_inbox.launch(target, int(args.pr), dry_run=getattr(args, "dry_run", False))
+            result = pr_inbox.launch(target, int(args.pr), dry_run=getattr(args, "dry_run", False),
+                                     agent=getattr(args, "agent", None))
             return result, 0 if result["status"] in {"launched", "running", "dry_run", "ended"} else 1
         # This run's own session hands its watch over: its own recent writes never count as another
         # session at work (only a live watch tab does), and anything but `launched` keeps it watching.
-        result = launch_watch(target, dry_run=getattr(args, "dry_run", False))
+        result = launch_watch(target, dry_run=getattr(args, "dry_run", False), agent=getattr(args, "agent", None))
         if result.get("status") not in {"launched", "dry_run", "ended"}:
             result["then"] = "keep watching in this session: " + next_step({"action": "wait"}, target)
         return result, 0

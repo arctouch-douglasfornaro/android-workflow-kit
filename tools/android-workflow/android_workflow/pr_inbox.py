@@ -238,7 +238,7 @@ def inbox(main: Path, wait: bool = False, timeout: float = 540, interval: float 
     return {"status": status, "repo": repo, **result, "commands": commands, "next": nxt}
 
 
-def launch(main: Path, number: int, dry_run: bool = False) -> dict[str, Any]:
+def launch(main: Path, number: int, dry_run: bool = False, agent: str | None = None) -> dict[str, Any]:
     """Start `/android-workflow <ID> --watch --pr N` for one of the developer's PRs in its branch's checkout."""
     from android_workflow.review_inbox import open_watch
     from android_workflow.watch import _graphql, _remote, github_env
@@ -268,7 +268,8 @@ def launch(main: Path, number: int, dry_run: bool = False) -> dict[str, Any]:
         else:
             checkout, created = add_worktree(main, pr["headRefName"])
     ticket, has_run = ticket_for(checkout, pr)
-    result = open_watch(checkout, number, ticket, title=None if has_run else pr.get("title"), dry_run=dry_run)
+    result = open_watch(checkout, number, ticket, title=None if has_run else pr.get("title"), dry_run=dry_run,
+                        agent=agent)
     result.update({"checkout": str(checkout), "ticket": ticket, **({"worktree": created} if created else {})})
     if result["status"] == "launched":
         path = cache_dir(main) / STATE_FILE

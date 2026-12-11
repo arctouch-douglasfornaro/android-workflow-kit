@@ -99,6 +99,8 @@ def role_view(value: Any) -> Any:
     return view
 
 
+from android_workflow.autopilot import DEFAULTS as AUTOPILOT_DEFAULTS  # noqa: E402
+
 DEFAULT_CONFIG: dict[str, Any] = {
     "tools": {"gradle": "./gradlew", "adb": "adb"},
     "commands": {
@@ -143,6 +145,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "office": {"alerts": {"sound": True, "notify": True}},
     # The model of the subagent that runs the loop for the session (Claude Code); `inherit`: the session does.
     "orchestrator": {"model": "inherit"},
+    # `autopilot start`: how much runs at once and how often it looks (autopilot.py, DEFAULTS).
+    "autopilot": dict(AUTOPILOT_DEFAULTS),
 }
 
 
@@ -4937,6 +4941,20 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     emulator_parser.add_argument("--avd", help="AVD to start (default: the first free AVD in device.avd order, then phones before tablets)")
     emulator_parser.add_argument("--headless", action="store_true", help="start without a window")
     emulator_parser.add_argument("--timeout", type=float, help="seconds --wait waits for the boot (default 300)")
+    autopilot_parser = subparsers.add_parser(
+        "autopilot", help="one supervisor per app: watches your PRs, starts reviews and next tickets by itself")
+    autopilot_parser.add_argument("autopilot_action", choices=("start", "status", "pause", "resume", "stop", "run"))
+    autopilot_parser.add_argument("--target", required=True, type=Path, help="the app's checkout (its main one is used)")
+    autopilot_parser.add_argument("--agent", choices=("claude", "codex"),
+                                  help="start / run: the agent every launched session runs (default: the one running this)")
+    autopilot_parser.add_argument("--dry-run", action="store_true", dest="dry_run", help="start: check and print, start nothing")
+    work_parser = subparsers.add_parser("work", help="autopilot tickets: launch one /android-workflow tab per ticket")
+    work_parser.add_argument("work_action", choices=("launch", "status"))
+    work_parser.add_argument("--target", required=True, type=Path)
+    work_parser.add_argument("--ticket", help="launch: the ticket key (ABC-123)")
+    work_parser.add_argument("--title", help="launch: the ticket's title")
+    work_parser.add_argument("--agent", choices=("claude", "codex"), help="launch: the agent the tab runs")
+    work_parser.add_argument("--dry-run", action="store_true", dest="dry_run", help="launch: write the launcher only")
     office_parser = subparsers.add_parser("office", help="open the page that shows the agents of every app and run")
     office_parser.add_argument("--target", type=Path, help="open it at this app's current run (and refresh its runs)")
     office_parser.add_argument("--no-open", action="store_true", help="only print the page's path")
@@ -4953,6 +4971,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                            help="inbox: first pass of the listener, launches a watch for every open PR of yours not watched")
     pr_parser.add_argument("--wait", action="store_true", help="inbox: poll until a new PR of yours opens")
     pr_parser.add_argument("--dry-run", action="store_true", dest="dry_run", help="launch: write the launcher only")
+    pr_parser.add_argument("--agent", choices=("claude", "codex"),
+                           help="launch: the agent the tab runs (default: review.inbox.agent, else the agent running this)")
     pr_parser.add_argument("--interval", type=float, default=60.0, help="wait: seconds between reads (it slows down while idle)")
     pr_parser.add_argument("--item", help="reply: the comment id from pr-inbox.json")
     pr_parser.add_argument("--body", help="reply: the answer to post")
@@ -4978,6 +4998,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     review_parser.add_argument("--no-media", action="store_true", dest="no_media", help="start: do not download PR media")
     review_parser.add_argument("--no-device", action="store_true", dest="no_device")
     review_parser.add_argument("--dry-run", action="store_true", dest="dry_run")
+    review_parser.add_argument("--agent", choices=("claude", "codex"),
+                               help="launch: the agent the tab runs (default: review.inbox.agent, else the agent running this)")
     review_parser.add_argument("--wait", action="store_true",
                                help="ci: poll until the checks finish; inbox: poll until a PR asks for our review")
     review_parser.add_argument("--once", action="store_true",
@@ -5432,6 +5454,35 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
         from android_workflow.emulator import dispatch_emulator
 
         return dispatch_emulator(target, args)
+    if args.command == "autopilot":
+        from android_workflow import autopilot
+
+        action = args.autopilot_action
+        if action == "start":
+            result = autopilot.start(target, agent=args.agent, dry_run=args.dry_run)
+            return result, 1 if result["status"] == "blocked" else 0
+        if action == "run":
+            if not args.agent:
+                raise ValueError("autopilot run needs --agent (start passes it)")
+            return autopilot.run(target, args.agent), 0
+        if action == "status":
+            return autopilot.status(target), 0
+        if action == "stop":
+            return autopilot.stop(target), 0
+        if action == "resume":
+            return autopilot.resume(target), 0
+        return autopilot.pause(target, True), 0
+    if args.command == "work":
+        from android_workflow import work_inbox
+        from android_workflow.review_inbox import script_home
+
+        if args.work_action == "status":
+            main = script_home(target)
+            return {"in_progress": work_inbox.in_progress(main), "runs": work_inbox.ticket_runs(main)}, 0
+        if not args.ticket or not args.title:
+            raise ValueError("work launch needs --ticket and --title")
+        result = work_inbox.launch(target, args.ticket, args.title, agent=args.agent, dry_run=args.dry_run)
+        return result, 0 if result["status"] in {"launched", "dry_run"} else 1
     if args.command == "pr":
         from android_workflow.watch import dispatch as dispatch_pr
 

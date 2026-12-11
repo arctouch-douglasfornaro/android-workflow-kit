@@ -46,8 +46,9 @@ DEFAULT_INBOX = {
     "max_parallel": 5,               # sessions still reviewing (a session that only watches does not count)
     "terminal": "auto",              # auto | terminal | iterm | command
     "command": None,                 # terminal "command": a shell command with {script}, e.g. "open -a MyTerm {script}"
-    "agent": "claude",               # claude | codex: the agent the tab runs, with its own prompt
-    "agent_command": None,           # overrides the agent's command, e.g. "claude -n {name} {prompt}"
+    "agent": None,                   # claude | codex: the agent the tab runs; unset: the agent running this command
+    "agent_command": None,           # overrides the agent's command, e.g. "claude -n {name} {prompt}"; a string
+                                     # naming another known agent is ignored, a {"claude": …, "codex": …} map is per agent
     "close_delay": 30,               # finish: seconds a session that ends itself keeps for its last message
     "auto_post": True,               # a session this inbox launched may post a clean APPROVE/COMMENT by
                                      # itself (review.auto_post must allow it too); false: it always asks
@@ -66,6 +67,65 @@ AGENTS: dict[str, dict[str, str]] = {
               "watch": "Use the android-workflow skill: /android-workflow {ticket} --watch --pr {pr}",
               "watch_new": "Use the android-workflow skill: /android-workflow {ticket} {title} --watch --pr {pr}"},
 }
+AGENTS["claude"]["work"] = "/android-workflow {ticket} {title} --worktree"
+AGENTS["codex"]["work"] = "Use the android-workflow skill: /android-workflow {ticket} {title} --worktree"
+
+# Variables an agent session sets for itself. A tab or a headless child started from one session must not
+# inherit them: Codex started from Claude Code would read CLAUDECODE and take itself for Claude.
+SESSION_VARS = ("CLAUDECODE", "CLAUDE_PID", "AI_AGENT")
+SESSION_PREFIXES = ("CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION", "CLAUDE_CODE_CHILD", "CLAUDE_CODE_MESSAGING",
+                    "CLAUDE_CODE_EXECPATH", "CLAUDE_CODE_STARTER", "CLAUDE_CODE_SSE_PORT")
+
+
+def session_var(name: str) -> bool:
+    if name in SESSION_VARS or name.startswith(SESSION_PREFIXES):
+        return True
+    return name.startswith("CODEX_") and name != "CODEX_HOME"
+
+
+def child_env(agent: str, base: dict[str, str] | None = None) -> dict[str, str]:
+    """The environment of a session this CLI starts for `agent`: the caller's, minus the caller's own session
+    markers, with ANDROID_WORKFLOW_HOST naming the agent so the child (and what it launches) knows its host."""
+    env = {key: value for key, value in (os.environ if base is None else base).items() if not session_var(key)}
+    env["ANDROID_WORKFLOW_HOST"] = agent
+    return env
+
+
+def forced_host() -> str | None:
+    value = os.environ.get("ANDROID_WORKFLOW_HOST", "").strip().lower()
+    return value if value in AGENTS else None
+
+
+def detected_host() -> str | None:
+    """The agent running this command (Claude Code, Codex), when it is one the launcher can start."""
+    from android_workflow.cli import agent_host
+
+    host = agent_host()
+    return host if host in AGENTS else None
+
+
+def resolve_agent(explicit: str | None, configured: Any) -> str:
+    """Who a launched session runs: the explicit choice (`--agent`, the autopilot's host), else the host a
+    launched tab was told it is (ANDROID_WORKFLOW_HOST), else `review.inbox.agent`, else the agent running
+    this command, else Claude. A tab started from Codex therefore launches Codex sessions too."""
+    for value in (explicit, forced_host(), configured, detected_host(), "claude"):
+        if isinstance(value, str) and value.strip():
+            return value.strip().lower()
+    return "claude"
+
+
+def command_template(config: dict[str, Any]) -> str:
+    """`agent_command` when it fits the chosen agent, else that agent's own command. A string that starts
+    with another known agent (`claude -n …` while the agent is codex) is the other agent's command."""
+    agent = config.get("agent") or "claude"
+    custom = config.get("agent_command")
+    if isinstance(custom, dict):
+        custom = custom.get(agent)
+    if isinstance(custom, str) and custom.strip():
+        first = Path(shlex.split(custom)[0]).name if shlex.split(custom) else ""
+        if first not in AGENTS or first == agent:
+            return custom
+    return AGENTS[agent]["command"] if agent in AGENTS else str(custom or "")
 
 SEARCH_QUERY = """
 query($q: String!) {
@@ -95,9 +155,10 @@ def _write(path: Path, value: dict[str, Any]) -> None:
     tmp.replace(path)
 
 
-def inbox_config(target: Path) -> dict[str, Any]:
+def inbox_config(target: Path, agent: str | None = None) -> dict[str, Any]:
     """`review.inbox` of TARGET, or of its main checkout when TARGET has no config: a PR's worktree is
-    created bare (the config is local-only), and its watch tab must open where the developer set it."""
+    created bare (the config is local-only), and its watch tab must open where the developer set it.
+    `agent` (claude | codex) wins over every other source of the agent (`resolve_agent`)."""
     path = target / ".ai" / "android-workflow.json"
     if not path.is_file():
         path = script_home(target) / ".ai" / "android-workflow.json"
@@ -110,8 +171,8 @@ def inbox_config(target: Path) -> dict[str, Any]:
         config["max_parallel"] = DEFAULT_INBOX["max_parallel"]
     config["author_associations"] = [str(a).upper() for a in config.get("author_associations") or []]
     config["skip_authors"] = [str(a).lower() for a in config.get("skip_authors") or []]
-    config["agent"] = str(config.get("agent") or "claude").lower()
-    if config["agent"] not in AGENTS and not config.get("agent_command"):
+    config["agent"] = resolve_agent(agent, config.get("agent"))
+    if config["agent"] not in AGENTS and not isinstance(config.get("agent_command"), str):
         raise ValueError(f"review.inbox.agent {config['agent']!r} is not one of {', '.join(AGENTS)}: "
                          "set review.inbox.agent_command for another agent")
     try:
@@ -338,7 +399,7 @@ def _shell() -> str:
 
 def agent_command(target: Path, number: int, config: dict[str, Any], name: str | None = None,
                   prompt: str | None = None) -> str:
-    template = str(config.get("agent_command") or AGENTS[config.get("agent") or "claude"]["command"])
+    template = command_template(config)
     return template.format(
         name=shlex.quote(name or f"review PR-{number}"),
         prompt=shlex.quote(prompt or agent_prompt(config, "review", pr=number, target=target)),
@@ -355,7 +416,15 @@ def _env_lines(target: Path) -> list[str]:
     return [f"export {key}={shlex.quote(value)}" for key, value in env.items() if value]
 
 
-def write_script(target: Path, number: int, config: dict[str, Any], kind: str = "PR", name: str | None = None,
+def _host_lines(config: dict[str, Any]) -> list[str]:
+    """The tab tells its agent which host it is and drops the launching session's markers (a terminal
+    `command` such as `open` may pass the caller's environment on)."""
+    stale = sorted(key for key in os.environ if session_var(key))
+    agent = str(config.get("agent") or "claude")
+    return ([f"unset {' '.join(stale)}"] if stale else []) + [f"export ANDROID_WORKFLOW_HOST={shlex.quote(agent)}"]
+
+
+def write_script(target: Path, number: int | str, config: dict[str, Any], kind: str = "PR", name: str | None = None,
                  prompt: str | None = None) -> Path:
     """The launcher: records its PID (kept by `exec`) and replaces itself with the agent session.
 
@@ -363,12 +432,15 @@ def write_script(target: Path, number: int, config: dict[str, Any], kind: str = 
     files the tab under the project of the script's folder, and a worktree would be another project."""
     script = launch_dir(script_home(target)) / f"{kind}-{number}.sh"
     script.parent.mkdir(parents=True, exist_ok=True)
+    # A new worktree has no cache folder yet: without it `echo $$ >` fails and the session is never tracked.
+    pid_file(target, number, kind).parent.mkdir(parents=True, exist_ok=True)
     script.write_text(
         "\n".join([
             f"#!{_shell()}",
-            f"# android-workflow: {name or 'review'} session for PR #{number}",
+            f"# android-workflow: {name or 'review'} session for {kind} {number} ({config.get('agent') or 'claude'})",
             f"cd {shlex.quote(str(target))} || exit 1",
             *_env_lines(target),
+            *_host_lines(config),
             f"echo $$ > {shlex.quote(str(pid_file(target, number, kind)))}",
             f"exec {agent_command(target, number, config, name, prompt)}",
             "",
@@ -417,7 +489,7 @@ def open_command(script: Path, config: dict[str, Any]) -> list[str]:
     raise ValueError(f"unknown review.inbox.terminal: {kind!r} (auto, terminal, iterm or command)")
 
 
-def launch(target: Path, pr_ref: str, dry_run: bool = False) -> dict[str, Any]:
+def launch(target: Path, pr_ref: str, dry_run: bool = False, agent: str | None = None) -> dict[str, Any]:
     """Start `/android-review N` in its own session in a new terminal tab, unless one already runs."""
     from android_workflow.review import parse_pr
 
@@ -425,11 +497,11 @@ def launch(target: Path, pr_ref: str, dry_run: bool = False) -> dict[str, Any]:
     number = parse_pr(pr_ref)
     if session_alive(target, number):
         return {"status": "running", "pr": number, "next": "nothing: that session already reviews this PR"}
-    config = inbox_config(target)
+    config = inbox_config(target, agent)
     script = write_script(target, number, config)
     command = open_command(script, config)
     if dry_run:
-        return {"status": "dry_run", "pr": number, "script": str(script), "command": command}
+        return {"status": "dry_run", "pr": number, "agent": config["agent"], "script": str(script), "command": command}
     opened = subprocess.run(command, text=True, capture_output=True, check=False, timeout=60)
     if opened.returncode != 0:
         return {"status": "failed", "pr": number, "script": str(script),
@@ -442,12 +514,13 @@ def launch(target: Path, pr_ref: str, dry_run: bool = False) -> dict[str, Any]:
                   "launches": int(entry.get("launches") or 0) + 1, "present": True})
     entry.pop("relaunch", None)
     _write(path, state)
-    return {"status": "launched", "pr": number, "terminal": terminal_kind(config), "script": str(script),
+    return {"status": "launched", "pr": number, "agent": config["agent"], "terminal": terminal_kind(config),
+            "script": str(script),
             "tell": f"PR #{number}: review started in a new tab (session \"review PR-{number}\"); "
                     "it stops at the draft for your OK"}
 
 
-def launch_watch(target: Path, dry_run: bool = False) -> dict[str, Any]:
+def launch_watch(target: Path, dry_run: bool = False, agent: str | None = None) -> dict[str, Any]:
     """Keep the PR Watcher of this run alive past the current session: a new terminal tab runs
     `/android-workflow <ID> --watch --pr N` in this checkout, unless one already watches it."""
     from android_workflow.paths import current_ticket_id, run_dir
@@ -462,16 +535,16 @@ def launch_watch(target: Path, dry_run: bool = False) -> dict[str, Any]:
         raise ValueError("this run has no PR yet: `CLI pr status` first")
     if watch.get("ended"):
         return {"status": "ended", "pr": number, "next": f"nothing: the PR is {watch['ended']}"}
-    return open_watch(target, int(number), ticket, dry_run=dry_run)
+    return open_watch(target, int(number), ticket, dry_run=dry_run, agent=agent)
 
 
 def open_watch(target: Path, number: int, ticket: str, title: str | None = None,
-               dry_run: bool = False) -> dict[str, Any]:
+               dry_run: bool = False, agent: str | None = None) -> dict[str, Any]:
     """A new terminal tab running the PR Watcher of PR `number` in checkout `target`. `title` (a PR with no
     run in that checkout yet) goes into the prompt, so the session can `CLI start` it."""
     if session_alive(target, number, "WATCH"):
         return {"status": "running", "pr": number, "next": "nothing: a session already watches this PR"}
-    config = inbox_config(target)
+    config = inbox_config(target, agent)
     if title:
         clean = " ".join(str(title).replace('"', "'").split())[:120]
         prompt = agent_prompt(config, "watch_new", ticket=ticket, pr=number, title=f'"{clean}"')
@@ -480,13 +553,14 @@ def open_watch(target: Path, number: int, ticket: str, title: str | None = None,
     script = write_script(target, number, config, kind="WATCH", name=f"watch PR-{number}", prompt=prompt)
     command = open_command(script, config)
     if dry_run:
-        return {"status": "dry_run", "pr": number, "script": str(script), "command": command, "prompt": prompt}
+        return {"status": "dry_run", "pr": number, "agent": config["agent"], "script": str(script), "command": command,
+                "prompt": prompt}
     opened = subprocess.run(command, text=True, capture_output=True, check=False, timeout=60)
     if opened.returncode != 0:
         return {"status": "failed", "pr": number, "script": str(script),
                 "error": (opened.stderr or opened.stdout).strip()[-400:],
                 "next": f"tell the developer; they can run {_shell()} -l {script} in a terminal"}
-    return {"status": "launched", "pr": number, "script": str(script),
+    return {"status": "launched", "pr": number, "agent": config["agent"], "script": str(script),
             "tell": f"PR #{number}: the PR Watcher keeps running in its own tab (session \"watch PR-{number}\")"}
 
 
