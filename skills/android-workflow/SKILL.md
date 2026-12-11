@@ -303,10 +303,12 @@ CLI cleanup --target T [--all] [--pr N] [--base] [--dry-run]
     with the default `--timeout 540` and a 10-minute command timeout; `timed_out` → run it again.
     The loop never pauses for the developer: while an `ask_user` waits for an answer, `pr wait` keeps
     running in the background, and every `pr reply` returns `then` with the next `pr wait`. The watch
-    ends only on `merged`, `closed`, `needs_user` or the developer saying stop. When this session is
-    about to end with the watch still open (the developer leaves, "fica ouvindo", "keep watching"), run
-    `CLI pr launch --target TARGET`: the watch continues in its own terminal tab
-    (`/android-workflow <ID> --watch --pr N`), never twice for the same PR.
+    ends only on `merged`, `closed`, `needs_user` or the developer saying stop. Opening or readying the
+    PR, a green CI, a reply posted or an `ask_user` sent never ends the turn: the next command is
+    `pr wait`. Only when the developer leaves ("fica ouvindo", "keep watching", closing the session)
+    run `CLI pr launch --target TARGET`: the watch continues in its own terminal tab
+    (`/android-workflow <ID> --watch --pr N`), never twice for the same PR. Any answer but `launched`
+    → its `then`: keep the loop in this session.
     Fix a posted answer with `pr reply --edit`, stack or unstack the PR with `pr base --set`, and
     anything else on GitHub with `pr gh -- …`, never a bare `gh`.
     - `respond`: `CLI log --stage "PR Watcher" --status started --note "<n> comment(s), <m> check(s)"`,

@@ -127,6 +127,47 @@ class CheckoutTest(unittest.TestCase):
         self.assertEqual(pr_inbox.ticket_for(None, pr(3, headRefName="fix", title="crash")), ("PR-3", False))
 
 
+class HandOffTest(unittest.TestCase):
+    """The run's own session hands its watch to a tab with `pr launch --pr N` right after it wrote the run."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.target = Path(self.tmp.name) / "wt"
+        self.target.mkdir()
+        set_current(self.target, "ABC-4")
+        run_dir(self.target, "ABC-4").mkdir(parents=True)
+        (run_dir(self.target, "ABC-4") / "run-state.json").write_text("{}")  # written just now
+        (run_dir(self.target, "ABC-4") / "pr-watch.json").write_text(json.dumps({"pr": {"number": 4}}))
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def launch(self, number: int) -> tuple[dict, int]:
+        from android_workflow import watch
+
+        args = mock.Mock(action="launch", pr=number, dry_run=True)
+        with mock.patch.object(pr_inbox, "launch", return_value={"status": "running"}) as listener:
+            result = watch.dispatch(self.target, args)
+        self.listener_called = listener.called
+        return result
+
+    def test_its_own_pr_is_handed_over_even_though_the_run_just_changed(self) -> None:
+        result, code = self.launch(4)
+        self.assertEqual((result["status"], code), ("dry_run", 0))
+        self.assertFalse(self.listener_called)  # never the listener's "a session may still be working" guess
+
+    def test_a_live_watch_tab_keeps_this_session_watching(self) -> None:
+        with mock.patch.object(review_inbox, "session_alive", return_value=True):
+            result, _ = self.launch(4)
+        self.assertEqual(result["status"], "running")
+        self.assertIn("keep watching in this session", result["then"])
+        self.assertIn("pr wait", result["then"])
+
+    def test_another_pr_still_goes_through_the_listener(self) -> None:
+        self.launch(9)
+        self.assertTrue(self.listener_called)
+
+
 class OpenWatchTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()

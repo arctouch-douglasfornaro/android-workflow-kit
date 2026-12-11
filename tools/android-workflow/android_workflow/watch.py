@@ -1408,6 +1408,19 @@ def check_feedback(target: Path) -> tuple[dict[str, Any], int]:
     return result, 1 if errors else 0
 
 
+def own_pr(target: Path) -> int | None:
+    """The PR this checkout's run opened, or None."""
+    from android_workflow.paths import current_ticket_id, run_dir
+
+    try:
+        if not current_ticket_id(target):
+            return None
+        number = (json.loads((run_dir(target) / "pr-watch.json").read_text(encoding="utf-8")).get("pr") or {}).get("number")
+    except (OSError, ValueError, FileNotFoundError):
+        return None
+    return int(number) if number else None
+
+
 def next_step(decision: dict[str, Any], target: Path) -> str:
     """The last key of `pr status` / `pr wait`: what to run now, so a one-shot look becomes the watch loop."""
     cli = f"python3 ~/.ai/bin/android-workflow pr {{}} --target {target}"
@@ -1456,12 +1469,17 @@ def dispatch(target: Path, args: Any) -> tuple[dict[str, Any], int]:
     if args.action == "launch":
         from android_workflow.review_inbox import launch_watch
 
-        if args.pr:  # one of the developer's PRs, from the main checkout (CLI pr inbox)
+        if args.pr and own_pr(target) != int(args.pr):  # one of the developer's PRs, from the main checkout
             from android_workflow import pr_inbox
 
             result = pr_inbox.launch(target, int(args.pr), dry_run=getattr(args, "dry_run", False))
             return result, 0 if result["status"] in {"launched", "running", "dry_run", "ended"} else 1
-        return launch_watch(target, dry_run=getattr(args, "dry_run", False)), 0
+        # This run's own session hands its watch over: its own recent writes never count as another
+        # session at work (only a live watch tab does), and anything but `launched` keeps it watching.
+        result = launch_watch(target, dry_run=getattr(args, "dry_run", False))
+        if result.get("status") not in {"launched", "dry_run", "ended"}:
+            result["then"] = "keep watching in this session: " + next_step({"action": "wait"}, target)
+        return result, 0
     if args.action == "finish":
         from android_workflow.paths import run_dir
         from android_workflow.review_inbox import finish

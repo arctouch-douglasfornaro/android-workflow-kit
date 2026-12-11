@@ -712,3 +712,12 @@ a recorded `next` from the session or a second conductor is refused before anyth
 lapses after 3 hours without a call (longer than any agent round the conductor waits on) or with
 `conductor --release`, so a dead conductor never locks a run. It is opt-in (`orchestrator.model`, default
 `inherit`) until real runs show the cost drop without more questions or fix rounds.
+
+## A session hands its own PR watch over only to a live tab, and otherwise keeps it
+
+`pr launch --pr N` was the listener's path: it guessed that a checkout whose run files changed in the
+last 15 min still had a session at work. The run's own session, handing its watch over right after
+`pr sync`, tripped that guess on its own writes, got `running` with `next: nothing`, and ended the turn:
+nobody watched the PR for 90 minutes. Now a `launch` for the checkout's own PR goes through the hand-off
+path (only a live `WATCH-<n>` session refuses), and every refusal carries `then` with the `pr wait` that
+keeps the loop where it is. SKILL.md also says that opening or readying the PR never ends the turn.
