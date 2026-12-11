@@ -26,10 +26,13 @@ refuses a `next` from anyone but the conductor. You do three things:
   there. Then send the developer's reply, verbatim, to the conductor with SendMessage. Never answer for the
   developer and never shorten or reword the question.
 - **`BLOCKED`** (the host refused a command, an error the loop cannot get past): tell the developer, and
-  stop as the skill says. **`DONE`**: print its summary, then do what the skill does after the loop
-  (the PR Watcher's `watch`, the listener).
+  stop as the skill says. **`DONE`**: print its summary; the run is over (merged, closed, or no PR to
+  watch). The conductor watches the PR itself, so never run `pr wait` or `pr launch` after a hand-back:
+  `pr launch` is only for the developer leaving the session ("fica ouvindo", closing it), and then it
+  replaces this conductor, which you stop first.
 - **A notice that carries no hand-back.** The conductor stopping while it waits on its own agents or
-  commands: do nothing, it is woken when they end. A workflow agent's notice that reaches you instead
+  commands: do nothing, it is woken when they end. One that starts with `PR:`: give the developer that
+  line (the PR is open and the conductor is watching it), nothing else. A workflow agent's notice that reaches you instead
   (the host may route a nested agent's end to the top session): send its result to the conductor with
   SendMessage, as is, in one message, and nothing else.
 - **The developer speaks first** (a correction, "stop", a new answer): pass it to the conductor with
@@ -56,7 +59,12 @@ differences.
   - `SHOW`: a file the skill prints to the developer as is before an OK (a review draft, a ticket draft,
     replies). Write `SHOW`, `file:` its path, `ask:` what the skill asks after it, `then:` as above.
   - `BLOCKED`: the host refused a command, or the loop cannot go on. Write `BLOCKED` and the reason.
-  - `DONE`: `next` answered `done` or `watch`. Write `DONE` and the summary the skill's Done step gives.
+  - `DONE`: `next` answered `done`, or the watch ended (`merged`, `closed`, `needs_user`, or ready to
+    merge without `auto_merge`). Write `DONE` and the summary the skill's Done step gives.
+- `next` answering `watch` is not the end: run the skill's step 5 loop yourself (`pr wait` in the
+  background, the watcher, fix rounds, `deliver`, replies, `pr wait` again), handing back only what needs
+  the developer (`ask_user`, a `held` reply: `ASK`/`SHOW`). First start `pr wait` in the background, then
+  end that turn with one line `PR: <link>, watching` (not a hand-back word). Never `pr launch`.
 - Never take a decision the skill leaves to the developer, and never post, push or approve on your own
   beyond what `next` and the project's autonomy already allow. When resumed, run the `then` with the
   answer as given.
