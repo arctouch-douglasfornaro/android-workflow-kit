@@ -708,6 +708,16 @@ def _decide(target: Path, agent_dir: Path, no_device: bool, no_watch: bool = Fal
         findings.extend(str(item.get("id")) for item in review_blocking(review) if item.get("id"))
     if gate_failed or review_failed:
         if _fixed_before(agent_dir, fingerprint, float(state.get("created_at") or 0)):
+            # The Implementer found nothing to change (a stale build, a crashed tool): the gate gets one more
+            # run on this same source before a draft. The marker keeps the red streak it was set at, so the
+            # rerun is asked until it happens and a new red on the same source ends in the draft below.
+            marker = f"{fingerprint}:{int(gate.get('red_streak') or 0)}"
+            rerun_of = str(state.get("gate_rerun") or "")
+            if gate_failed and not review_failed and (not rerun_of.startswith(f"{fingerprint}:") or rerun_of == marker):
+                if record and rerun_of != marker:
+                    _mark_state(target, "gate_rerun", marker)
+                return _answer("checks", "a fix round found nothing to change in the code: the gate runs once more",
+                               run=["gate"], command="CLI gate --target TARGET")
             return _draft("a fix round ended without changing the code", state)
         return _fix_round(agent_dir, team, findings, review, "the gate or the review found problems", fingerprint,
                           sources=[name for name, bad in (("gate-report.json", gate_failed), ("review.json", review_failed)) if bad],

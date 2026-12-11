@@ -440,8 +440,36 @@ class RunTests(unittest.TestCase):
         with (self.rundir / "implementation-notes.md").open("a", encoding="utf-8") as notes:
             notes.write("\nG1 → nothing changed\n")  # the round's notes, but no code change
         cli("log", "--target", self.target, "--stage", "Implementer", "--status", "completed", "--tokens", "1")
+        answer = self.next()  # nothing to change: the gate runs once more on the same source first
+        self.assertEqual((answer["next"], answer.get("run")), ("checks", ["gate"]))
+        self.assertEqual(self.next()["run"], ["gate"])  # asked again until it runs, never a fix round
+        self.gate("failed")  # red again
         answer = self.next()
         self.assertIn("without changing the code", answer.get("draft", ""))
+
+    def test_a_gate_red_for_a_stale_build_goes_on_when_its_rerun_passes(self) -> None:
+        self.checked()
+        self.gate("failed")
+        self.review("approved")
+        self.assertEqual(self.next()["mode"], "fix")
+        with (self.rundir / "implementation-notes.md").open("a", encoding="utf-8") as notes:
+            notes.write("\nG1 → stale build dir, lint passes after recompiling: nothing changed\n")
+        cli("log", "--target", self.target, "--stage", "Implementer", "--status", "completed", "--tokens", "1")
+        self.assertEqual(self.next()["run"], ["gate"])
+        self.gate("passed")
+        answer = self.next()
+        self.assertNotIn("draft", answer)
+        self.assertNotEqual(answer.get("mode"), "fix")
+
+    def test_a_review_fix_round_that_changes_nothing_still_drafts_at_once(self) -> None:
+        self.checked()
+        self.gate("passed")
+        self.review("changes_requested")
+        self.assertEqual(self.next()["mode"], "fix")
+        with (self.rundir / "implementation-notes.md").open("a", encoding="utf-8") as notes:
+            notes.write("\nR1 → nothing changed\n")
+        cli("log", "--target", self.target, "--stage", "Implementer", "--status", "completed", "--tokens", "1")
+        self.assertIn("without changing the code", self.next().get("draft", ""))
 
     def test_a_fix_round_that_edits_only_a_doc_goes_back_to_review(self) -> None:
         readme = self.root / "app/README.md"

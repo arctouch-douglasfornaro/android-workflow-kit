@@ -730,3 +730,14 @@ keeps the loop where it is. SKILL.md also says that opening or readying the PR n
 `pr finish`, and with no PID file `finish` stops the agent (Claude Code or Codex) that runs it, after
 `review.inbox.close_delay`, only when that agent's working folder is the PR's checkout or the app's main
 checkout: a session in another folder (cleaning up from the kit, another repo) is never stopped.
+
+## A gate fix round that changes nothing reruns the gate once before the draft
+
+A fix round that comes back without a code change used to end in a draft at once: nothing changed, so
+another round would only loop. When the round answered a red gate alone (the review approved), the cause
+is often the environment, such as lint crashing on a stale build that the Implementer recompiled. That
+sent 3 of 48 real tickets to a draft that someone then fixed by hand. Now `next` asks for one more gate
+run on the same source (`checks` with `run: ["gate"]`). A green gate goes on as usual, and a second red
+on that source still drafts. The state key `gate_rerun` holds the fingerprint and the red streak, so a
+repeated `next` before the gate runs asks again and never drafts early. A no-change round after a review,
+device or render failure still drafts at once.
