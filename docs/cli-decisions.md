@@ -721,3 +721,12 @@ last 15 min still had a session at work. The run's own session, handing its watc
 nobody watched the PR for 90 minutes. Now a `launch` for the checkout's own PR goes through the hand-off
 path (only a live `WATCH-<n>` session refuses), and every refusal carries `then` with the `pr wait` that
 keeps the loop where it is. SKILL.md also says that opening or readying the PR never ends the turn.
+
+## A finished PR ends its session, launched or started by hand
+
+`pr finish` and `review finish` used to stop only a session a launcher started (its PID file); a
+`/android-workflow` session the developer opened by hand stayed open after the merge, and `pr wait`'s
+`then` for a merged PR even named `cleanup --force`, which never stops anything. Now `then` names
+`pr finish`, and with no PID file `finish` stops the agent (Claude Code or Codex) that runs it, after
+`review.inbox.close_delay`, only when that agent's working folder is the PR's checkout or the app's main
+checkout: a session in another folder (cleaning up from the kit, another repo) is never stopped.

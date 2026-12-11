@@ -213,7 +213,7 @@ The review is posted (or the developer said stop). Leave a retro note first when
 posted review URL, `RUN/review-draft.md`, and the absolute `media/before` / `media/after` paths
 when the device ran. The worktree stays while the PR is open.
 When the watch says the PR is over, run `CLI review finish --target MAIN --pr N` last: it removes the
-worktree and, when the listener launched this session, stops it (`session.itself` → write the Done
+worktree and ends this session, launched by the listener or started by hand in the app's checkout (`session.itself` → write the Done
 summary in one message and run nothing else; the tab closes after `review.inbox.close_delay`, 30 s).
 Never on `needs_user`, a stop by the developer or an open PR (it answers `open` and removes nothing). "Delete the worktrees",
 "apague os worktrees" → `CLI cleanup --target MAIN` (merged and closed PRs; `--all` for every one,

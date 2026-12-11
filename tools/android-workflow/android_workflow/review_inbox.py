@@ -512,15 +512,49 @@ def inbox_once(target: Path) -> dict[str, Any]:
 
 # --- ending a PR that is over ---------------------------------------------------------------------
 
-def _ancestors() -> set[int]:
-    """This process and its parents: the agent session that runs this command is one of them."""
-    seen, pid = set(), os.getpid()
-    while pid > 1 and pid not in seen:
-        seen.add(pid)
+def _chain() -> list[int]:
+    """This process and its parents, nearest first: the agent session that runs this command is one of them."""
+    chain, pid = [], os.getpid()
+    while pid > 1 and pid not in chain:
+        chain.append(pid)
         shown = subprocess.run(["ps", "-p", str(pid), "-o", "ppid="], text=True, capture_output=True,
                                check=False).stdout.strip()
         pid = int(shown) if shown.isdigit() else 0
-    return seen
+    return chain
+
+
+def _ancestors() -> set[int]:
+    return set(_chain())
+
+
+AGENT_NAMES = frozenset({"claude", "codex"})
+
+
+def _comm(pid: int) -> str:
+    return subprocess.run(["ps", "-p", str(pid), "-o", "comm="], text=True, capture_output=True, check=False).stdout.strip()
+
+
+def _cwd(pid: int) -> Path | None:
+    shown = subprocess.run(["lsof", "-a", "-p", str(pid), "-d", "cwd", "-Fn"], text=True, capture_output=True,
+                           check=False).stdout
+    for line in shown.splitlines():
+        if line.startswith("n/"):
+            return Path(line[1:])
+    return None
+
+
+def agent_session(homes: list[Path]) -> int | None:
+    """The agent session (Claude Code, Codex) running this command, started by hand in one of `homes`
+    (the PR's checkout or the app's main checkout), or None: a session elsewhere (another repo, a
+    terminal cleaning up) is never stopped."""
+    for pid in _chain()[1:]:
+        if Path(_comm(pid)).name not in AGENT_NAMES:
+            continue
+        cwd = _cwd(pid)
+        if cwd and any(cwd == home or home in cwd.parents for home in homes):
+            return pid
+        return None
+    return None
 
 
 def stop_session(pid: int, delay: float) -> None:
@@ -573,6 +607,9 @@ def finish(target: Path, number: int, kind: str = "PR") -> dict[str, Any]:
                 "next": "nothing removed: the PR is still open, keep following it" if state == "OPEN"
                 else "GitHub did not answer: nothing removed, try again later"}
     pid = session_pid(home, number, kind)  # read before the cleanup deletes the PID file with the worktree
+    launched = pid is not None
+    if pid is None:  # a session started by hand for this PR ends like a launched one
+        pid = agent_session([target, main])
     config = inbox_config(main)
     measured = _measure(main, target, number, kind)
     if kind == "WATCH":  # the run may live in the main checkout, which the cleanup keeps: record it here
@@ -594,7 +631,7 @@ def finish(target: Path, number: int, kind: str = "PR") -> dict[str, Any]:
     itself = pid in _ancestors()
     delay = config["close_delay"] if itself else 0
     stop_session(pid, delay)
-    result["session"] = {"stopped": True, "pid": pid, "itself": itself, "in_seconds": delay}
+    result["session"] = {"stopped": True, "pid": pid, "itself": itself, "launched": launched, "in_seconds": delay}
     result["tell"] = (f"PR #{number} is {state.lower()}: its worktree is removed and "
                       + (f"this session closes in {int(delay)} s" if itself else "its session in the other tab is closed"))
     if itself:

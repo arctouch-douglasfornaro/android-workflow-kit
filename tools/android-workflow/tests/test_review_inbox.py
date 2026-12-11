@@ -222,7 +222,7 @@ class AgentAndFinishTest(unittest.TestCase):
         self.assertEqual(result["removed"], ["/wt/PR-42"])
         cleanup.assert_called_once_with(self.target.resolve(), pr=42, force=True)
         stop.assert_called_once_with(sleeper.pid, 0)  # another tab: stopped at once
-        self.assertEqual(result["session"], {"stopped": True, "pid": sleeper.pid, "itself": False, "in_seconds": 0})
+        self.assertEqual(result["session"], {"stopped": True, "pid": sleeper.pid, "itself": False, "launched": True, "in_seconds": 0})
         self.assertFalse(path.exists())
 
     def test_a_session_ending_itself_keeps_time_for_its_last_message(self) -> None:
@@ -237,10 +237,24 @@ class AgentAndFinishTest(unittest.TestCase):
         self.assertTrue(result["session"]["itself"])
         self.assertIn("next", result)
 
-    def test_a_session_started_by_hand_is_never_stopped(self) -> None:
+    def test_a_session_elsewhere_is_never_stopped(self) -> None:
         with mock.patch.object(inbox, "pr_state", return_value="MERGED"), \
                 mock.patch("android_workflow.cleanup.cleanup", return_value={"removed": [], "kept": [], "failed": []}), \
+                mock.patch.object(inbox, "_cwd", return_value=Path("/somewhere/else")), \
                 mock.patch.object(inbox, "stop_session") as stop:
             result = inbox.finish(self.target, 42)
         stop.assert_not_called()
         self.assertFalse(result["session"]["stopped"])
+
+    def test_a_session_started_by_hand_in_the_pr_checkout_ends_itself(self) -> None:
+        agent = os.getppid()
+        with mock.patch.object(inbox, "pr_state", return_value="MERGED"), \
+                mock.patch("android_workflow.cleanup.cleanup", return_value={"removed": [], "kept": [], "failed": []}), \
+                mock.patch.object(inbox, "_chain", return_value=[os.getpid(), 4242, agent]), \
+                mock.patch.object(inbox, "_comm", side_effect=lambda pid: "/bin/zsh" if pid == 4242 else "claude"), \
+                mock.patch.object(inbox, "_cwd", return_value=self.target.resolve() / "app"), \
+                mock.patch.object(inbox, "stop_session") as stop:
+            result = inbox.finish(self.target, 42, "WATCH")
+        stop.assert_called_once_with(agent, 30.0)
+        self.assertEqual((result["session"]["itself"], result["session"]["launched"]), (True, False))
+        self.assertIn("closes in 30 s", result["tell"])

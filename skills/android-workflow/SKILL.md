@@ -351,8 +351,8 @@ CLI cleanup --target T [--all] [--pr N] [--base] [--dry-run]
     cancelled/timed-out job) is re-run once by `pr wait` itself (`wait` for `re-run of …`, logged).
     The rest reach `aw-pr-watcher` with a `hint` (`ours` when the log names a file this PR changed).
     - `merged` / `closed` → `CLI log --stage "PR Watcher" --status completed --note "<merged|closed>"`,
-      then, last, `CLI pr finish --target TARGET` (removes this PR's worktree and stops the session
-      `pr launch` started; `session.itself` → the summary in one message, nothing else runs), stop. Asked to
+      then, last, `CLI pr finish --target TARGET` (removes this PR's worktree and ends this session,
+      launched or started by hand in the run's checkout; `session.itself` → the summary in one message, nothing else runs), stop. Asked to
       delete worktrees → `CLI cleanup` (never `git worktree remove` or `rm -rf` by hand: an open PR's
       run is archived by it and `start` in a recreated worktree resumes it). `needs_user` (only when the project sets `watch.max_rounds` or `watch.max_hours`; both default to no limit) → tell the developer and stop.
     When a PR is ready to merge is the CLI's (approved and nobody asking for changes, required checks
