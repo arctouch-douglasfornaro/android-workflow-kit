@@ -1132,6 +1132,7 @@ def auto_partial(target: Path, agent_dir: Path, spec: dict[str, Any], proof: dic
     ids = [str(item).upper() for item in spec.get("ac_ids") or []] or [f"AC{index}" for index in range(1, len(criteria) + 1)]
     marks = render.proofs(spec) or list(proof.get("inferred") or [])
     covered = {ids[index] for index, mark in enumerate(marks[:len(ids)]) if mark == "unit"}
+    covered |= state_gaps(target, report)
     if render.verdict_now(target) == "pass":
         covered |= {str(item).upper() for item in proof.get("render_ac") or []}
     verdicts = device_scenarios(report)
@@ -1148,6 +1149,31 @@ def auto_partial(target: Path, agent_dir: Path, spec: dict[str, Any], proof: dic
     return _answer("finish", "the device check is partial but every AC is proved: the PR opens ready for review "
                    "and says what the device did not verify",
                    command=f'CLI finish --target TARGET --accept-partial "{accepted}"')
+
+
+STATE_GAP_RE = re.compile(r"(?im)^\W*(AC\d+)\b[^\n]*?\bstate unreachable\b[^\n]*?\bunit tests?:\s*(.+)$")
+
+
+def state_gaps(target: Path, report: str) -> set[str]:
+    """AC the Device could not show because no account, data or forced scenario reached the state they
+    need, each naming unit tests this change added or edited that prove it (`AC1: state unreachable: <state>;
+    tried: <what>; unit tests: <Test.name>`). The developer's rule: the PR then opens ready for review and
+    says so. A named test the change's test files do not contain proves nothing."""
+    from android_workflow.cli import changed_paths
+
+    found = {match.group(1).upper(): match.group(2) for match in STATE_GAP_RE.finditer(report or "")}
+    if not found:
+        return set()
+    tests = ""
+    for name in sorted(set(changed_paths(target)[0])):
+        if re.search(r"(^|/)(test|androidTest)/", name) and (target / name).is_file():
+            tests += (target / name).read_text(encoding="utf-8", errors="replace") + "\n"
+    proved = set()
+    for ac, named in found.items():
+        words = {word.split(".")[-1].strip("`()") for word in re.split(r"[,;\s]+", named) if word.strip("`")}
+        if any(len(word) > 3 and re.search(rf"\b{re.escape(word)}\b", tests) for word in words):
+            proved.add(ac)
+    return proved
 
 
 PARTIAL_QUESTION = ("The device check is partial: device-report.md lists AC it could not verify (Not verified) or "

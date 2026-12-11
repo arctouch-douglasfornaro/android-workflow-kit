@@ -997,7 +997,7 @@ def _run_sharded(todo: list[Path], maestro: str, serial: str, out: Path, target:
 
 def replay(target: Path, serial: str | None = None, phase: str = "after", install_base_apk: bool | None = None,
            lease_timeout: float = 1200.0, only: list[str] | None = None, fresh: bool = False,
-           full: bool = False) -> dict[str, Any]:
+           full: bool = False, scenario: str | None = None) -> dict[str, Any]:
     """Run every saved flow and file what it captured under `media/<phase>/`, holding the device's
     lease the whole time (another run's Device stage waits, and so does this replay for theirs).
 
@@ -1044,7 +1044,15 @@ def replay(target: Path, serial: str | None = None, phase: str = "after", instal
     warmed = shard.warm(target, serial, run_dir(target), len([flow for flow in flows(target) if flow.suffix != ".sh"]),
                         (_read(_config) if _config.is_file() else {}).get("device") or {})
     built: dict[str, Any] = {}
-    if phase == "after":  # the build runs before the device is held: other runs keep using theirs meanwhile
+    if phase == "after" and scenario:  # a forced scenario's APK (`CLI device scenario`), never the run's build
+        from android_workflow.scenario import apk_for
+
+        found = apk_for(target, scenario)
+        built = {"status": "passed", "apk": found["apk"], "sha256": found["sha256"]} if found["status"] == "ok" else \
+            {"status": "failed", "reason": found["reason"]}
+        if built["status"] != "passed":
+            return {"status": "install_failed", "phase": phase, "scenario": scenario, "reason": built["reason"]}
+    elif phase == "after":  # the build runs before the device is held: other runs keep using theirs meanwhile
         built = build_current(target)
         if built.get("status") not in INSTALLABLE:
             result = {"status": "install_failed", "phase": phase, "reason": built.get("reason") or "the build failed",
@@ -1062,7 +1070,8 @@ def replay(target: Path, serial: str | None = None, phase: str = "after", instal
         device_config = (read_json(config_path) if config_path.is_file() else {}).get("device") or {}
         # Clean status bar and visible touches in every capture; what was set before comes back after.
         with DeviceLook(serial, device_config):
-            result = _replay(target, serial, phase, install_base_apk, built, only=only, fresh=fresh, full=full)
+            result = _replay(target, serial, phase, install_base_apk, built, only=only, fresh=fresh, full=full,
+                             scenario=scenario)
         if warmed:
             result["shard_warmed"] = warmed.get("serial")
         return result
@@ -1096,7 +1105,7 @@ def _kept_results(saved: list[Path], earlier: dict[str, Any], phase: str, filed:
 
 def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None,
             built: dict[str, Any] | None = None, only: list[str] | None = None, fresh: bool = False,
-            full: bool = False) -> dict[str, Any]:
+            full: bool = False, scenario: str | None = None) -> dict[str, Any]:
     from android_workflow.cli import append_stage_log, read_json, snapshot_tree, source_fingerprint
     from android_workflow.evidence import compare, ingest
 
@@ -1120,7 +1129,8 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
     started = time.monotonic()
     wall_started = time.time()  # on macOS `monotonic` stops while the Mac sleeps; the wall clock does not
     install_seconds = 0.0
-    result_file = agent_dir / (REPLAY_FILE if phase == "after" else f"replay-{phase}.json")
+    result_file = agent_dir / (f"replay-scenario-{scenario}.json" if scenario
+                               else REPLAY_FILE if phase == "after" else f"replay-{phase}.json")
     fingerprint = source_fingerprint(target)
     previous = read_json(result_file) if result_file.is_file() else {}
     earlier = {item.get("flow"): item for item in previous.get("flows") or []
@@ -1466,6 +1476,7 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
         **({"host_slept_seconds": slept} if (slept := host_slept(wall_started, total)) else {}),
         **({"base_apk": str(base)} if base is not None else {}),
         **({"apk": built["apk"], "sha256": built.get("sha256")} if (built or {}).get("apk") and base is None else {}),
+        **({"scenario": scenario} if scenario else {}),
         # The budget is the agent's time on the device: the build ran before the device was held and the
         # install is the CLI's, so neither counts against it.
         "over_budget": phase == "after" and flows_seconds > budget,

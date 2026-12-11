@@ -89,6 +89,12 @@ The only planning role for `/android-workflow`. One pass, short output.
    numbered recipe steps with the way to force it on the device (airplane mode, `adb shell svc wifi
    disable`, a debug toggle) and proof `both`. Only when nothing on a device can force it, write `unit`
    and say why in one line.
+   **State.** An AC whose capture needs data in a given state (an item not yet finished, a value only
+   the server sets) gets `state: <the state>` on its recipe step, and how to reach it in order: data the
+   account already has, data the app can create (a new item, a progress reset), another account kind,
+   then a forced scenario at the seam the code decides it (`## Scenario seams` in the profile, else the
+   `path:line` you read). A step that spends that state (finishing a round, completing the item) says so,
+   so the Device makes or picks fresh data for the next capture.
 6. Test plan: which unit/Compose/Robolectric tests prove each AC and fail without the change. Pick
    each AC's proof from the definitions under *Writes* (`unit`, `render`, `interaction`, `device`,
    `both`). An AC about what the screen does is proven where the screen is (a `render`, an

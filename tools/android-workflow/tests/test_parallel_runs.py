@@ -345,6 +345,35 @@ class DecideDeviceTests(test_decide.RunTests):
         self.assertIn("--draft", answer["command"])
         self.assertIn("AC1 not verified on the device", answer["command"])
 
+    def state_gap_run(self, named: str) -> dict:
+        test = self.root / "app/src/test/java/com/example/ProfileTest.kt"
+        test.parent.mkdir(parents=True, exist_ok=True)
+        test.write_text("class ProfileTest {\n    @Test fun tapLogsOneEvent() {}\n}\n", encoding="utf-8")
+        self.gate("passed")  # the new test file is part of the change: checked again
+        self.review("approved")
+        with self.connected():
+            self.next()
+            self.partial_report("- AC1 one tap logs one event: BLOCKED")
+            report = self.rundir / "device-report.md"
+            report.write_text(report.read_text(encoding="utf-8").replace(
+                "## Not verified\n\n", "## Not verified\n\n- AC1: state unreachable: an item below 100%; tried: "
+                f"other items, a new item, the second account, a forced scenario; unit tests: {named}\n"), encoding="utf-8")
+            return self.next()
+
+    def test_an_ac_no_state_reached_but_its_unit_tests_prove_opens_ready(self) -> None:
+        with StateHome():
+            self.visual_run()
+            answer = self.state_gap_run("ProfileTest.tapLogsOneEvent")
+        self.assertEqual(answer["next"], "finish")
+        self.assertIn("--accept-partial", answer["command"])
+        self.assertIn("state unreachable", answer["command"])
+
+    def test_a_state_gap_naming_a_test_the_change_lacks_still_drafts(self) -> None:
+        with StateHome():
+            self.visual_run()
+            answer = self.state_gap_run("ProfileTest.someOtherTest")
+        self.assertIn("--draft", answer["command"])
+
     def test_a_partial_check_on_a_critical_change_still_asks(self) -> None:
         with StateHome():
             self.visual_run()

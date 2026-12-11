@@ -4857,7 +4857,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     device_parser = subparsers.add_parser(
         "device", help="Maestro flows by code: replay them, scaffold them from the plan, install the current build",
     )
-    device_parser.add_argument("action", choices=("replay", "scaffold", "build", "install", "release", "launch", "login"),
+    device_parser.add_argument("action", choices=("replay", "scaffold", "build", "install", "release", "launch", "login",
+                                                  "scenario"),
                                help="build: the current APK with no device held (RUN/after-build.json), reused by install and replay; "
                                     "login: a test account (--account) on the device, the way device.accounts says")
     device_parser.add_argument("--account", help="login: the account kind (device.accounts); default: its default")
@@ -4876,6 +4877,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                                     "its last result on this source")
     device_parser.add_argument("--fresh", action="store_true",
                                help="replay: run every flow, even one that already passed on this very build")
+    device_parser.add_argument("--name", help="scenario: the forced scenario's name (lowercase, dashes)")
+    device_parser.add_argument("--patch", type=Path, help="scenario: the unified diff that forces the state "
+                                                          "(applied for the build only, then reverted)")
+    device_parser.add_argument("--revert", action="store_true",
+                               help="scenario: take a left-over scenario patch off the checkout")
+    device_parser.add_argument("--scenario", help="replay: install this forced scenario's APK instead of the current "
+                                                  "build (needs --flow)")
     device_parser.add_argument("--all", action="store_true", dest="full",
                                help="replay: run every flow even after one fails (a fix round's replay otherwise runs "
                                     "the failed and changed flows first and stops at the first real failure)")
@@ -5097,6 +5105,14 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
         # `--target ~` would write runs (and the office) inside the toolkit itself.
         raise ValueError(f"{target} is not an Android app: pass the app folder with --target")
     ensure_gitignore(target)
+    guarded = args.command if args.command in {"next", "gate", "finish", "deliver"} else (
+        "sync" if args.command == "pr" and getattr(args, "action", None) == "sync" else None)
+    if guarded and not getattr(args, "dry_run", False):
+        from android_workflow.scenario import refusal
+
+        refused = refusal(target)
+        if refused:
+            raise ValueError(refused)
     if args.command == "start":
         if not args.ticket and not (args.id and args.title):
             raise ValueError("start requires --ticket or --id and --title")
@@ -5324,6 +5340,18 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
                 return {"status": "no_device"}, 1
             result = login(target, serial, args.account, force=args.force)
             return result, 0 if result["status"] in {"kept", "logged_in"} else 1
+        if args.action == "scenario":
+            from android_workflow import scenario
+
+            if args.revert:
+                result = scenario.revert(target)
+                return result, 0 if result["status"] in {"reverted", "clean"} else 1
+            if not args.name and not args.patch:
+                return scenario.listed(target), 0
+            if not (args.name and args.patch):
+                raise ValueError("scenario needs --name and --patch (or --revert, or nothing to list them)")
+            result = scenario.build(target, args.name, args.patch.expanduser())
+            return result, 0 if result["status"] == "built" else 1
         if args.action == "release":
             from android_workflow.locks import release
 
@@ -5350,9 +5378,11 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
             result = install_current(target, serial)
             return result, 0 if result["status"] == "installed" else 1
         only = [name.strip() for item in args.flow for name in item.split(",") if name.strip()]
+        if args.scenario and (args.phase != "after" or not only):
+            raise ValueError("--scenario replays only the flows named with --flow, in the after phase")
         result = replay(target, serial=args.serial, phase=args.phase,
                         install_base_apk=True if args.install_base else None, only=only or None, fresh=args.fresh,
-                        full=args.full)
+                        full=args.full, scenario=args.scenario)
         return result, 0 if result["status"] in {"replayed", "partial"} else 1
     if args.command == "accounts":
         from android_workflow import accounts

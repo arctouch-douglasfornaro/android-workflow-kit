@@ -741,3 +741,20 @@ run on the same source (`checks` with `run: ["gate"]`). A green gate goes on as 
 on that source still drafts. The state key `gate_rerun` holds the fingerprint and the red streak, so a
 repeated `next` before the gate runs asks again and never drafts early. A no-change round after a review,
 device or render failure still drafts at once.
+
+## Forced scenarios: patched for one build call, reverted in that call
+
+Some AC need a state that no test account, data or debug menu reaches (a value the server decides). The
+Device writes the smallest patch at the seam that decides it, and `device scenario` applies it, builds
+the APK and reverts it in one call that holds the checkout's build lock. A throwaway worktree would never
+dirty the run's checkout, but it would rebuild the app from cold every time. The in-place call costs one
+incremental build, and the tree check (tracked diff plus untracked bytes, before against after) proves
+the checkout came back. A call that dies midway leaves `scenario-applied.json`, and every command that
+checks, decides or commits refuses until `--revert`, so the patch cannot reach a commit. The APK is kept
+per source fingerprint: after a code change it has to be built again. Its replay writes its own
+`replay-scenario-<name>.json`, so the run's own `replay.json` (the plain build's evidence) stays as it was.
+
+An AC that no rung of the ladder reached (other data, new data, another account, a forced scenario, a
+render) but that unit tests of this change prove (`ACn: state unreachable: …; unit tests: …`, each named
+test found in the change's test files) counts as proved. The developer's rule: the PR opens ready for
+review and says so.

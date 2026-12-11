@@ -133,8 +133,11 @@ activities and the files that build a navigation graph. Run it with `--init` whe
 ## Writes
 
 - `.ai/project-profile.md`: fill Layout, Build commands, Lint engine, Tests, Device, Code
-  patterns, Blocking conventions, Parity references (optional), Extra convention sources. Keep
-  existing human rows.
+  patterns, Blocking conventions, Parity references (optional), Extra convention sources, and
+  `## Scenario seams`: the few `path:line` points where the code decides a state a test account may not
+  show (the user's plan or role, a feature flag provider, a progress or completion value the server
+  sends), one line each with what it decides, only points the code shows. The Device forces a state
+  there with a temporary patch when no account or data reaches it. Keep existing human rows.
 - `.ai/android-workflow.json` (merged by the CLI into every run), only proven values, e.g.
   `{"commands": {"format_check": "./gradlew lintKotlin", "format_apply": "./gradlew formatKotlin",
   "install": "./gradlew :app:installProdDebug"}, "module_commands": {"compile":

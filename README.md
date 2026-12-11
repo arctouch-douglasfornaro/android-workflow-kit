@@ -118,6 +118,7 @@ it runs once per build configuration and every later run trusts what it records.
 | Device check | A phone or emulator in `adb devices`, or just an emulator created once in Android Studio (Device Manager): the workflow opens it when nothing is connected. Maestro is installed automatically on first use |
 | Jira tickets | A Jira connector (MCP) in your coding tool, so the ticket text is fetched for you |
 | An app behind a login | Test accounts by kind in `device.accounts` (e.g. `free`, `plus`), their values in a local file outside the repo and the app's `.ai/flows/_login.yaml`: `android-workflow accounts init --target .` adds an empty entry per kind for you to fill. The CLI logs each flow's account in; agents never see the credentials |
+| A state no account reaches | The Device climbs: other data, data it creates on the test account, another account kind, then a forced scenario: a small patch at the seam the code decides that state (`## Scenario seams` in the profile), built into the APK by `CLI device scenario` and reverted at once, never in the PR, and disclosed per AC. An AC nothing reached but this change's unit tests prove opens the PR ready, saying so |
 
 **Claude Code in auto mode:** `link.sh` also allows the workflow's own commands in
 `~/.claude/settings.json` (`Bash(python3 ~/.ai/bin/android-workflow:*)` and

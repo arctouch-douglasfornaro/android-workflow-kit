@@ -128,6 +128,25 @@ the setting only when an AC is about what happens when it changes at runtime.
   key the developer fills in). A login subflow that stopped matching the app (`failed` with the app's
   login screen in the log) is yours to repair, like any flow: `.ai/flows/_login.yaml` in the main
   checkout, then `CLI device login --force`.
+- **The state an AC needs** (the plan's `state:` for it, or what you find the AC needs: an item not yet
+  finished, a plan, a server value). When the account does not show it, climb in this order before you
+  write the AC off, each within the device budget:
+  1. Other data on the account (another item, screen or list entry already in that state).
+  2. Make the data through the app's own UI (create an item, reset its progress, undo a setting). The
+     accounts are test accounts: creating data on them is fine; note what you created under Not verified
+     as "State left on the account: …".
+  3. Another test account kind (`CLI accounts check`, then `# aw-account: <kind>`).
+  4. A forced scenario: write the smallest unified diff that forces the state at the point the code
+     decides it (the seam the plan or `## Scenario seams` names, never a test, never the ticket's own
+     change) to `RUN/scenarios/<name>.patch`, run `CLI device scenario --target TARGET --name <name>
+     --patch RUN/scenarios/<name>.patch` (it builds an APK with the patch and reverts it at once: the
+     checkout and the PR never carry it), write flows named `<surface>-<name>` and run `CLI device replay
+     --target TARGET --scenario <name> --flow <surface>-<name>`. In Scenarios that AC reads
+     `PASS (forced scenario <name>: <what the patch forces>)`, with the patch path under Evidence.
+  5. A JVM render of the state, when the AC is about how a screen looks.
+  Only when all of them fail, the AC goes under Not verified as `ACn: state unreachable: <state>; tried:
+  <what each step hit>; unit tests: <Test.name>, …` naming the tests of this change that prove it (none
+  → leave out `unit tests:`). With unit tests the CLI opens the PR ready for review and says so.
 - A login or auth wall is BLOCKED only on evidence: the resumed activity (`adb -s <serial> shell dumpsys
   activity activities | grep -E 'ResumedActivity|topResumedActivity'`) and a fresh capture, both quoted
   in the report. A stale capture is not a wall.
@@ -212,7 +231,9 @@ BLOCKED>`, then headings exactly:
   shows the base build failing the same way, `: FAIL, also fails on base`
 - Evidence (media paths; for each video AC its clip, or why there is none)
 - Not verified
-- Anomalies (`None.` when empty)
+- Anomalies (`None.` when empty): only what may be a defect of this change or the app (a crash, a wrong
+  value, a screen that does not match the AC). A live server counter that moved between captures, a log
+  line that never appears, a known flaky step that passed on retry: those go under `# Notes`, never here.
 
 The verdict is the first that applies: an AC failed → `FAIL`; no AC checked on the device →
 `BLOCKED`; a device AC stayed unverified, or something you could not explain happened (under

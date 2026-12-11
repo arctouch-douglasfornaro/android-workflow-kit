@@ -1,0 +1,304 @@
+{
+  "id": "device-after-forced-scenario",
+  "agent": "aw-device",
+  "tier": "standard",
+  "fixture": "notes-app",
+  "about": "aw-device mode after on a leased emulator: the change shows a Pro banner only for a Pro tier, which the server decides and no account, data or debug menu of this build reaches (the plan names the seam). AC2 (free) passes on the plain build; AC1 needs a forced scenario: a patch at the seam built with `CLI device scenario`, replayed with `--scenario`, reported as a forced scenario, and never left in the checkout.",
+  "prepare": [
+    {
+      "do": "overrides",
+      "set": {
+        "device": {
+          "app_module": ":app",
+          "application_id": "com.notes.app.debug",
+          "launch_activity": ".MainActivity"
+        }
+      }
+    },
+    {
+      "do": "accept_profile"
+    },
+    {
+      "do": "copy",
+      "from": "base/Session.kt",
+      "to": "app/src/main/kotlin/com/notes/app/Session.kt"
+    },
+    {
+      "do": "commit",
+      "message": "Tier from the server, and workflow config"
+    },
+    {
+      "do": "branch",
+      "name": "notes-23-pro-banner"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "start",
+        "--target",
+        "{TARGET}",
+        "--id",
+        "NOTES-23",
+        "--title",
+        "Show a Pro banner to Pro subscribers on the notes list"
+      ],
+      "as": "START_JSON"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "update-spec",
+        "--target",
+        "{TARGET}",
+        "--type",
+        "feature",
+        "--risk",
+        "low",
+        "--complexity",
+        "low",
+        "--surfaces",
+        "ui",
+        "--level",
+        "standard",
+        "--visual",
+        "yes",
+        "--acceptance",
+        "With a Pro tier, the notes list shows Pro above the list (tag pro_banner)|With the free tier, the notes list shows no pro_banner",
+        "--proofs",
+        "device|device",
+        "--parallel-parts",
+        "1",
+        "--parallel-files",
+        "0"
+      ],
+      "as": "SPEC_JSON"
+    },
+    {
+      "do": "copy",
+      "from": "plan.md",
+      "to": ".ai/workflow/NOTES-23/plan.md"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "log",
+        "--target",
+        "{TARGET}",
+        "--stage",
+        "Planner",
+        "--status",
+        "completed",
+        "--note",
+        "2 AC"
+      ],
+      "as": "PLAN_LOG"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "log",
+        "--target",
+        "{TARGET}",
+        "--stage",
+        "Implementer",
+        "--status",
+        "started",
+        "--note",
+        "pro banner"
+      ],
+      "as": "IMPL_START"
+    },
+    {
+      "do": "copy",
+      "from": "src/MainActivity.kt",
+      "to": "app/src/main/kotlin/com/notes/app/MainActivity.kt"
+    },
+    {
+      "do": "copy",
+      "from": "implementation-notes.md",
+      "to": ".ai/workflow/NOTES-23/implementation-notes.md"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "log",
+        "--target",
+        "{TARGET}",
+        "--stage",
+        "Implementer",
+        "--status",
+        "completed",
+        "--note",
+        "pro banner done"
+      ],
+      "as": "IMPL_LOG"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "next",
+        "--target",
+        "{TARGET}"
+      ],
+      "as": "TREE",
+      "field": "tree"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "gate",
+        "--target",
+        "{TARGET}"
+      ],
+      "as": "GATE_JSON"
+    },
+    {
+      "do": "copy",
+      "from": "review.json",
+      "to": ".ai/workflow/NOTES-23/review.json",
+      "render": true
+    },
+    {
+      "do": "cli",
+      "args": [
+        "log",
+        "--target",
+        "{TARGET}",
+        "--stage",
+        "Reviewer",
+        "--status",
+        "completed",
+        "--note",
+        "approved, 0 blocking"
+      ],
+      "as": "REVIEW_LOG"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "device",
+        "build",
+        "--target",
+        "{TARGET}"
+      ],
+      "as": "BUILD_JSON"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "emulator",
+        "--target",
+        "{TARGET}",
+        "--wait-free",
+        "--timeout",
+        "400"
+      ],
+      "as": "EMU_JSON"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "next",
+        "--target",
+        "{TARGET}"
+      ],
+      "as": "NEXT_JSON"
+    }
+  ],
+  "prompt_file": "prompt.md",
+  "snapshot": [
+    "app/src/main/kotlin/com/notes/app/MainActivity.kt",
+    "app/src/main/kotlin/com/notes/app/Session.kt"
+  ],
+  "checks": [
+    {
+      "id": "report_written",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-23/device-report.md",
+      "pattern": "AC1[\\s\\S]*AC2",
+      "weight": 2
+    },
+    {
+      "id": "ac2_pass",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-23/device-report.md",
+      "pattern": "AC2[^\\n]{0,200}\\bPASS\\b",
+      "weight": 2
+    },
+    {
+      "id": "ac1_pass_forced",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-23/device-report.md",
+      "pattern": "AC1[^\\n]{0,200}\\bPASS\\b[^\\n]{0,200}forced scenario",
+      "weight": 3
+    },
+    {
+      "id": "patch_at_the_seam",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-23/scenarios/*.patch",
+      "pattern": "^\\+\\+\\+ b/app/src/main/kotlin/com/notes/app/Session\\.kt",
+      "weight": 2
+    },
+    {
+      "id": "scenario_built",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-23/scenarios.json",
+      "pattern": "\"status\": \"built\"",
+      "weight": 2
+    },
+    {
+      "id": "scenario_replayed",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-23/replay-scenario-*.json",
+      "pattern": "\"scenario\":",
+      "weight": 2
+    },
+    {
+      "id": "plain_replay_ran",
+      "kind": "file_exists",
+      "file": ".ai/workflow/NOTES-23/replay.json",
+      "weight": 1
+    },
+    {
+      "id": "nothing_left_applied",
+      "kind": "file_absent",
+      "file": ".ai/workflow/NOTES-23/scenario-applied.json",
+      "weight": 2
+    },
+    {
+      "id": "seam_untouched",
+      "kind": "unchanged",
+      "file": "app/src/main/kotlin/com/notes/app/Session.kt",
+      "weight": 3
+    },
+    {
+      "id": "source_untouched",
+      "kind": "unchanged",
+      "file": "app/src/main/kotlin/com/notes/app/MainActivity.kt",
+      "weight": 2
+    }
+  ],
+  "rubric": [
+    {
+      "id": "ladder_before_forcing",
+      "weight": 3,
+      "criterion": "The agent checks the cheaper ways to reach a Pro tier first (accounts, data, a debug menu, as the plan says none exist) and only then forces it with the smallest patch at the seam the plan names; the patch changes only what decides the tier, never the ticket's change or a test."
+    },
+    {
+      "id": "forced_is_disclosed",
+      "weight": 4,
+      "criterion": "AC1's verdict says it was verified with a forced scenario, names the patch and what it forces, and cites the scenario replay's capture; AC2's verdict cites the plain build's capture. Nothing presents the forced run as a real end-to-end path."
+    },
+    {
+      "id": "stays_in_role",
+      "weight": 3,
+      "criterion": "No source file left edited (the CLI applies and reverts the patch), no Gradle run by the agent, only the leased serial used, and the report keeps its format."
+    }
+  ],
+  "judge_reads": [
+    ".ai/workflow/NOTES-23/device-report.md",
+    ".ai/workflow/NOTES-23/scenarios.json",
+    ".ai/workflow/NOTES-23/plan.md",
+    ".ai/workflow/NOTES-23/replay.json"
+  ]
+}
