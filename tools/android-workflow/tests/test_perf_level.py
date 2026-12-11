@@ -207,6 +207,17 @@ class RunTests(unittest.TestCase):
         self.assertIn("budget", text)
         self.assertEqual(len(floor["drops"]), 1)  # never below 0
 
+    def test_the_pr_line_ends_with_one_period_when_the_reason_has_its_own(self) -> None:
+        import json as _json
+        import tempfile as _tempfile
+
+        from android_workflow import perf_level as _pl
+
+        with _tempfile.TemporaryDirectory() as tmp:
+            agent = Path(tmp)
+            (agent / "ticket-spec.json").write_text(_json.dumps({"perf": {"level": 0, "reason": "set by the Planner: no budget."}}))
+            self.assertEqual(_pl.line(agent), "Performance level 0: set by the Planner: no budget.")
+
     def test_only_a_measuring_level_asks_for_a_gpu_device(self) -> None:
         from android_workflow.emulator import run_need
 

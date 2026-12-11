@@ -283,4 +283,5 @@ def line(agent_dir: Path) -> str | None:
     perf = current(agent_dir)
     if perf.get("level") is None or perf.get("legacy"):
         return None
-    return f"Performance level {perf['level']}: {perf.get('reason') or ''}."
+    reason = str(perf.get("reason") or "").strip().rstrip(".")
+    return f"Performance level {perf['level']}: {reason}."
