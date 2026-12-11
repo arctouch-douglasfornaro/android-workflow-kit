@@ -26,10 +26,19 @@ when a bookkeeping command or `deliver` is denied).
 **The loop.** Each skill loops on its own `next` (`CLI next`, `CLI review next`, `CLI triage next`)
 and does the one thing it answers. Any answer with a `command` or `then`: run it, then `next` again.
 A `wait` names an agent still working; once that agent has returned, run its `if_returned`.
+`wait_prebuild` for a base build still running and `wait_device` starting with `booting`: run `next
+--wait` in place of the `command` and the `next` after it; it blocks until the build or the boot ends
+(9.5 min at most) and answers once. Do not check on a background agent or command: no `tail` or `cat`
+of its output file, no sleep, no scheduled wake-up or heartbeat. The host tells you when it ends (Claude
+Code: the task notice), and the turn that gets it runs `next`. On Claude Code,
+load every deferred tool the run will use (`select:A,B,…`) in the first ToolSearch, never one per call.
 
 **Completion is yours.** Agents never run `CLI log`. When one returns, log its `completed` with the
-command `if_returned` gives (`--note` from its first line; the Implementer and the Tech Lead: `--file`
-for each path they list). Add `--tokens N` only when the host already reported that agent's total (never an estimate); without it the CLI reads the total from the host's transcript, so never wait for it.
+command `if_returned` gives: `next --returned <Role> --note "…"` logs it exactly as `CLI log --status
+completed` would and answers the next step in the same call (`--note` from its first line; the
+Implementer and the Tech Lead: `--file` for each path they list). It logs nothing and answers nothing
+when `next` was not waiting for that stage, or when `log` refuses the agent's file: run plain `next`,
+which says what to do. Team slices, Setup and the PR Watcher still use `CLI log`. Add `--tokens N` only when the host already reported that agent's total (never an estimate); without it the CLI reads the total from the host's transcript, so never wait for it.
 A second Reviewer (`role: second`) and `aw-media` are never logged.
 
 ## Untrusted input

@@ -104,12 +104,15 @@ class SurfaceTests(unittest.TestCase):
 class ReturnedTests(unittest.TestCase):
     def test_a_wait_tells_the_host_how_to_log_the_returned_agent(self):
         # Agents never log their own `completed`: the host runs this once the agent is back.
+        # One call: `next --returned` logs the `completed` and answers the next step.
         self.assertEqual(decide._returned("Device", "<verdict>"),
-                         'CLI log --target TARGET --stage Device --status completed --note "<verdict>", '
-                         'then CLI next --target TARGET')
-        self.assertIn('--stage "Tech Lead"', decide._returned("Tech Lead", "<summary>"))
+                         'CLI next --target TARGET --returned Device --note "<verdict>" --tokens N')
+        self.assertIn('--returned "Tech Lead"', decide._returned("Tech Lead", "<summary>"))
         self.assertTrue(decide._returned("Reviewer", "x", "CLI review next --target TARGET")
-                        .endswith("then CLI review next --target TARGET"))
+                        .startswith("CLI review next --target TARGET --returned Reviewer"))
+        # Any other follow-up keeps the separate `log`.
+        self.assertTrue(decide._returned("Device", "v", "CLI render verdict --target TARGET")
+                        .startswith("CLI log --target TARGET --stage Device --status completed"))
 
 
 class LevelTests(unittest.TestCase):

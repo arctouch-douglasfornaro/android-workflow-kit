@@ -232,7 +232,7 @@ class DecideDeviceTests(test_decide.RunTests):
             stuck = self.next()
         self.assertNotIn("if_returned", waiting)
         self.assertEqual(stuck["next"], "wait")
-        self.assertIn("--stage Implementer --status completed", stuck["if_returned"])
+        self.assertIn("--returned Implementer", stuck["if_returned"])
 
     def test_the_base_build_starts_only_for_a_change_with_something_to_see(self) -> None:
         with StateHome():

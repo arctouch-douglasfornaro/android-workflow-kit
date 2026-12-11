@@ -51,7 +51,7 @@ As in `orchestrator.md`; the CLI also redacts emails and tokens from what it kee
      (no tool, no access, 404) → `CLI triage ticket --target TARGET --source <id> --skip "<why>"`. The
      next `next` may return the tickets and threads those sources name (one level deep, `depth: 1`).
    - `prebuild` / `wait_prebuild`: run `command` (long timeout or in the background) and start `also`
-     in the background; then `next`.
+     in the background; then `next`. A `wait_prebuild` with no `also`: `next --wait` instead.
    - `wait_device`: run `command`, then `next`.
    - `spawn` `aw-device` mode `repro`: pass `serial`, `scaffold`, `budget_seconds`, `read`, `done`.
      It writes `RUN/repro-report.md` and the flows; then `next`.

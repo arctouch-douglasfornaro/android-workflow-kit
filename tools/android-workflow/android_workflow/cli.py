@@ -3459,6 +3459,29 @@ def review_tree_error(target: Path, agent_dir: Path, opened: bool) -> str | None
             "(`CLI delta --target TARGET`), then log `completed` again")
 
 
+def add_returned_args(parser: argparse.ArgumentParser, wait: bool = True) -> None:
+    """`--returned` and `--wait` of `next`, `review next` and `triage next` (decide.answer_after)."""
+    parser.add_argument("--returned", metavar="STAGE",
+                        help="next: the agent that just returned; logs its `completed` as `CLI log` would, then answers")
+    parser.add_argument("--note", default="", help="next --returned: the stage note")
+    parser.add_argument("--tokens", type=int, help="next --returned: tokens the agent reported")
+    parser.add_argument("--seconds", type=float, help="next --returned: stage wall time, when the host measured it")
+    parser.add_argument("--file", action="append", default=[], dest="files", help="next --returned: a file it changed")
+    if wait:
+        parser.add_argument("--wait", action="store_true",
+                            help="block while the answer is a base build or emulator boot still under way")
+        parser.add_argument("--timeout", type=float, default=540, help="seconds --wait waits (at most 570)")
+
+
+def returned_of(args: argparse.Namespace) -> dict[str, Any] | None:
+    if not getattr(args, "returned", None):
+        if getattr(args, "note", "") or getattr(args, "tokens", None) is not None or getattr(args, "files", None):
+            raise ValueError("--note, --tokens and --file go with --returned STAGE")
+        return None
+    return {"stage": args.returned, "note": args.note, "tokens": args.tokens, "seconds": args.seconds,
+            "files": args.files}
+
+
 def log_stage(*args: Any, **kwargs: Any) -> dict[str, Any]:
     target = args[0] if args else kwargs["target"]
     stage = args[1] if len(args) > 1 else kwargs["stage"]
@@ -4866,6 +4889,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     next_parser.add_argument("--no-watch", action="store_true")
     next_parser.add_argument("--dry-run", action="store_true", help="decide without recording or logging")
     next_parser.add_argument("--level", choices=LEVELS, help="express or standard, when `next` said choose_level")
+    add_returned_args(next_parser)
     delta_parser = subparsers.add_parser("delta", help="what changed since the last review (RUN/review-delta.diff)")
     delta_parser.add_argument("--target", required=True, type=Path)
     skills_parser = subparsers.add_parser("skills", help="pick the Android skills each agent reads (RUN/skills.json)")
@@ -4958,6 +4982,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     review_parser.add_argument("--mode", choices=("pr", "workflow"),
                                help="measure: pr (android-review, default) or workflow (aw-reviewer on our own PR); stats: only this mode")
     review_parser.add_argument("--repo", help="stats: only this repository (owner/name)")
+    add_returned_args(review_parser, wait=False)
     review_parser.add_argument("--since-days", type=float, dest="since_days", help="stats: only PRs measured in the last N days")
     triage_parser = subparsers.add_parser("triage", help="android-bug-triage: reproduce a bug, find its cause, draft the ticket")
     triage_parser.add_argument("triage_action", choices=("start", "next", "report", "approve", "posted",
@@ -4979,6 +5004,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     triage_parser.add_argument("--again", action="store_true", help="repro: reproduce again")
     triage_parser.add_argument("--accept-blocked", action="store_true", dest="accept_blocked",
                                help="repro: go on to the cause from the code alone")
+    add_returned_args(triage_parser)
     retro_parser = subparsers.add_parser("retro", help="what each run says about the workflow, kept on this machine: "
                                                        "capture, note, report, plan, guard")
     retro_parser.add_argument("retro_action", choices=("capture", "note", "report", "plan", "guard"))
@@ -5332,8 +5358,16 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
     if args.command == "next":
         from android_workflow.decide import next_action
 
-        return next_action(target, no_device=args.no_device, record=not args.dry_run, no_watch=args.no_watch,
-                           level=args.level), 0
+        from android_workflow.decide import answer_after
+
+        if args.dry_run and (args.returned or args.wait):
+            raise ValueError("--returned and --wait record; leave out --dry-run")
+        if args.dry_run:
+            return next_action(target, no_device=args.no_device, record=False, no_watch=args.no_watch,
+                               level=args.level), 0
+        return answer_after(target, lambda record: next_action(
+            target, no_device=args.no_device, record=record, no_watch=args.no_watch, level=args.level,
+        ), returned=returned_of(args), wait=args.timeout if args.wait else None), 0
     if args.command == "delta":
         return review_delta(target), 0
     if args.command == "skills":

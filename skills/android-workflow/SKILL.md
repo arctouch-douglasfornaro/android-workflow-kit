@@ -141,7 +141,7 @@ and every command is in `tools/android-workflow/README.md`.
 python3 ~/.ai/bin/feature_workspace.py --repo-root T --ticket ID --title "…" [--worktree]
 CLI setup    --target T [--source-repo MAIN]
 CLI start    --target T --id ID --title "…" [--type bug --reproduction "…"] [--level L] [--autonomy L]
-CLI next     --target T [--no-device] [--no-watch] [--level express|standard] [--dry-run]
+CLI next     --target T [--no-device] [--no-watch] [--level express|standard] [--dry-run] [--returned <Role> --note "…" [--file P]… [--tokens N]] [--wait]
 CLI resume   --target T --question-id Q --answer "…"
 CLI update-spec --target T [--surfaces ui] [--acceptance "a|b"] [--question "q1|q2"]
 CLI log      --target T --stage <Role> --status started|completed --note "…" [--slice S2] [--file P]… [--tokens N] [--wait-seconds S] [--no-code "why"]
@@ -231,7 +231,7 @@ CLI cleanup --target T [--all] [--pr N] [--base] [--dry-run]
      `--slice`), the Tech Lead for `Tech Lead`.
    - `wait`, `wait_prebuild`, `wait_device`: an agent, a build or a device is still busy; run
      `command` if given (long timeout or in the background), else wait for the agent's return, then
-     `next`. A `wait` with `if_returned`: when that agent already returned, run it (its `completed`
+     `next`. A base build still running or an emulator `booting`: `CLI next --wait` does both in one call. A `wait` with `if_returned`: when that agent already returned, run it (its `completed`
      was never logged, so `next` would wait forever). `log … --status completed` refuses a stage whose
      file (plan.md, implementation-notes.md, review.json, device-report.md, pr-description.md) is
      missing, empty, the stub or older than the round's `started`; `next` then answers `spawn` with

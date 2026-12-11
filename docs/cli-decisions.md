@@ -671,3 +671,21 @@ minutes, while a missed device check ships an unseen screen. Only the developer'
 `retro` counts unknown surfaces (`spec.invalid_surface`) and diff-added devices (`spec.device_from_diff`) so
 a Planner habit that keeps missing shows up in `retro report`.
 
+## The orchestrator logs a returned agent and asks for the next step in one call
+
+Each orchestrator turn re-reads the whole session (about 144k tokens on Opus). When an agent returned, the
+host spent two turns: `log --status completed`, then `next`. Over 35 days that was about 1,100 `log` and 1,000
+`next` turns. `next --returned ROLE` folds them into one: it calls the same `log_stage` with the same
+arguments, so the state, metrics and stage-log rows are those of `log` + `next`. It only accepts a stage that
+`next` itself logged `started` and that is still running (Planner, Implementer, Tech Lead, Reviewer, Device,
+Delivery); anything else is refused before writing, so a typo or a late duplicate never records a round
+`next` was not waiting for. A refusal of `log` itself (a missing or stale report) stops the call before
+`next` runs. `log` stays for Setup, the PR Watcher, team slices and any host that prefers two calls.
+
+`--wait` blocks only on waits the CLI can see end by itself: a base build already running and an emulator
+already booting for this run. An agent at work ends with the host's own notice (Claude Code wakes the
+session), so polling its output file only cost turns (about 770 in the same period); the skills now say
+never to. A wait that needs its `command` or `also` started (a build not started, every device busy, an
+emulator to start) returns at once, because blocking there would wait for something no one started. The
+poll decides without recording and records only the answer it returns, so `decisions.jsonl` gets one row per
+call, and the limit (570 s) stays under the 10-minute command limit of the hosts' shells.

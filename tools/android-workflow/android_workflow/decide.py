@@ -307,6 +307,10 @@ def _returned(stage: str, note: str, then: str = "CLI next --target TARGET") -> 
     """The host's step when the agent it waits for already returned: agents never log their own
     `completed`, and a stage never logged leaves `next` waiting forever."""
     shown = f'"{stage}"' if " " in stage else stage
+    command = then.split(" --target TARGET")[0]
+    if command in {"CLI next", "CLI review next", "CLI triage next"}:
+        # One call: `--returned` logs the `completed` as `CLI log` would and answers the next step.
+        return f'{then} --returned {shown} --note "{note}" --tokens N'
     return f'CLI log --target TARGET --stage {shown} --status completed --note "{note}", then {then}'
 
 
@@ -348,6 +352,66 @@ def next_action(target: Path, no_device: bool = False, record: bool = True, no_w
         settle_device(agent_dir, answer)
         _record(target, agent_dir, answer)
     return answer
+
+
+RETURNED_STAGES = frozenset({"T3", "T4", "T4L", "T6", "T7", "T8"})  # the agents `next` hands a stage to
+WAIT_LIMIT_SECONDS = 570.0  # under the 10-minute command limit of the hosts' shell tools
+WAIT_POLL_SECONDS = 5.0
+
+
+def log_returned(target: Path, stage: str, note: str = "", tokens: int | None = None, seconds: float | None = None,
+                 files: list[str] | None = None) -> dict[str, Any]:
+    """`next --returned STAGE`: log the `completed` of the agent that just returned, exactly as `CLI log`
+    would, so the host's next step comes in the same call. Only a stage `next` handed out and still
+    running: anything else is refused before it is logged, and a refusal of `log` itself (a missing or
+    stale file) stops here too, so `next` never answers past a stage that was not recorded."""
+    from android_workflow.cli import OPENING_STATUSES, load_state, log_stage, resolve_stage
+
+    stage_id, role = resolve_stage(stage)
+    if stage_id not in RETURNED_STAGES:
+        raise ValueError(f"--returned is for an agent `next` handed a stage to; log {role} with CLI log")
+    status = ((load_state(target).get("stages") or {}).get(stage_id) or {}).get("status")
+    if status not in OPENING_STATUSES:
+        raise ValueError(f"{role} is not running (its stage is {status or 'not started'}): `next` was not "
+                         "waiting for it, so nothing was logged")
+    result = log_stage(target, stage, "completed", note, "host", list(files or []), tokens, seconds)
+    logged: dict[str, Any] = {"stage": role, "status": "completed"}
+    if result.get("warnings"):
+        logged["warnings"] = result["warnings"]
+    return logged
+
+
+def watchable(answer: dict[str, Any]) -> bool:
+    """A wait the CLI can see end by itself: a base build already running, or an emulator already booting
+    for this run. An agent at work ends with the host's own notice, and a build or device that still has to
+    be started needs the answer's `command` (or its `also`): `--wait` returns those at once."""
+    why = str(answer.get("why") or "")
+    if answer.get("also"):
+        return False  # commands to start now (an emulator): the host runs them first
+    if answer.get("next") == "wait_prebuild":
+        return "still running" in why
+    return answer.get("next") == "wait_device" and why.startswith(BOOTING)
+
+
+def answer_after(target: Path, decide: Any, returned: dict[str, Any] | None = None,
+                 wait: float | None = None) -> dict[str, Any]:
+    """`next`, `review next` and `triage next` with `--returned` and `--wait`. `decide(record)` is the
+    workflow's own `next_action`; what it decides does not change, only how the return is logged and
+    where the wait happens. `wait`: while the answer is a wait the CLI can watch, look again every few
+    seconds without recording, until it changes or the time runs out; then answer once, recorded."""
+    logged = log_returned(target, **returned) if returned else None
+    if wait:
+        deadline = time.monotonic() + min(float(wait), WAIT_LIMIT_SECONDS)
+        started = time.monotonic()
+        while watchable(decide(False)) and time.monotonic() < deadline:
+            time.sleep(max(min(WAIT_POLL_SECONDS, deadline - time.monotonic()), 0))
+        answer = decide(True)
+        waited = round(time.monotonic() - started)
+        if waited >= WAIT_POLL_SECONDS:
+            answer["waited_seconds"] = waited
+    else:
+        answer = decide(True)
+    return {"returned": logged, **answer} if logged else answer
 
 
 DEVICE_STEPS = frozenset({"wait_device", "replay_before"})

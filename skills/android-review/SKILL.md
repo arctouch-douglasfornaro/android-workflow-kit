@@ -57,7 +57,7 @@ review text describes screens, never the user data on them.
 CLI review start  --target MAIN --pr N|BRANCH [--worktree PATH] [--no-media]  (worktree at the PR head, pr-context.json, media)
 CLI review status --target MAIN --pr N|BRANCH                            (were our comments addressed? no worktree)
 CLI setup         --target WT --source-repo MAIN                          (inherits the main checkout's profile)
-CLI review next   --target WT [--no-device]                               (the one thing to do now)
+CLI review next   --target WT [--no-device] [--returned <Role> --note "…" [--tokens N]] (the one thing to do now)
 CLI review ci     --target WT                                             (one read of the PR's checks, for the body)
 CLI review draft  --target WT                                             (RUN/review-draft.md + draft id)
 CLI review edit   --target WT [--drop C2]… [--set C3 "text"]… [--keep-open T1]… [--event COMMENT] [--body "…"]

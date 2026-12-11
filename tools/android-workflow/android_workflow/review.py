@@ -1319,7 +1319,7 @@ def _decide(target: Path, record: bool, no_device: bool) -> dict[str, Any]:
     if not spec:
         if planner in {"started", "running"}:
             return _answer("wait", "the Planner is writing the review spec", agent="aw-planner",
-                           if_returned="CLI log --target TARGET --stage Planner --status completed --note \"spec\"")
+                           if_returned=decide._returned("Planner", "spec", "CLI review next --target TARGET"))
         _log_started(target, "Planner", "review spec from the PR text", record)
         # A change to what the app runs will likely need both APKs: the builds take minutes, so they start
         # with the Planner, not after the Reviewer (a UI change surely; any app code too, since a device AC
@@ -3223,7 +3223,16 @@ def dispatch(target: Path, args: Any) -> tuple[dict[str, Any], int]:
         result = start(target, args.pr, worktree=args.worktree, download=not args.no_media)
         return result, 0 if result["status"] == "ready" else 1
     if action == "next":
-        return next_action(target, record=not args.dry_run, no_device=args.no_device), 0
+        from android_workflow.cli import returned_of
+        from android_workflow.decide import answer_after
+
+        returned = returned_of(args)
+        if args.dry_run and (returned or args.wait):
+            raise ValueError("--returned and --wait record; leave out --dry-run")
+        if args.dry_run:
+            return next_action(target, record=False, no_device=args.no_device), 0
+        return answer_after(target, lambda record: next_action(target, record=record, no_device=args.no_device),
+                            returned=returned, wait=args.timeout if args.wait else None), 0
     if action == "ci":
         return ci(target), 0
     if action == "draft":

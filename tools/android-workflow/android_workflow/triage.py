@@ -365,6 +365,12 @@ def next_action(target: Path, record: bool = True, no_device: bool = False) -> d
     return answer
 
 
+def _returned_hint(stage: str, note: str) -> str:
+    from android_workflow import decide
+
+    return decide._returned(stage, note, "CLI triage next --target TARGET")
+
+
 def _decide(target: Path, record: bool, no_device: bool) -> dict[str, Any]:
     from android_workflow.cli import load_state
 
@@ -429,7 +435,7 @@ def _decide(target: Path, record: bool, no_device: bool) -> dict[str, Any]:
         planner = _stage(target, "T3")
         if planner in {"started", "running"}:
             return _answer("wait", "the Planner is finding the cause and writing the plan", agent="aw-planner",
-                           if_returned='CLI log --target TARGET --stage Planner --status completed --note "cause"')
+                           if_returned=_returned_hint("Planner", "cause"))
         resume = planner == "completed" and bool(state.get("planner_spawned"))
         _log_started(target, "Planner", "cause and plan for the bug", record)
         if record:
@@ -889,7 +895,17 @@ def dispatch(target: Path, args: Any) -> tuple[dict[str, Any], int]:
         result = start(target, args.input or "", no_device=args.no_device)
         return result, 0
     if action == "next":
-        answer = next_action(target, record=not args.dry_run, no_device=args.no_device)
+        from android_workflow.cli import returned_of
+        from android_workflow.decide import answer_after
+
+        returned = returned_of(args)
+        if args.dry_run and (returned or args.wait):
+            raise ValueError("--returned and --wait record; leave out --dry-run")
+        if args.dry_run:
+            answer = next_action(target, record=False, no_device=args.no_device)
+        else:
+            answer = answer_after(target, lambda record: next_action(target, record=record, no_device=args.no_device),
+                                  returned=returned, wait=args.timeout if args.wait else None)
         if answer.get("next") == "done" and not args.dry_run:
             from android_workflow.retro import auto_capture
 
