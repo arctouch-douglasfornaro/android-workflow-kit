@@ -893,7 +893,10 @@ def dispatch(target: Path, args: Any) -> tuple[dict[str, Any], int]:
     action = args.triage_action
     if action == "start":
         result = start(target, args.input or "", no_device=args.no_device)
-        return result, 0
+        from android_workflow.conductor import offer
+
+        conductor = offer(target, "android-bug-triage") if isinstance(result, dict) else None
+        return ({**result, "conductor": conductor} if conductor else result), 0
     if action == "next":
         from android_workflow.cli import returned_of
         from android_workflow.decide import answer_after
@@ -905,7 +908,8 @@ def dispatch(target: Path, args: Any) -> tuple[dict[str, Any], int]:
             answer = next_action(target, record=False, no_device=args.no_device)
         else:
             answer = answer_after(target, lambda record: next_action(target, record=record, no_device=args.no_device),
-                                  returned=returned, wait=args.timeout if args.wait else None)
+                                  returned=returned, wait=args.timeout if args.wait else None,
+                                  conductor=args.conductor)
         if answer.get("next") == "done" and not args.dry_run:
             from android_workflow.retro import auto_capture
 

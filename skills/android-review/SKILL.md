@@ -81,6 +81,8 @@ CLI review finish --target MAIN --pr N                                   (merged
    Relay a `bootstrap` failure (submodule, `local.properties`) and stop until the developer answers.
    `not_open` / `dirty_worktree` → tell the developer and stop. First chat line: PR, `WT`, `RUN`, UI
    change yes/no, media found/downloaded.
+   With `conductor` in the answer (Claude Code), spawn it and relay as
+   `~/.ai/skills/android-workflow/conductor.md` says; it runs steps 2 and 3 for you.
 2. `CLI setup --target WT --source-repo MAIN`: spawn each `spawn` entry as in android-workflow (blocking
    ones before `review next`, `feature_map` in the background; the map lives in MAIN).
 3. Loop on `CLI review next --target WT` and do the one thing it returns:

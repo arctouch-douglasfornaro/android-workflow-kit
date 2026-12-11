@@ -43,6 +43,8 @@ As in `orchestrator.md`; the CLI also redacts emails and tokens from what it kee
    It lists every source the input names (links of any kind, ticket keys), keeps the stack trace and the
    words, and creates the run.
    First chat line: the id, the source, `RUN`, and `office_message` as is.
+   With `conductor` in the answer (Claude Code), spawn it and relay as
+   `~/.ai/skills/android-workflow/conductor.md` says; it runs step 2 for you.
 2. Loop on `CLI triage next --target TARGET` and do the one thing it returns:
    - `setup`: run `command`, then `next`.
    - `fetch_sources`: read each of `sources` with the tool its `how` names (Jira, Linear, Slack

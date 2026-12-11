@@ -689,3 +689,26 @@ never to. A wait that needs its `command` or `also` started (a build not started
 emulator to start) returns at once, because blocking there would wait for something no one started. The
 poll decides without recording and records only the answer it returns, so `decisions.jsonl` gets one row per
 call, and the limit (570 s) stays under the 10-minute command limit of the hosts' shells.
+
+## The loop can run in a cheaper subagent, the conductor
+
+The orchestrator (the developer's Opus session) was about half of the workflow's spend, and nearly all of it
+is the loop: `next`, spawn or wait, log, `next`. `next` already decides each step from the run's files, so
+the loop needs a careful executor, not the strongest model. Three ways were weighed (task spike, Dec 2026):
+
+- A subagent conductor in the developer's session (chosen). Claude Code lets a subagent spawn agents, see the
+  `aw-*` types, override a model (the strong tiers stay on Opus through each agent's definition) and get its
+  children's notices, so it can run the whole loop. It runs under the session's own permissions and hooks,
+  and the office still shows every agent because agents log through the CLI. It cannot ask the developer,
+  so every question, draft to show, refusal and the end come back to the session as a hand-back, and the
+  session resumes it with the answer word for word.
+- A headless `claude -p --model sonnet` process per run, as the evals do. It needs its own permission mode
+  outside the session (the evals bypass permissions, which a real repository must not), and each question
+  costs a relaunch. Kept in mind for a listener with no session.
+- Switching models mid-session: only the developer can do that (`/model`).
+
+The CLI enforces one driver per run: a conductor's `next` carries `--conductor ID` and claims the run, and
+a recorded `next` from the session or a second conductor is refused before anything is logged. A claim
+lapses after 3 hours without a call (longer than any agent round the conductor waits on) or with
+`conductor --release`, so a dead conductor never locks a run. It is opt-in (`orchestrator.model`, default
+`inherit`) until real runs show the cost drop without more questions or fix rounds.

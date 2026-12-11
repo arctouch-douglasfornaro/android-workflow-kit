@@ -3221,6 +3221,12 @@ def dispatch(target: Path, args: Any) -> tuple[dict[str, Any], int]:
     action = args.review_action
     if action == "start":
         result = start(target, args.pr, worktree=args.worktree, download=not args.no_media)
+        if result["status"] == "ready" and result.get("worktree_path"):
+            from android_workflow.conductor import offer
+
+            conductor = offer(Path(result["worktree_path"]), "android-review")
+            if conductor:
+                result = {**result, "conductor": conductor}
         return result, 0 if result["status"] == "ready" else 1
     if action == "next":
         from android_workflow.cli import returned_of
@@ -3232,7 +3238,8 @@ def dispatch(target: Path, args: Any) -> tuple[dict[str, Any], int]:
         if args.dry_run:
             return next_action(target, record=False, no_device=args.no_device), 0
         return answer_after(target, lambda record: next_action(target, record=record, no_device=args.no_device),
-                            returned=returned, wait=args.timeout if args.wait else None), 0
+                            returned=returned, wait=args.timeout if args.wait else None,
+                            conductor=args.conductor), 0
     if action == "ci":
         return ci(target), 0
     if action == "draft":

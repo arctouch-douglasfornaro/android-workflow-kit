@@ -188,6 +188,7 @@ CLI cleanup --target T [--all] [--pr N] [--base] [--dry-run]
 3. **Ticket:** `CLI start` (add `--type bug --reproduction "..."`, `--acceptance "a|b"`,
    `--surfaces` when known, and the developer's `--level` and `--no-device`). It writes `ticket-spec.json` (with the
    level the rules give) and `change-set-map.json` (the likely files).
+   With `conductor` in the answer (Claude Code), spawn it and relay as `conductor.md` says, instead of looping yourself.
 4. **From here on, `CLI next` decides.** Run `CLI next --target TARGET [--no-device] [--no-watch]`
    and do the one thing it returns, then run it again. It reads the run's files (state, verdicts,
    source fingerprints, round counts) and answers with `next` and a one-line `why`; the same files

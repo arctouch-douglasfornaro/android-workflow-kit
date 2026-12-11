@@ -50,7 +50,7 @@ flowchart TD
     style CHECKS fill:transparent,stroke:#f9a825,stroke-dasharray:4 3
 ```
 
-Every routing decision the run's files can answer (level rules, team or single, fix round or draft, device or skip, CI re-runs) is made by `android-workflow next` in code, not by the agent's reading of prose: see [`decide.py`](tools/android-workflow/android_workflow/decide.py). When an agent comes back, one call (`next --returned <Role>`) records its round and returns the next step, and `next --wait` waits inside the CLI for a base build or an emulator boot. Each orchestrator turn re-reads the whole session, so these save a turn every time.
+Every routing decision the run's files can answer (level rules, team or single, fix round or draft, device or skip, CI re-runs) is made by `android-workflow next` in code, not by the agent's reading of prose: see [`decide.py`](tools/android-workflow/android_workflow/decide.py). When an agent comes back, one call (`next --returned <Role>`) records its round and returns the next step, and `next --wait` waits inside the CLI for a base build or an emulator boot. Each orchestrator turn re-reads the whole session, so these save a turn every time. With `orchestrator.model: sonnet` in `.ai/android-workflow.json`, a Sonnet subagent runs that loop for the session (Claude Code), handing back every question and draft to show; the agents keep their own tiers.
 
 The workflow is described in one place: [`skills/android-workflow/SKILL.md`](skills/android-workflow/SKILL.md).
 The repository mirrors `~/.ai`, which is where every host reads it from.

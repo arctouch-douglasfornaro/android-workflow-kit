@@ -394,11 +394,16 @@ def watchable(answer: dict[str, Any]) -> bool:
 
 
 def answer_after(target: Path, decide: Any, returned: dict[str, Any] | None = None,
-                 wait: float | None = None) -> dict[str, Any]:
+                 wait: float | None = None, conductor: str | None = None) -> dict[str, Any]:
     """`next`, `review next` and `triage next` with `--returned` and `--wait`. `decide(record)` is the
     workflow's own `next_action`; what it decides does not change, only how the return is logged and
     where the wait happens. `wait`: while the answer is a wait the CLI can watch, look again every few
-    seconds without recording, until it changes or the time runs out; then answer once, recorded."""
+    seconds without recording, until it changes or the time runs out; then answer once, recorded.
+    `conductor`: the id of the conductor subagent driving this run (`conductor.py`); a run another one
+    drives is refused before anything is logged."""
+    from android_workflow import conductor as conductors
+
+    conductors.claim(target, conductor)
     logged = log_returned(target, **returned) if returned else None
     if wait:
         deadline = time.monotonic() + min(float(wait), WAIT_LIMIT_SECONDS)
@@ -411,6 +416,7 @@ def answer_after(target: Path, decide: Any, returned: dict[str, Any] | None = No
             answer["waited_seconds"] = waited
     else:
         answer = decide(True)
+    conductors.settle(target, conductor, answer)
     return {"returned": logged, **answer} if logged else answer
 
 

@@ -141,6 +141,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "rules": {"backfill_days": 90},
     # The office's sound and the macOS notification when a run waits for the developer.
     "office": {"alerts": {"sound": True, "notify": True}},
+    # The model of the subagent that runs the loop for the session (Claude Code); `inherit`: the session does.
+    "orchestrator": {"model": "inherit"},
 }
 
 
@@ -3467,6 +3469,8 @@ def add_returned_args(parser: argparse.ArgumentParser, wait: bool = True) -> Non
     parser.add_argument("--tokens", type=int, help="next --returned: tokens the agent reported")
     parser.add_argument("--seconds", type=float, help="next --returned: stage wall time, when the host measured it")
     parser.add_argument("--file", action="append", default=[], dest="files", help="next --returned: a file it changed")
+    parser.add_argument("--conductor", metavar="ID",
+                        help="next: the conductor subagent driving this run (`start` → conductor.id); claims the run")
     if wait:
         parser.add_argument("--wait", action="store_true",
                             help="block while the answer is a base build or emulator boot still under way")
@@ -4890,6 +4894,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     next_parser.add_argument("--dry-run", action="store_true", help="decide without recording or logging")
     next_parser.add_argument("--level", choices=LEVELS, help="express or standard, when `next` said choose_level")
     add_returned_args(next_parser)
+    conductor_parser = subparsers.add_parser("conductor", help="the conductor subagent that drives this run, if any")
+    conductor_parser.add_argument("--target", required=True, type=Path)
+    conductor_parser.add_argument("--release", action="store_true", help="end its claim: the session drives the run again")
     delta_parser = subparsers.add_parser("delta", help="what changed since the last review (RUN/review-delta.diff)")
     delta_parser.add_argument("--target", required=True, type=Path)
     skills_parser = subparsers.add_parser("skills", help="pick the Android skills each agent reads (RUN/skills.json)")
@@ -5109,7 +5116,17 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
         refresh_skills(target)  # which Android skills this ticket needs, from the ticket and its likely files
         if isinstance(result, dict) and not args.no_device:
             result = {**result, **_accounts_notice(target)}
+        if isinstance(result, dict):
+            from android_workflow.conductor import offer
+
+            conductor = offer(target, "android-workflow")
+            if conductor:
+                result = {**result, "conductor": conductor}
         return result, 0
+    if args.command == "conductor":
+        from android_workflow import conductor as conductors
+
+        return (conductors.release(target) if args.release else conductors.status(target)), 0
     if args.command == "resume":
         return resume(target, args.question_id, args.answer, correct=args.correct), 0
     if args.command == "log":
@@ -5367,7 +5384,7 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
                                level=args.level), 0
         return answer_after(target, lambda record: next_action(
             target, no_device=args.no_device, record=record, no_watch=args.no_watch, level=args.level,
-        ), returned=returned_of(args), wait=args.timeout if args.wait else None), 0
+        ), returned=returned_of(args), wait=args.timeout if args.wait else None, conductor=args.conductor), 0
     if args.command == "delta":
         return review_delta(target), 0
     if args.command == "skills":
