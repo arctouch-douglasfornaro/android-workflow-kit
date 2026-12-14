@@ -797,3 +797,6 @@ no code change could fix:
 - An account a capture needs (`account: free` in plan.md) had no credentials, found only when the Device
   logged in. The answer that spawns the Implementer now names those kinds (`accounts`) and notifies the
   developer once, so they fill the file while the code is written.
+- The autopilot asked next-work every 30 minutes for four hours and got the same tickets that were not the
+  developer's. An answer with nothing to start is reused until a ticket in progress ends or
+  `next_work_idle_minutes` (2 h), and next-work runs on Sonnet: it ranks a list, it writes no code.

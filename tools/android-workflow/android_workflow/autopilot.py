@@ -52,6 +52,8 @@ DEFAULTS: dict[str, Any] = {
     "watch_all_prs": True,        # every open PR of yours keeps a watch tab
     "poll_seconds": 120,          # seconds between passes
     "next_work_minutes": 30,      # a next-work answer is reused this long while slots stay free
+    "next_work_idle_minutes": 120,  # ... and this long when it had nothing to start and nothing finished since
+    "next_work_model": "sonnet",  # Claude Code: the headless next-work's model (`inherit`: the CLI's default)
     "next_work_timeout_minutes": 15,
     "next_work_allowed_tools": [],  # Claude Code: tools the headless next-work may use besides the defaults
     "max_new_per_day": 8,         # new tickets launched per day (0: no limit)
@@ -129,7 +131,7 @@ def settings(main: Path) -> dict[str, Any]:
         raw = {}
     config = {**DEFAULTS, **{key: value for key, value in raw.items() if key in DEFAULTS}}
     for key, low in (("max_in_progress", 0), ("max_reviews", 0), ("poll_seconds", 30), ("next_work_minutes", 5),
-                     ("next_work_timeout_minutes", 2), ("max_new_per_day", 0)):
+                     ("next_work_idle_minutes", 5), ("next_work_timeout_minutes", 2), ("max_new_per_day", 0)):
         try:
             config[key] = max(low, int(config[key]))
         except (TypeError, ValueError):
@@ -318,7 +320,9 @@ def next_work_command(agent: str, main: Path, prompt: str, config: dict[str, Any
         mcp = terminal_one_mcp_args(os.environ)
         tools = CLAUDE_TOOLS + (TERMINAL_ONE_READ_TOOLS if mcp else []) + [
             str(tool) for tool in config.get("next_work_allowed_tools") or []]
-        return ["claude", "-p", prompt, "--output-format", "json", "--permission-mode", "dontAsk",
+        chosen = str(config.get("next_work_model") or "inherit").strip()
+        model = [] if chosen.lower() == "inherit" else ["--model", chosen]
+        return ["claude", "-p", prompt, *model, "--output-format", "json", "--permission-mode", "dontAsk",
                 "--append-system-prompt", HEADLESS_NOTE, *mcp,
                 "--allowedTools", *tools, "--disallowedTools", "Edit", "Write", "NotebookEdit"]
     out = cache_dir(main) / NEXT_WORK_OUT
@@ -565,8 +569,12 @@ class Supervisor:
         if free <= 0 or self.next_work.busy():
             return report
         answer = self.next_work.answer()
-        stale = (not answer.get("at") or answer.get("consumed")
-                 or now - float(answer["at"]) > config["next_work_minutes"] * 60)
+        running = sorted(b["ticket"] for b in building)
+        # An answer with nothing to start stays until a ticket ends or `next_work_idle_minutes`: asking again
+        # every `next_work_minutes` returned the same tickets that are not the developer's all day.
+        idle = answer.get("idle") is True and answer.get("running") == running
+        window = config["next_work_idle_minutes" if idle else "next_work_minutes"]
+        stale = not answer.get("at") or answer.get("consumed") or now - float(answer["at"]) > window * 60
         if stale:
             if now - float(answer.get("error_at") or 0) > 300:  # a failed next-work is retried after 5 min
                 self.next_work.start(free, [b["ticket"] for b in building], config,
@@ -574,6 +582,8 @@ class Supervisor:
             return report
         chosen, left = eligible(self.main, answer, runs)
         report["left"] = left
+        if not chosen and not idle:
+            _write(self.next_work.cache, {**answer, "idle": True, "running": running})
         for item in chosen[:free]:
             result = work_inbox.launch(self.main, item["key"], item["title"], agent=self.agent, runs=runs)
             report["launched"].append({"ticket": item["key"], "status": result.get("status"),
