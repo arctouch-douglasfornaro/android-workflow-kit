@@ -146,6 +146,7 @@ Every key of `.ai/android-workflow.json` (all may be left out; Setup writes the 
 | `pr.assignees` | `["@me"]` when `pr.reviewers` is set, else `[]` | `deliver`, `pr`: assigned with the reviewers |
 | `pr.reviewers_count` | `0` (all) | `deliver`, `pr`: ask N of `pr.reviewers`, picked at random per PR (the same N for the same PR; reviewers already asked count) |
 | `next_work.slack_channels` | `[]` | `/next-work` (skill): Slack channels (names or ids) whose requests for Android work in the window are candidates even without a mention of the developer; a worktree uses the main checkout's |
+| `next_work.linear_epics` | `[]` | `/next-work` (skill): Linear epic keys whose sub-issues not started yet, assigned to the developer or to no one, rank first like continuations; an epic the Linear tool cannot read is one footer line; a worktree uses the main checkout's |
 | `rules.backfill_days` | `90` | `rules collect`: how many days of the team's PR comments the first collect reads; later collects start at the stored cursor |
 | `autopilot.agent` | `auto` | `autopilot start`: `claude` or `codex` for every launched session; `auto`: the agent that runs `start` |
 | `autopilot.max_in_progress` | `3` | tickets being built at once; a ticket stops counting when its PR opens |

@@ -54,6 +54,10 @@ connected here"), never a question or a token request.
 - Continuations (most of the next work lives here): the parents of the developer's recent tickets
   that are still open, and their sub-tickets not started yet, assigned to the developer or to no one.
 - Linear: issues assigned to the developer with status type unstarted or backlog.
+- Linear epics of the project: `next_work.linear_epics` in the same `android-workflow.json` as the Slack
+  channels below. For each key, read its sub-issues with status type unstarted or backlog, assigned to
+  the developer or to no one; they rank first, like continuations. An epic the Linear tool cannot read
+  is one footer line, never a question.
 - Jira: `assignee = currentUser() AND statusCategory = "To Do" ORDER BY updated DESC` (a sprint
   filter hides tickets of teams that plan outside sprints).
 - Slack: messages in the window that mention the developer in channels (no DMs) and ask for work.
