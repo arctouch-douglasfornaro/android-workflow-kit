@@ -314,6 +314,50 @@ def _returned(stage: str, note: str, then: str = "CLI next --target TARGET") -> 
     return f'CLI log --target TARGET --stage {shown} --status completed --note "{note}", then {then}'
 
 
+ACCOUNTS_NOTICE_FILE = "accounts-notice.json"
+
+
+def _plan_accounts_missing(target: Path, agent_dir: Path) -> dict[str, Any] | None:
+    """The account kinds plan.md's captures name (`account: free`) with no credentials on this machine, told
+    while the Implementer works: found only when the Device logs in, they stopped a run for half an hour.
+    The developer gets one macOS notification per set of kinds; the answer carries them on every call."""
+    from android_workflow import accounts
+    from android_workflow.flows import ACCOUNT_IN_PLAN
+
+    try:
+        named = {kind.lower() for kind in ACCOUNT_IN_PLAN.findall((agent_dir / "plan.md").read_text(encoding="utf-8"))}
+    except OSError:
+        return None
+    named.discard(accounts.NONE)
+    if not named:
+        return None
+    try:
+        from android_workflow.cli import cache_dir, read_json
+
+        config_path = cache_dir(target) / "project-config.json"
+        device = accounts.overlay(target, (read_json(config_path) if config_path.is_file() else {}).get("device") or {})
+        report = accounts.check(target, device)
+    except Exception:  # noqa: BLE001 - a notice, never a reason for `next` to fail
+        return None
+    kinds = sorted(kind for kind in named if kind in report.get("missing", []) or kind not in report.get("types", []))
+    if not kinds:
+        return None
+    keys = ", ".join(f"{accounts.key(kind, 'USER')}/_PASSWORD" for kind in kinds)
+    notice = {"kinds": kinds, "file": report.get("file"),
+              "tell": f"the device check logs in as {', '.join(kinds)}: fill in {keys} in {report.get('file')} "
+                      "now, while the Implementer works (`CLI accounts check --target TARGET` says when it is ready)"}
+    record = agent_dir / ACCOUNTS_NOTICE_FILE
+    if _read(record).get("kinds") != kinds:
+        from android_workflow.alerts import notify
+
+        notify(target, agent_dir.name, notice["tell"])
+        try:
+            record.write_text(json.dumps({"kinds": kinds, "at": round(time.time(), 3)}) + "\n", encoding="utf-8")
+        except OSError:
+            pass
+    return notice
+
+
 def _spawn(agent: str, why: str, **fields: Any) -> dict[str, Any]:
     return _answer("spawn", why, agent=agent, **fields)
 
@@ -594,9 +638,11 @@ def _decide(target: Path, agent_dir: Path, no_device: bool, no_watch: bool = Fal
             ids = [item.get("id") for item in team["slices"] if isinstance(item, dict)]
             return _spawn("aw-implementer", "the team plan is ready: one Implementer per slice, in the same turn",
                           stage="Implementer", slices=ids, level=level, note="build its slice")
+        missing = _plan_accounts_missing(target, agent_dir)
         return _spawn("aw-implementer", "write the change and the tests that prove it", stage="Implementer", level=level,
                       note="implement the change and its unit tests",
-                      also=_background(spec, no_device or rendered_only, implementer=True, target=target))
+                      also=_background(spec, no_device or rendered_only, implementer=True, target=target),
+                      **({"accounts": missing} if missing else {}))
     if errors:
         return _spawn("aw-implementer", "the Implementer reported done but " + "; ".join(errors), stage="Implementer",
                       level=level, note="finish the change")

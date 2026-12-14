@@ -794,3 +794,6 @@ no code change could fix:
   as every later Gradle run there does: the gate as a Gradle infrastructure retry, the base and device
   builds in `base._run`. Non-incremental KSP is slower per build, but only in a checkout that hit the
   fault.
+- An account a capture needs (`account: free` in plan.md) had no credentials, found only when the Device
+  logged in. The answer that spawns the Implementer now names those kinds (`accounts`) and notifies the
+  developer once, so they fill the file while the code is written.

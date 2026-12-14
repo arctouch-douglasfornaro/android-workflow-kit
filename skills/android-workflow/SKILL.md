@@ -214,6 +214,8 @@ CLI cleanup --target T [--all] [--pr N] [--base] [--dry-run]
      `also` lists commands to start in the same turn, in the background (the emulator, the base
      build, a second `next` that says whether to capture the device `before`). `slices` → one
      `aw-implementer` per slice in the same turn, each logged with `--stage Implementer --slice S<n>`.
+     `accounts` → tell the developer its `tell` in one line and go on (the CLI also notified them): the
+     plan's captures log in as an account with no credentials on this machine yet.
      `first` → run it before spawning. `replay`, `scaffold`, `done` and `serial` → pass them to `aw-device`
      (the serial is leased to this run while it is on the device; the next answer that needs no device
      gives it back, and `released_device` says so). `budget_seconds` → pass

@@ -91,6 +91,28 @@ class AccountFileTests(unittest.TestCase):
         self.assertEqual(accounts.credentials(self.root, teacher, "plus"), (USER, PASSWORD))
         self.assertNotIn(PASSWORD, json.dumps(again) + json.dumps(accounts.check(self.root, teacher)))
 
+    def test_the_plan_names_an_account_with_no_credentials_and_the_developer_hears_it_once(self) -> None:
+        from android_workflow import decide
+
+        cache = self.root / ".ai/workflow/_cache"
+        cache.mkdir(parents=True)
+        (cache / "project-config.json").write_text(json.dumps({"device": KINDS}))
+        path = Path(accounts.init(self.root, KINDS)["file"])
+        path.write_text(f"AW_ACCOUNT_PLUS_USER={USER}\nAW_ACCOUNT_PLUS_PASSWORD={PASSWORD}\n"
+                        "AW_ACCOUNT_FREE_USER=\nAW_ACCOUNT_FREE_PASSWORD=\n")
+        run = self.root / "run"
+        run.mkdir()
+        (run / "plan.md").write_text("1. As `plus`: Capture `list-noads`\n2. account: free. Capture `list-ad`\n")
+        with mock.patch("android_workflow.alerts.notify", return_value=True) as notify:
+            first = decide._plan_accounts_missing(self.root, run)
+            again = decide._plan_accounts_missing(self.root, run)
+        self.assertEqual(first["kinds"], ["free"])  # plus has its values
+        self.assertIn("AW_ACCOUNT_FREE_USER/_PASSWORD", first["tell"])
+        self.assertEqual(again, first)
+        self.assertEqual(notify.call_count, 1)
+        (run / "plan.md").write_text("Capture `list-noads` as account: plus\n")
+        self.assertIsNone(decide._plan_accounts_missing(self.root, run))
+
     def test_check_says_what_is_left_and_never_a_value(self) -> None:
         report = accounts.check(self.root, KINDS)
         self.assertEqual((report["status"], report["exists"]), ("incomplete", False))
