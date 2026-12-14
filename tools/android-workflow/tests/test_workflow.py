@@ -304,7 +304,11 @@ class HostDrivenTests(unittest.TestCase):
         efforts = {"strong": "high", "standard": "medium", "fast": "low"}
         codex_models = {"strong": "gpt-6.1-sol", "standard": "gpt-6.1-terra", "fast": "gpt-6-luna"}
         for host in (".claude", ".cursor", ".gemini"):
-            self.assertEqual({path.stem for path in (KIT_ROOT / host / "agents").glob("*.md")}, set(roles), host)
+            extra = {"aw-conductor"} if host == ".claude" else set()  # the conductor runs on Claude Code only
+            self.assertEqual({path.stem for path in (KIT_ROOT / host / "agents").glob("*.md")}, set(roles) | extra, host)
+        conductor = (KIT_ROOT / ".claude/agents/aw-conductor.md").read_text(encoding="utf-8")
+        self.assertIn("~/.ai/skills/android-workflow/conductor.md", conductor)
+        self.assertNotIn("Agent", conductor.split("tools:", 1)[1].splitlines()[0])  # it never spawns
         self.assertEqual({path.stem for path in (KIT_ROOT / ".codex/agents").glob("*.toml")}, set(roles))
         for name, meta in roles.items():
             source = f"~/.ai/skills/android-workflow/agents/{name}.md"

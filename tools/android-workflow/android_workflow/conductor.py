@@ -60,7 +60,7 @@ def offer(target: Path, skill: str) -> dict[str, Any] | None:
     if chosen == "inherit":
         return None
     run = run_dir(target)
-    return {"model": chosen, "agent": "general-purpose", "id": f"{run.name}-{int(time.time())}", "skill": skill,
+    return {"model": chosen, "agent": "aw-conductor", "id": f"{run.name}-{int(time.time())}", "skill": skill,
             "read": GUIDE, "how": f"spawn one `{chosen}` subagent with the prompt in {GUIDE} (*Spawning*), its `id` "
                                   "and TARGET; do not run `next` yourself while it drives the run; spawn the "
                                   "workflow agents its `SPAWN` hand-backs list, so each shows by its own name"}

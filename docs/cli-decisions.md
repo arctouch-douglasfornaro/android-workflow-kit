@@ -717,7 +717,8 @@ under it, so the developer saw a `general-purpose` line and had to open it to le
 the Device was at work. The conductor ends its turn with a `SPAWN` hand-back instead (agent, description,
 model, prompt, or the id to resume), the session starts those agents and forwards each one's end to it
 as `RETURNED`. Each spawn and each return costs the session one short turn; the loop itself stays on the
-cheaper model. It is opt-in (`orchestrator.model`, default
+cheaper model. The conductor itself spawns as `aw-conductor` (a Claude-only pointer to `conductor.md`, with
+no Agent tool), so its own line in the agent list names it too instead of `general-purpose`. It is opt-in (`orchestrator.model`, default
 `inherit`) until real runs show the cost drop without more questions or fix rounds.
 
 ## A session hands its own PR watch over only to a live tab, and otherwise keeps it

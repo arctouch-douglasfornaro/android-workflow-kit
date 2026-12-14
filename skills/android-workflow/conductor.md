@@ -7,7 +7,7 @@ into one subagent of a cheaper model. Then `start`, `review start` and `triage s
 
 ## Spawning (the developer's session)
 
-Spawn one subagent: `subagent_type: general-purpose`, `model:` the answer's `model`, in the background,
+Spawn one subagent: `subagent_type: aw-conductor` (the answer's `agent`), `model:` the answer's `model`, in the background,
 with this prompt (fill the four values in; `<request>` is the developer's invocation word for word, with
 every flag, such as `--no-device`, `--no-push`, `--level`: the conductor reads the flags there):
 
