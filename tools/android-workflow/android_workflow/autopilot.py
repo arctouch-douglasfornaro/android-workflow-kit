@@ -62,6 +62,10 @@ EARLY_EXIT_SECONDS = 600       # a ticket session gone this soon with no run cou
 FAILURES_TO_PAUSE = 3
 SKILLS = ("android-workflow", "android-review", "next-work")
 CLAUDE_TOOLS = ["Read", "Grep", "Glob", "Bash(gh *)", "Bash(git *)", "Bash(python3 ~/.ai/bin/android-workflow *)"]
+# Read tools of the Terminal One MCP (its board and Linear), handed to the headless run by terminal_one_mcp_args:
+# dontAsk denies every MCP tool that is not listed.
+TERMINAL_ONE_READ_TOOLS = ["mcp__terminal-one__list_tasks", "mcp__terminal-one__linear__list_issues",
+                           "mcp__terminal-one__linear__get_issue"]
 # Only plain commands match the allowed patterns above, so the headless session is told to send them plain.
 HEADLESS_NOTE = ("You run unattended: no one reads or answers you, and nothing may be written or posted. Run each "
                  "shell command alone, with no cd, export, pipes, ;, && or redirections: the working folder is "
@@ -297,12 +301,25 @@ def next_work_prompt(agent: str, main: Path, slots: int, running: list[str], con
     return words if agent == "claude" else f"Use the next-work skill: {words}"
 
 
+def terminal_one_mcp_args(env: Any) -> list[str]:
+    """Terminal One hands its MCP (Linear, …) only to the tabs it opens; give the headless run the same server."""
+    hook, token = env.get("TERMINAL_ONE_HOOK_URL") or "", env.get("TERMINAL_ONE_MCP_TOKEN") or ""
+    match = re.match(r"(https?://[^/]+)", hook)
+    if not (match and token):
+        return []
+    server = {"type": "http", "url": f"{match.group(1)}/mcp",
+              "headers": {"Authorization": "Bearer ${TERMINAL_ONE_MCP_TOKEN}"}}
+    return ["--mcp-config", json.dumps({"mcpServers": {"terminal-one": server}})]
+
+
 def next_work_command(agent: str, main: Path, prompt: str, config: dict[str, Any]) -> list[str]:
     """Read-only headless run of the next-work skill in `agent`; its last message is the JSON answer."""
     if agent == "claude":
-        tools = CLAUDE_TOOLS + [str(tool) for tool in config.get("next_work_allowed_tools") or []]
+        mcp = terminal_one_mcp_args(os.environ)
+        tools = CLAUDE_TOOLS + (TERMINAL_ONE_READ_TOOLS if mcp else []) + [
+            str(tool) for tool in config.get("next_work_allowed_tools") or []]
         return ["claude", "-p", prompt, "--output-format", "json", "--permission-mode", "dontAsk",
-                "--append-system-prompt", HEADLESS_NOTE,
+                "--append-system-prompt", HEADLESS_NOTE, *mcp,
                 "--allowedTools", *tools, "--disallowedTools", "Edit", "Write", "NotebookEdit"]
     out = cache_dir(main) / NEXT_WORK_OUT
     return ["codex", "exec", "-C", str(main), "--skip-git-repo-check", "-o", str(out), f"{prompt}\n\n{HEADLESS_NOTE}"]
