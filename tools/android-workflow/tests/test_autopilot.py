@@ -130,6 +130,10 @@ class WorkInboxTest(AppTest):
         self.assertIn("WORK-ABC-1.pid", text)
         self.assertIn("export ANDROID_WORKFLOW_HOST=codex", text)
 
+    def test_a_ticket_tab_is_named_after_the_workflow_and_its_ticket(self) -> None:
+        claude = work_inbox.launch(self.main, "ABC-1", "Add filter", agent="claude", dry_run=True)
+        self.assertIn("exec claude -n 'workflow ABC-1' ", Path(claude["script"]).read_text())
+
     def test_a_ticket_with_a_run_a_branch_or_an_earlier_launch_is_refused(self) -> None:
         self.add_run("ABC-2")
         self.assertIn("already has a run", work_inbox.refusal(self.main, "ABC-2"))

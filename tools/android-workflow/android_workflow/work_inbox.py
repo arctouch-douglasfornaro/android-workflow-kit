@@ -154,7 +154,7 @@ def launch(target: Path, ticket: str, title: str, agent: str | None = None, dry_
         return {"status": "refused", "ticket": key, "why": why}
     config = review_inbox.inbox_config(main, agent)
     prompt = review_inbox.agent_prompt(config, "work", ticket=key, title=f'"{name}"')
-    script = review_inbox.write_script(main, key, config, kind=KIND, name=f"work {key}", prompt=prompt)
+    script = review_inbox.write_script(main, key, config, kind=KIND, name=f"workflow {key}", prompt=prompt)
     command = review_inbox.open_command(script, config)
     if dry_run:
         return {"status": "dry_run", "ticket": key, "agent": config["agent"], "script": str(script),
