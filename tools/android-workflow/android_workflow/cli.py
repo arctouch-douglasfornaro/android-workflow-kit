@@ -2544,6 +2544,8 @@ GRADLE_INFRA_PATTERNS = (
     re.compile(r"Daemon will be stopped at the end of the build after running out of JVM memory", re.I),
     re.compile(r"Expiring Daemon because JVM heap space is exhausted", re.I),
     re.compile(r"OutOfMemoryError: (?:GC overhead limit exceeded|Metaspace)", re.I),
+    # KSP's stale incremental snapshots: the retry runs without incremental KSP (gradle_cache.KSP_OFF).
+    re.compile(r"Number of loaded files in snapshots differs", re.I),
 )
 
 
@@ -2621,6 +2623,9 @@ def run_gate_rounds(
             return steps, warnings, round(time.monotonic() - started, 3)
         infra = gradle_infra_failure(steps)
         if infra:
+            from android_workflow.gradle_cache import note_ksp_fault
+
+            note_ksp_fault(target, infra)
             append_stage_log(run_dir(target), "T5", "retry", "cli", f"Gradle infrastructure failure, retried once: {infra}")
             steps, warnings = gate_attempt(target, config, change_set, needs_device, 2, run_number, extras)
             infra = gradle_infra_failure(steps)

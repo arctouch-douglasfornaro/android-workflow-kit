@@ -228,7 +228,16 @@ def build(target: Path, command: str, config: dict[str, Any] | None = None, log:
 
 
 def _run(command: str, cwd: Path, log: Path | None, timeout: float) -> int:
-    handle = log.open("w", encoding="utf-8") if log else open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
+    code = _run_once(command, cwd, log, timeout, "w")
+    if code not in (0, 124, 127) and log is not None and log.is_file() \
+            and gradle_cache.note_ksp_fault(cwd, log.read_text(encoding="utf-8", errors="replace")):
+        # KSP's stale snapshots, not the code: once more without incremental KSP (gradle_cache.KSP_OFF).
+        code = _run_once(command, cwd, log, timeout, "a")
+    return code
+
+
+def _run_once(command: str, cwd: Path, log: Path | None, timeout: float, mode: str) -> int:
+    handle = log.open(mode, encoding="utf-8") if log else open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
     try:
         with handle:
             handle.write(f"$ {command}  (in {cwd})\n")

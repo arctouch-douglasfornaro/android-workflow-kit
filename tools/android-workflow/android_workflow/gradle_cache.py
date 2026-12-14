@@ -9,14 +9,23 @@ the main checkout. Gradle locks its cache across processes, so several builds ca
 outside the checkout (the default `~/.gradle/caches/build-cache-1`) is already shared and stays as is.
 
 `ANDROID_WORKFLOW_SHARED_BUILD_CACHE=0` turns it off.
+
+KSP's incremental snapshots can go stale when several checkouts build at once on the same
+`~/.gradle` ("Number of loaded files in snapshots differs"): no change in the code fixes it. The first
+build that fails that way marks its checkout (`_cache/ksp-non-incremental`), and from then on every
+Gradle run the workflow starts there adds `-Pksp.incremental=false`, so the build that failed is rerun
+once and passes without asking anyone.
 """
 
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 from pathlib import Path
 
+KSP_FAULT = re.compile(r"Number of loaded files in snapshots differs", re.I)
+KSP_OFF = "-Pksp.incremental=false"
 ENV = "ANDROID_WORKFLOW_SHARED_BUILD_CACHE"
 ROOT_ENV = "AW_SHARED_BUILD_CACHE_ROOT"
 GRADLE_EXECUTABLES = frozenset({"gradlew", "gradle", "gradlew.bat", "gradle.bat"})
@@ -82,10 +91,37 @@ def is_gradle(parts: list[str]) -> bool:
     return bool(parts) and Path(parts[0]).name in GRADLE_EXECUTABLES
 
 
+def ksp_marker(cwd: Path) -> Path:
+    from android_workflow.paths import cache_dir
+
+    return cache_dir(cwd) / "ksp-non-incremental"
+
+
+def note_ksp_fault(cwd: Path, text: str) -> bool:
+    """True when `text` (a build's output) shows KSP's stale-snapshot fault and this checkout was not
+    already building without incremental KSP: the caller reruns the build once, now with `KSP_OFF`."""
+    if not KSP_FAULT.search(text or ""):
+        return False
+    marker = ksp_marker(cwd)
+    if marker.exists():
+        return False
+    try:
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text("KSP snapshot fault: builds here run with -Pksp.incremental=false\n", encoding="utf-8")
+    except OSError:
+        return False
+    return True
+
+
 def wrap(parts: list[str], cwd: Path, env: dict[str, str] | None = None) -> tuple[list[str], dict[str, str] | None]:
     """`(command, env)` for a Gradle run in `cwd`: with the init script and the main checkout's root when
-    `cwd` is a worktree. Anything else comes back unchanged."""
-    if not enabled() or not is_gradle(parts):
+    `cwd` is a worktree, and `KSP_OFF` once the checkout hit KSP's snapshot fault. Anything else comes
+    back unchanged."""
+    if not is_gradle(parts):
+        return parts, env
+    if KSP_OFF not in parts and ksp_marker(cwd).exists():
+        parts = [*parts, KSP_OFF]
+    if not enabled():
         return parts, env
     main = main_checkout(cwd)
     if main is None:

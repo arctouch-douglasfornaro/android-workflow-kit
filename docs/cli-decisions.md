@@ -781,3 +781,16 @@ starts with the other agent is ignored for that agent for the same reason.
 Only tickets assigned to the developer start by themselves, and a ticket is launched once: it never
 starts again because a run, a branch or an earlier launch exists. Three failed launches in a row pause
 tickets, so a broken setup cannot open tab after tab.
+
+## Build faults that are not the change rerun on their own, and what the developer must do is said early
+
+A day of autopilot runs (Dec 2026) spent most of a ticket's five hours waiting on the developer for things
+no code change could fix:
+
+- KSP's incremental snapshots went stale while three checkouts built on the same `~/.gradle` ("Number of
+  loaded files in snapshots differs"). The gate escalated, the conductor handed back `BLOCKED`, and the
+  run waited two hours for a "yes" to rerun with `ksp.incremental=false`. Now the first build that fails
+  that way marks its checkout and reruns once with `-Pksp.incremental=false` (`gradle_cache.KSP_OFF`),
+  as every later Gradle run there does: the gate as a Gradle infrastructure retry, the base and device
+  builds in `base._run`. Non-incremental KSP is slower per build, but only in a checkout that hit the
+  fault.

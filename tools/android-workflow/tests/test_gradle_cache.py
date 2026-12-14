@@ -49,3 +49,46 @@ class SharedBuildCacheTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class KspSnapshotFaultTests(unittest.TestCase):
+    """A stale KSP snapshot fails the build with no fault in the code: the checkout is marked and the build
+    reruns once with `-Pksp.incremental=false`, the fix that worked by hand."""
+
+    FAULT = "> Number of loaded files in snapshots differs. Reported changed files: [/x/output.bin]\n"
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name).resolve()
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def test_only_the_fault_marks_the_checkout_and_only_once(self) -> None:
+        self.assertFalse(gradle_cache.note_ksp_fault(self.root, "e: Unresolved reference: foo\n"))
+        self.assertTrue(gradle_cache.note_ksp_fault(self.root, self.FAULT))
+        self.assertFalse(gradle_cache.note_ksp_fault(self.root, self.FAULT))  # already off: a real failure now
+        parts, _ = gradle_cache.wrap(["./gradlew", "assembleDebug"], self.root)
+        self.assertEqual(parts, ["./gradlew", "assembleDebug", gradle_cache.KSP_OFF])
+        self.assertEqual(gradle_cache.wrap(["adb", "install"], self.root)[0], ["adb", "install"])
+
+    def test_a_build_that_hits_the_fault_reruns_once_without_incremental_ksp(self) -> None:
+        from android_workflow import base
+
+        gradlew = self.root / "gradlew"
+        gradlew.write_text("#!/bin/sh\ncase \"$*\" in *ksp.incremental=false*) echo BUILD OK; exit 0;; esac\n"
+                           f"printf '{self.FAULT.strip()}\\n'; exit 1\n")
+        gradlew.chmod(0o755)
+        log = self.root / "build.log"
+        self.assertEqual(base._run("./gradlew assembleDebug", self.root, log, 30), 0)
+        text = log.read_text()
+        self.assertIn("snapshots differs", text)  # the first attempt stays in the log
+        self.assertIn("BUILD OK", text)
+
+    def test_the_gate_retries_the_fault_as_gradle_infrastructure(self) -> None:
+        from android_workflow import cli
+
+        log = self.root / "gate.log"
+        log.write_text("> Task :feature:kspDebugKotlin FAILED\n" + self.FAULT)
+        step = {"command": "./gradlew :feature:check", "exit_code": 1, "outcome": "failed", "log": str(log)}
+        self.assertIn("snapshots differs", cli.gradle_infra_failure([step]) or "")
