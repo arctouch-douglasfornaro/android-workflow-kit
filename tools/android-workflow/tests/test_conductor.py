@@ -97,6 +97,21 @@ class ConductorTests(unittest.TestCase):
             answer_after(one.root, lambda record: {"next": "wait", "why": "x"}, conductor="c1")
             self.assertTrue((one.rundir / conductor.CLAIM_FILE).exists())
 
+    def test_a_hand_back_notifies_and_shows_the_run_waiting_until_the_conductor_runs_again(self) -> None:
+        from android_workflow import alerts
+
+        with Run() as one:
+            run("next", "--target", one.target, "--conductor", "c1")
+            with mock.patch("android_workflow.alerts.notify", return_value=True) as notify:
+                code, answer, _ = run("conductor", "--target", one.target, "--handback", "BLOCKED",
+                                      "--why", "the gate fails on\n a Gradle cache fault")
+            self.assertEqual((code, answer["notified"]), (0, True))
+            self.assertIn("BLOCKED: the gate fails on a Gradle cache fault", notify.call_args[0][2])
+            waiting = alerts.needs_you(one.rundir, {"status": "running"})
+            self.assertEqual(waiting["why"], "BLOCKED: the gate fails on a Gradle cache fault")
+            run("next", "--target", one.target, "--conductor", "c1")  # resumed with the answer
+            self.assertFalse((one.rundir / conductor.HANDBACK_FILE).exists())
+
 
 if __name__ == "__main__":
     unittest.main()

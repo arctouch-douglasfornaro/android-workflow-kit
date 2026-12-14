@@ -4916,6 +4916,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     conductor_parser = subparsers.add_parser("conductor", help="the conductor subagent that drives this run, if any")
     conductor_parser.add_argument("--target", required=True, type=Path)
     conductor_parser.add_argument("--release", action="store_true", help="end its claim: the session drives the run again")
+    conductor_parser.add_argument("--handback", choices=("ASK", "SHOW", "BLOCKED"),
+                                  help="the conductor stops for the developer: notify them and show it in the office")
+    conductor_parser.add_argument("--why", default="", help="--handback: one line, the question or the blocker")
     delta_parser = subparsers.add_parser("delta", help="what changed since the last review (RUN/review-delta.diff)")
     delta_parser.add_argument("--target", required=True, type=Path)
     skills_parser = subparsers.add_parser("skills", help="pick the Android skills each agent reads (RUN/skills.json)")
@@ -5171,6 +5174,8 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
     if args.command == "conductor":
         from android_workflow import conductor as conductors
 
+        if args.handback:
+            return conductors.hand_back(target, args.handback, args.why), 0
         return (conductors.release(target) if args.release else conductors.status(target)), 0
     if args.command == "resume":
         return resume(target, args.question_id, args.answer, correct=args.correct), 0

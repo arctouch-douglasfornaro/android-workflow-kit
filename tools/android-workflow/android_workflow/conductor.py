@@ -23,6 +23,7 @@ from android_workflow.paths import run_dir
 
 MODELS = frozenset({"inherit", "sonnet", "opus", "haiku"})
 CLAIM_FILE = "conductor.json"
+HANDBACK_FILE = "conductor-handback.json"  # the conductor waits on the developer: `alerts.needs_you` reads it
 CLAIM_SECONDS = 3 * 3600  # longer than any agent round (a Device round with its budget) the conductor waits on
 ENDING = frozenset({"done", "watch", "closed"})
 GUIDE = "~/.ai/skills/android-workflow/conductor.md"
@@ -61,7 +62,8 @@ def offer(target: Path, skill: str) -> dict[str, Any] | None:
     run = run_dir(target)
     return {"model": chosen, "agent": "general-purpose", "id": f"{run.name}-{int(time.time())}", "skill": skill,
             "read": GUIDE, "how": f"spawn one `{chosen}` subagent with the prompt in {GUIDE} (*Spawning*), its `id` "
-                                  "and TARGET; do not run `next` yourself while it drives the run"}
+                                  "and TARGET; do not run `next` yourself while it drives the run; spawn the "
+                                  "workflow agents its `SPAWN` hand-backs list, so each shows by its own name"}
 
 
 def claim(target: Path, conductor: str | None, answer_next: str | None = None) -> None:
@@ -81,6 +83,7 @@ def claim(target: Path, conductor: str | None, answer_next: str | None = None) -
     if conductor:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({"id": conductor, "at": round(now, 3)}) + "\n", encoding="utf-8")
+        (path.parent / HANDBACK_FILE).unlink(missing_ok=True)  # it runs again: the developer answered
 
 
 def settle(target: Path, conductor: str | None, answer: dict[str, Any]) -> None:
@@ -88,6 +91,20 @@ def settle(target: Path, conductor: str | None, answer: dict[str, Any]) -> None:
     if conductor and answer.get("next") in ENDING:
         with contextlib.suppress(FileNotFoundError):
             release(target)
+
+
+def hand_back(target: Path, word: str, why: str) -> dict[str, Any]:
+    """The conductor stops for the developer (`ASK`, `SHOW`, `BLOCKED`): one macOS notification, and the
+    office and `autopilot status` show the run waiting until the conductor's next recorded `next`. A
+    conductor that only wrote its hand-back left a blocker unseen for two hours in a background tab."""
+    from android_workflow.alerts import notify
+
+    run = run_dir(target)
+    line = " ".join((why or "").split())[:300] or {"ASK": "a question", "SHOW": "a draft to read",
+                                                    "BLOCKED": "the run is blocked"}[word]
+    (run / HANDBACK_FILE).write_text(json.dumps({"word": word, "why": line, "at": round(time.time(), 3)}) + "\n",
+                                     encoding="utf-8")
+    return {"status": "recorded", "word": word, "notified": notify(target, run.name, f"{word}: {line}")}
 
 
 def release(target: Path) -> dict[str, Any]:

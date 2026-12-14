@@ -28,6 +28,14 @@ def settings(target: Path | None) -> dict[str, bool]:
     return {"sound": alerts.get("sound") is not False, "notify": alerts.get("notify") is not False}
 
 
+def _read_json(path: Path) -> dict[str, Any]:
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
 def _last_decision(run: Path) -> dict[str, Any] | None:
     last: dict[str, Any] | None = None
     for name in DECISION_FILES:
@@ -51,6 +59,9 @@ def needs_you(run: Path, state: dict[str, Any]) -> dict[str, Any] | None:
     status = str(state.get("status") or "")
     if status in DONE:
         return None
+    handback = _read_json(run / "conductor-handback.json")
+    if handback.get("why"):
+        return {"why": f"{handback.get('word') or 'ASK'}: {handback['why']}", "since": handback.get("at")}
     question = state.get("pending_question") or {}
     if question.get("question"):
         return {"why": str(question["question"]), "since": state.get("updated_at")}

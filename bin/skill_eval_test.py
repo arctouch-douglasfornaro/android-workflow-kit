@@ -231,6 +231,16 @@ class SkillEvalTests(unittest.TestCase):
         run = skill_eval.load_run(prepared["id"])
         self.assertEqual((run["host"], run["runner"], run["agent_usage"]["output_tokens"]), ("claude", "headless", 15))
 
+    def test_an_open_question_is_seen_in_the_run_even_when_the_reply_words_it_otherwise(self):
+        workdir = Path(self.tmp.name) / "ws"
+        spec = workdir / ".ai/workflow/N-1/ticket-spec.json"
+        spec.parent.mkdir(parents=True)
+        spec.write_text(json.dumps({"business_questions": [{"id": "q1", "question": "Add a sample note?"}]}))
+        self.assertTrue(skill_eval.asks("The Planner needs one answer from you before code starts", workdir))
+        spec.write_text(json.dumps({"business_questions": [{"id": "q1", "answer": "no"}]}))
+        self.assertFalse(skill_eval.asks("Done: PR body written", workdir))
+        self.assertTrue(skill_eval.asks("STATUS: NEEDS_INPUT", workdir))
+
     def test_run_goes_from_prepare_to_record_and_one_failure_does_not_stop_the_batch(self):
         def fake_agent(run_id, host="claude", model=None, effort=None):
             run = skill_eval.load_run(run_id)

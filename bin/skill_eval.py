@@ -596,7 +596,7 @@ def run_agent(run_id: str, host: str = "codex", model: str | None = None, effort
     returned = Path(run["return_file"])
     reply = returned.read_text(encoding="utf-8") if returned.is_file() else ""
     session = re.search(r"session id: ([0-9a-f-]{36})", done.stderr or "")
-    if answers and "NEEDS_INPUT" in reply[:200] and session:
+    if answers and asks(reply, Path(run["workdir"])) and session:
         # eval-playbook step 3: a question gets the case's answer once, as a developer would give it.
         answered = answer_questions(Path(run["workdir"]), str(answers))
         run["answered"] = answered
@@ -655,7 +655,7 @@ def _run_claude_agent(run_id: str, model: str | None = None, effort: str | None 
     answer = claude(base + ["--", run["prompt"]])
     reply = str(answer.get("result") or "")
     answers = (cases().get(run["case"]) or {}).get("answers")
-    if answers and "NEEDS_INPUT" in reply[:200] and answer.get("session_id"):
+    if answers and asks(reply, Path(run["workdir"])) and answer.get("session_id"):
         # eval-playbook step 3: a question gets the case's answer once, as a developer would give it.
         run["answered"] = answer_questions(Path(run["workdir"]), str(answers))
         answer = claude(base + ["--resume", str(answer["session_id"]), "--",
@@ -669,6 +669,16 @@ def _run_claude_agent(run_id: str, model: str | None = None, effort: str | None 
         raise ValueError(f"claude ended with no final message ({answer.get('subtype')}); see {log}")
     return {"id": run_id, "host": "claude", "model": model, "seconds": run["agent_seconds"],
             "cost_usd": round(usage.get("cost_usd", 0), 2), "return_file": run["return_file"]}
+
+
+def asks(reply: str, workdir: Path) -> bool:
+    """The agent stopped on a business question: it says NEEDS_INPUT, or the run has one open (a session
+    relaying a conductor's `ASK` words the question its own way)."""
+    if "NEEDS_INPUT" in reply[:200]:
+        return True
+    return any(question.get("answer") is None
+               for spec_path in workdir.glob(".ai/workflow/*/ticket-spec.json")
+               for question in read_json(spec_path).get("business_questions") or [])
 
 
 def answer_questions(workdir: Path, answer: str) -> list[str]:

@@ -710,7 +710,14 @@ the loop needs a careful executor, not the strongest model. Three ways were weig
 The CLI enforces one driver per run: a conductor's `next` carries `--conductor ID` and claims the run, and
 a recorded `next` from the session or a second conductor is refused before anything is logged. A claim
 lapses after 3 hours without a call (longer than any agent round the conductor waits on) or with
-`conductor --release`, so a dead conductor never locks a run. It is opt-in (`orchestrator.model`, default
+`conductor --release`, so a dead conductor never locks a run.
+
+The conductor does not spawn the workflow agents itself. Claude Code lists a subagent's own agents nested
+under it, so the developer saw a `general-purpose` line and had to open it to learn whether the Planner or
+the Device was at work. The conductor ends its turn with a `SPAWN` hand-back instead (agent, description,
+model, prompt, or the id to resume), the session starts those agents and forwards each one's end to it
+as `RETURNED`. Each spawn and each return costs the session one short turn; the loop itself stays on the
+cheaper model. It is opt-in (`orchestrator.model`, default
 `inherit`) until real runs show the cost drop without more questions or fix rounds.
 
 ## A session hands its own PR watch over only to a live tab, and otherwise keeps it
@@ -797,6 +804,8 @@ no code change could fix:
 - An account a capture needs (`account: free` in plan.md) had no credentials, found only when the Device
   logged in. The answer that spawns the Implementer now names those kinds (`accounts`) and notifies the
   developer once, so they fill the file while the code is written.
+- A conductor's hand-back was only text in a background tab. `conductor --handback` notifies and marks
+  the run as waiting, as a CLI `ask_user` already did.
 - The autopilot asked next-work every 30 minutes for four hours and got the same tickets that were not the
   developer's. An answer with nothing to start is reused until a ticket in progress ends or
   `next_work_idle_minutes` (2 h), and next-work runs on Sonnet: it ranks a list, it writes no code.
