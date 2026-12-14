@@ -291,24 +291,6 @@ class TicketSlotsTest(AppTest):
         self.assertEqual(self.launches, [])
         self.assertEqual(len(self.started), 1)
 
-    def test_an_answer_with_nothing_to_start_waits_until_a_ticket_ends(self) -> None:
-        self.building = [{"ticket": "R-1"}]
-        autopilot._write(self.supervisor.next_work.cache, {"tickets": [{"key": "A-1", "assigned": False}],
-                                                           "at": time.time() - 31 * 60})
-        self.tick()  # stale by next_work_minutes: asked again
-        self.assertEqual(len(self.started), 1)
-        autopilot._write(self.supervisor.next_work.cache, {"tickets": [{"key": "A-1", "assigned": False}],
-                                                           "at": time.time()})
-        self.tick()  # nothing to start: marked idle with the tickets in progress
-        self.assertTrue(self.supervisor.next_work.answer()["idle"])
-        autopilot._write(self.supervisor.next_work.cache, {**self.supervisor.next_work.answer(),
-                                                           "at": time.time() - 31 * 60})
-        self.tick()  # 31 min later, nothing ended: not asked again
-        self.assertEqual(len(self.started), 1)
-        self.building = []
-        self.tick()  # R-1 ended: a slot opened, asked again
-        self.assertEqual(len(self.started), 2)
-
     def test_a_failed_next_work_is_retried_after_five_minutes(self) -> None:
         autopilot._write(self.supervisor.next_work.cache, {"error": "x", "error_at": time.time()})
         self.tick()
