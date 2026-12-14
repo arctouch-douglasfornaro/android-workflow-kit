@@ -51,7 +51,7 @@ DEFAULTS: dict[str, Any] = {
     "max_reviews": 2,             # review sessions still reviewing at once
     "watch_all_prs": True,        # every open PR of yours keeps a watch tab
     "poll_seconds": 120,          # seconds between passes
-    "next_work_minutes": 30,      # a next-work answer is reused this long while slots stay free
+    "next_work_minutes": 15,      # a next-work answer is reused this long while slots stay free
     "next_work_model": "sonnet",  # Claude Code: the headless next-work's model (`inherit`: the CLI's default)
     "next_work_timeout_minutes": 15,
     "next_work_allowed_tools": [],  # Claude Code: tools the headless next-work may use besides the defaults

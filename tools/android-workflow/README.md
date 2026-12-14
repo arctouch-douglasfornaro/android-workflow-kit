@@ -153,7 +153,7 @@ Every key of `.ai/android-workflow.json` (all may be left out; Setup writes the 
 | `autopilot.max_reviews` | `2` | review sessions still reviewing at once (replaces `review.inbox.max_parallel` for the autopilot) |
 | `autopilot.watch_all_prs` | `true` | every open PR of yours keeps a watch tab |
 | `autopilot.poll_seconds` | `120` | seconds between the supervisor's passes (at least 30) |
-| `autopilot.next_work_minutes` | `30` | how long a next-work answer is reused while slots stay free |
+| `autopilot.next_work_minutes` | `15` | how long a next-work answer is reused while slots stay free: next-work asks again this often (5 at least) |
 | `autopilot.next_work_model` | `sonnet` | Claude Code: the model of the headless next-work (`inherit`: the CLI's default) |
 | `autopilot.next_work_timeout_minutes` | `15` | a headless next-work running longer is stopped and retried 5 min later |
 | `autopilot.next_work_allowed_tools` | `[]` | Claude Code: tools the headless next-work may use besides Read, Grep, Glob, `gh`, `git` and this CLI (e.g. a tracker's read tools); tools your settings already allow work too |

@@ -56,7 +56,7 @@ supervisor. None of them closes a tab: running sessions finish on their own.
 `max_in_progress` (3): tickets being built at once; a ticket stops counting when its PR opens, so PRs
 waiting for review never block the next ticket. `max_reviews` (2): review sessions still reviewing.
 `watch_all_prs` (true): every open PR of the developer keeps a watch tab. `max_new_per_day` (8),
-`poll_seconds` (120), `next_work_minutes` (30), `agent` (`auto`). Change one only when the developer asks:
+`poll_seconds` (120), `next_work_minutes` (15), `agent` (`auto`). Change one only when the developer asks:
 edit that key in the app's `.ai/android-workflow.json` and say so (the supervisor rereads it every pass).
 
 ## What it never does

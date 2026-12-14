@@ -806,6 +806,6 @@ no code change could fix:
   developer once, so they fill the file while the code is written.
 - A conductor's hand-back was only text in a background tab. `conductor --handback` notifies and marks
   the run as waiting, as a CLI `ask_user` already did.
-- The autopilot asks next-work every 30 minutes while a slot is free, even when the last answer had
-  nothing it could start: a ticket assigned since then is picked up within the half hour. It runs on
+- The autopilot asks next-work every `next_work_minutes` (15) while a slot is free, even when the last answer had
+  nothing it could start: a ticket assigned since then is picked up within that time. It runs on
   Sonnet: it ranks a list, it writes no code, and each of those asks costs about half.

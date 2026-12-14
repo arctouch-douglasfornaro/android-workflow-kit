@@ -444,7 +444,8 @@ chat closes and, every two minutes:
 - opens a PR Watcher tab for each of your open PRs that has none (watches take no slot);
 - opens a review tab for each PR that asks for your review, at most `autopilot.max_reviews` (2) at once;
 - while fewer than `autopilot.max_in_progress` (3) tickets are being built, asks `/next-work` (headless)
-  which tickets can start beside them and opens `/android-workflow <ID> "<title>" --worktree` for each.
+  which tickets can start beside them (again every `autopilot.next_work_minutes`, 15, while a slot is free)
+  and opens `/android-workflow <ID> "<title>" --worktree` for each.
   A ticket stops counting when its PR opens, so PRs waiting for review never hold up the next ticket.
 
 Every tab runs the agent that started the autopilot: start it in Codex and the reviews, watches and
