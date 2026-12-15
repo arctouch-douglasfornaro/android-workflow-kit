@@ -324,7 +324,9 @@ class HostDrivenTests(unittest.TestCase):
             codex = load_toml((KIT_ROOT / ".codex/agents" / f"{name}.toml").read_text(encoding="utf-8"))
             self.assertEqual((codex["name"], codex["description"]), (name, meta["description"]))
             self.assertEqual(codex["model_reasoning_effort"], efforts[meta["tier"]])
-            self.assertEqual(codex["model"], codex_models[meta["tier"]], name)
+            # The Reviewer runs on the newest Sol, the model the panel's second Reviewer uses on Codex too.
+            expected = "gpt-6.2-sol" if name == "aw-reviewer" else codex_models[meta["tier"]]
+            self.assertEqual(codex["model"], expected, name)
             self.assertIn(source, codex["developer_instructions"])
         for host in (".claude", ".codex", ".cursor", ".gemini", ".agents"):
             for skill in ("android-workflow", "android-review", "device-driving"):
