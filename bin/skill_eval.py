@@ -922,6 +922,7 @@ def main(argv: list[str] | None = None) -> int:
     os.environ.setdefault("ANDROID_WORKFLOW_NO_NOTIFY", "1")  # an eval's questions never reach the Mac's notifications
     # The fixtures' review findings stay out of the developer's rule-mining store (`rules collect`).
     os.environ.setdefault("AW_RULES_DIR", str(state_home() / "evals" / "review-rules"))
+    os.environ.setdefault("AW_RETRO_DIR", str(state_home() / "evals" / "retro"))  # an eval's gripes never reach the real retro
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("list")

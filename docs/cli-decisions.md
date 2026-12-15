@@ -883,3 +883,15 @@ runtime theme change, a window size, offline, the event payload) the Device did 
   capture says why (a hand-driven check has no flows to replay; a change with nothing on screen needs
   no base).
 
+
+## Agents keep their own gripes, and the CLI counts what their transcript shows
+
+Retro notes were written by the orchestrator at the end of a run, second hand and capped at 5: the
+agent that lost the turns never said why. `retro gripe` lets each agent say it while it still has the
+context (what it was doing, what got in the way, what would have helped, the turns it cost), scrubbed
+like a note. `retro digest` gives the agent a mirror of its own round from the host transcript, so a
+gripe rests on what happened (four failed runs of one command, a file read five times) and not on
+memory. Only the counts reach the record: commands, paths and errors stay in the agent's context. The
+CLI digests again at a round's `completed`, keyed by the round's start, so an agent that skips the step
+still leaves its counts and one that runs it is not counted twice. Thresholds (`friction.THRESHOLDS`)
+keep a single slip out of the report.

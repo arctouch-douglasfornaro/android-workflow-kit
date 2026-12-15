@@ -72,4 +72,7 @@ When something in the kit got in the way (an agent's return or the developer say
 unclear, missing or wrong, a tool was missing, a route was wrong, the developer corrected the run),
 run `CLI retro note --target T --stage <role> --cause <cause> --text "<about the workflow, never the
 app>"` before the summary; at most 5 per run (stages and causes:
-`skills/android-workflow-improve/SKILL.md` → Notes during a run).
+`skills/android-workflow-improve/SKILL.md` → Notes during a run). The agents keep their own gripes
+(`CLI retro gripe`, after reading `CLI retro digest`): a note is for what no agent could see from its
+own round (a route between stages, your correction, the loop itself), never a copy of a gripe. An
+agent's `Gripes:` line needs nothing from you.

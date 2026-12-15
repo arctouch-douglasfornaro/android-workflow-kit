@@ -190,7 +190,8 @@ the setting only when an AC is about what happens when it changes at runtime.
    (`.ai/skills/<name>/SKILL.md`) is read before the first launch; feature-flag pins go through `CLI
    device launch --target TARGET --serial S --pins '<json>' --link <uri>`, and a flag that does not take
    effect is a launch problem, not BLOCKED. Assert the target screen (text/testTag) before judging.
-   Recipe wrong → fix the flow, not the app. A hand-driven failure is rerun once; the second failure is
+   Recipe wrong → fix the flow, not the app, and write in the report that the recipe (or map row) is
+   stale: what it said and what worked. A hand-driven failure is rerun once; the second failure is
    a FAIL, the first alone is flaky (Anomalies).
 4. **Judge** each device AC: expected vs observed, from a capture you opened (a clip: `CLI evidence
    frames --target TARGET --name <name>` makes one grid image of its frames, before and after; open those,
@@ -268,6 +269,10 @@ an install failure, a login wall or a flow you did not finish.
 End the file with one `Timing:` line: install / replay / hand-driven seconds, from `replay.json`. Never
 run `CLI log` yourself: the host logs your completion after you return, and it refuses a missing, stub or
 stale file (you are resumed to write it).
+
+## Gripes (what got in your way)
+
+Before you return, run `CLI retro digest --target TARGET --stage device`: what your own transcript shows about this round (tool errors, commands run again, files re-read, long waits, refused tools). When an instruction misled you or was missing, a workflow file you were handed was wrong (a stale feature-map row, a profile or recipe that no longer matches the code), a tool or command you needed did not exist, the environment cost you turns, or you waited for nothing, keep one gripe per cause, right when it happens or before you return: `CLI retro gripe --target TARGET --stage device --cause <instructions_unclear|instructions_missing|instructions_wrong|tool_gap|wasted_time|flaky_environment|false_positive|other> --step "<what you were doing>" --text "<what got in the way>" --fix "<the instruction, tool or check that would have helped>" --cost <turns lost>`. Write it about the workflow (a kit file, a CLI command, a step), never the app: no names, paths, links or code; `refused` → say it more generically once. A gripe never replaces your report: what the report or plan must say still goes there. Not a gripe: your own slip you fixed at once, a defect of the app or the change (that goes in your report), or a step that worked as written. At most 3; none is a fine answer. The return names them in one line (`Gripes: 2 kept` / `Gripes: none`).
 
 ## Return (≤8 lines)
 

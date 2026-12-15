@@ -697,6 +697,15 @@ def build_record(agent_dir: Path, workflow: str, outcome: str | None, app: str, 
         "decisions": _decisions(agent_dir),
         "notes": _notes(agent_dir),
     }
+    from android_workflow.friction import friction_counts, gripes
+
+    found_gripes = [{key: item[key] for key in ("stage", "cause", "text", "step", "fix", "cost_turns", "seen")
+                     if key in item} for item in gripes(agent_dir)]
+    if found_gripes:
+        record["gripes"] = found_gripes  # optional: what the agents themselves said got in their way
+    friction = friction_counts(agent_dir)
+    if friction:
+        record["friction"] = friction  # optional: per stage, what its transcript shows (counts only)
     cost = _cost(agent_dir)
     if cost:
         record["cost"] = cost  # optional: records written before it was measured have none
@@ -785,6 +794,9 @@ def signals(record: dict[str, Any]) -> list[str]:
             found.add("triage.not_posted")
     for note in record.get("notes") or []:
         found.add(f"note.{note.get('stage')}.{note.get('cause')}")
+    from android_workflow.friction import friction_signals
+
+    found.update(friction_signals(record))
     return sorted(found)
 
 
@@ -937,7 +949,7 @@ def eval_cases(kit: Path = KIT_ROOT) -> dict[str, list[str]]:
 
 
 def targets_for(signal: str) -> tuple[list[str], list[str]]:
-    if signal.startswith("note."):
+    if signal.startswith(("note.", "gripe.", "friction.")):
         stage = signal.split(".")[1]
         agent = NOTE_TARGETS.get(stage, "android-workflow")
         path = SKILL_FILES.get(agent) or f"skills/android-workflow/agents/{agent}.md"
@@ -976,7 +988,7 @@ def report(store: Path | None = None, since_days: int | None = 30, minimum: int 
         result["signal"] = signal
         result["records"] = [{key: record.get(key) for key in (
             "key", "workflow", "outcome", "kit", "level", "ticket_type", "surfaces", "verdicts", "rounds", "review",
-            "replay", "pr", "posted", "repro", "stages", "cost", "decisions", "notes")
+            "replay", "pr", "posted", "repro", "stages", "cost", "decisions", "notes", "gripes", "friction")
             if record.get(key) not in (None, {}, [])} for record in chosen]
         return result
     candidates, below = [], []
@@ -995,6 +1007,11 @@ def report(store: Path | None = None, since_days: int | None = 30, minimum: int 
         if name.startswith("note."):
             entry["notes"] = [note_item["text"] for record in items for note_item in record.get("notes") or []
                               if f"note.{note_item.get('stage')}.{note_item.get('cause')}" == name][:5]
+        if name.startswith("gripe."):
+            said = [item for record in items for item in record.get("gripes") or []
+                    if f"gripe.{item.get('stage')}.{item.get('cause')}" == name]
+            entry["gripes"] = [item["text"] + (f" (fix: {item['fix']})" if item.get("fix") else "") for item in said][:5]
+            entry["turns_lost"] = sum(int(item.get("cost_turns") or 0) * int(item.get("seen") or 1) for item in said)
         if not entry["eval_cases"] and not any(path.startswith("tools/") for path in files):
             entry["uncovered"] = True
         (candidates if len(items) >= minimum else below).append(entry)
@@ -1074,7 +1091,9 @@ def plan(store: Path | None = None, since_days: int | None = 30, minimum: int = 
     items = "\n".join(ITEM_TEMPLATE.format(
         index=index, signal=item["signal"], runs=item["runs"], total=data["runs"], share=item["share"],
         apps=item["apps"], workflows=", ".join(item["workflows"]), kits=", ".join(item["kits"]),
-        notes=("\n- Notes: " + " | ".join(item["notes"])) if item.get("notes") else "",
+        notes=(("\n- Notes: " + " | ".join(item["notes"])) if item.get("notes") else "")
+        + (("\n- Gripes: " + " | ".join(item["gripes"]) + f" ({item.get('turns_lost', 0)} turns lost)")
+           if item.get("gripes") else ""),
         files=", ".join(f"`{name}`" for name in item["files"]),
         cases=", ".join(item["eval_cases"]) or "none: add one (skills/eval-playbook/SKILL.md, Add a case)",
     ) for index, item in enumerate(chosen, 1)) or "No signal reached the minimum: nothing to change yet.\n"
@@ -1182,6 +1201,20 @@ def dispatch(args: Any) -> tuple[dict[str, Any], int]:
             raise ValueError("retro note needs --target, --stage, --cause and --text")
         result = note(args.target, args.stage or "", args.cause or "", args.text, store=store)
         return result, 0 if result["status"] == "noted" else 1
+    if action == "gripe":
+        if not args.target or not args.text:
+            raise ValueError("retro gripe needs --target, --stage, --cause and --text (--step, --fix, --cost optional)")
+        from android_workflow.friction import gripe
+
+        result = gripe(args.target, args.stage or "", args.cause or "", args.text, getattr(args, "step", None) or "",
+                       getattr(args, "fix", None) or "", getattr(args, "cost", None), store=store)
+        return result, 0 if result["status"] in {"kept", "counted"} else 1
+    if action == "digest":
+        if not args.target or not args.stage:
+            raise ValueError("retro digest needs --target and --stage")
+        from android_workflow.friction import digest
+
+        return digest(args.target, args.stage, getattr(args, "slice", None)), 0
     if action == "report":
         return report(store, args.since or None, max(1, args.minimum), args.workflow, args.signal), 0
     if action == "plan":

@@ -82,6 +82,10 @@ another screen, a claimed state not shown) is missing proof: a `concern`, never 
 
 **Finish by writing `RUN/media-review.json` (mode `render`: `RUN/render-review.json`)**: the file is your result, the return only sums it up. Never run `CLI log` yourself: the host logs your completion after you return; returning without the file gets you resumed to write it.
 
+## Gripes (what got in your way)
+
+When an instruction misled you or was missing, a workflow file you were handed was wrong (a stale feature-map row, a profile or recipe that no longer matches the code), a tool or command you needed did not exist, the environment cost you turns, or you waited for nothing, keep one gripe per cause, right when it happens or before you return: `CLI retro gripe --target TARGET --stage media --cause <instructions_unclear|instructions_missing|instructions_wrong|tool_gap|wasted_time|flaky_environment|false_positive|other> --step "<what you were doing>" --text "<what got in the way>" --fix "<the instruction, tool or check that would have helped>" --cost <turns lost>`. Write it about the workflow (a kit file, a CLI command, a step), never the app: no names, paths, links or code; `refused` → say it more generically once. A gripe never replaces your report: what the report or plan must say still goes there. Not a gripe: your own slip you fixed at once, a defect of the app or the change (that goes in your report), or a step that worked as written. At most 3; none is a fine answer. The return names them in one line (`Gripes: 2 kept` / `Gripes: none`).
+
 ## Return (≤6 lines)
 
 Status, AC shown / not shown, findings count by severity, and the path of the file you wrote

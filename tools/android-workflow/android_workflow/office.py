@@ -48,7 +48,7 @@ TEAM_ROLES = {"T4L", "T4:S2", "T4:S3"}
 # What each desk opens: (path relative to the run folder, label).
 ROLE_FILES = {
     "Orchestrator": (("run-state.json", "Run state"), ("stage-metrics.json", "Time & tokens"),
-                     ("stage-log.md", "Stage log")),
+                     ("stage-log.md", "Stage log"), ("retro-gripes.json", "Agents' gripes")),
     "Setup": (("../../project-profile.md", "Project profile"), ("../../android-workflow.json", "Project overrides")),
     "Planner": (("plan.md", "Plan"), ("ticket-spec.json", "Ticket"), ("change-set-map.json", "Likely files")),
     "Tech Lead": (("team-plan.json", "Team plan"), ("team-report.json", "Who touched what")),
@@ -1965,6 +1965,7 @@ const VIEWS = {
     return `<div class="kv"><span>Pull request</span><span>${url ? `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(url)}</a> ${d.pr.draft ? chip("draft") : ""}` : "—"}</span><span>Branch</span><span><code>${esc(d.branch)}</code> → <code>${esc(d.base)}</code></span><span>Commit</span><span><code>${esc((d.sha || "").slice(0, 12))}</code> ${esc(d.subject || "")}</span><span>Pushed</span><span>${esc(d.pushed ?? "—")}</span></div>` +
       list("Files in the commit", d.files) + ((d.warnings || []).length ? list("Warnings", d.warnings, finding) : "");
   },
+  "retro-gripes.json": g => list("What got in the agents' way", g.gripes, x => `<div class="item">${chip(x.stage)} ${chip(x.cause)} ${esc(x.text)}${x.step || x.fix || x.cost_turns ? `<div class="loc">${x.step ? `while ${esc(x.step)}` : ""}${x.fix ? ` · fix: ${esc(x.fix)}` : ""}${x.cost_turns ? ` · ${esc(x.cost_turns)} turns` : ""}${(x.seen || 1) > 1 ? ` · seen ${esc(x.seen)}×` : ""}</div>` : ""}</div>`),
   "run-state.json": s => `<div class="kv"><span>Status</span><span>${chip(s.status || "?")}</span><span>Now</span><span>${esc(ROLE_OF_STAGE[s.current_stage] || s.current_stage || "—")}</span></div><table><thead><tr><th>Stage</th><th>Status</th><th>Note</th></tr></thead><tbody>${Object.entries(s.stages || {}).map(([k, v]) => `<tr><td>${esc(ROLE_OF_STAGE[k] || k)} <span class="muted">${esc(k)}</span></td><td>${chip(v.status || "?")}</td><td>${esc(v.note || v.reason || "")}</td></tr>`).join("")}</tbody></table>`,
   "stage-metrics.json": m => `<table><thead><tr><th>Stage</th><th>Time</th><th>Tokens</th><th>Attempts</th></tr></thead><tbody>${Object.entries(m.stages || {}).map(([k, v]) => `<tr><td>${esc(ROLE_OF_STAGE[k] || k)}</td><td>${fmtS(v.wall_time_seconds)}</td><td>${fmtT(v.tokens)}</td><td>${esc(v.attempts ?? "—")}</td></tr>`).join("")}</tbody></table>` + (m.totals ? `<div class="kv"><span>Total time</span><span>${fmtS(m.totals.wall_time_seconds)}</span><span>Total tokens</span><span>${fmtT(m.totals.tokens)}</span></div>` : ""),
   "t4-files.json": f => list("Files the Implementer changed", f.files),

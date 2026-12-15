@@ -3648,6 +3648,10 @@ def _log_stage(
                 tokens, source = measured["tokens"], measured["host"]
             if measured.get("processed"):
                 entry["processed_tokens"] = measured["processed"]
+        if not duplicate:
+            from android_workflow.friction import auto_digest
+
+            auto_digest(target, agent_dir, stage, round_start)  # the round's friction counts, for the retro
     if source and status not in OPENING_STATUSES:
         entry["tokens_source"] = source
     if duplicate:
@@ -5119,14 +5123,18 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                                help="repro: go on to the cause from the code alone")
     add_returned_args(triage_parser)
     retro_parser = subparsers.add_parser("retro", help="what each run says about the workflow, kept on this machine: "
-                                                       "capture, note, report, plan, guard")
-    retro_parser.add_argument("retro_action", choices=("capture", "note", "report", "plan", "guard"))
+                                                       "capture, note, gripe, digest, report, plan, guard")
+    retro_parser.add_argument("retro_action", choices=("capture", "note", "gripe", "digest", "report", "plan", "guard"))
     retro_parser.add_argument("--target", type=Path, help="capture / note: the app (its current run)")
     retro_parser.add_argument("--store", type=Path, help="where the records live (default ~/.cache/android-workflow/retro)")
     retro_parser.add_argument("--outcome", help="capture: merged | closed | posted | … (default: read from the run)")
     retro_parser.add_argument("--stage", help="note: setup | planner | implementer | reviewer | device | … | orchestrator")
     retro_parser.add_argument("--cause", help="note: instructions_unclear | instructions_missing | tool_gap | … | other")
-    retro_parser.add_argument("--text", help="note: one or two sentences about the workflow, never the app")
+    retro_parser.add_argument("--text", help="note / gripe: one or two sentences about the workflow, never the app")
+    retro_parser.add_argument("--step", help="gripe: what the agent was trying to do when it got in the way")
+    retro_parser.add_argument("--fix", help="gripe: what would have helped (an instruction, a tool, a check)")
+    retro_parser.add_argument("--cost", type=int, help="gripe: about how many turns it cost")
+    retro_parser.add_argument("--slice", help="digest: the Implementer slice (S1, S2…) of a team run")
     retro_parser.add_argument("--since", type=int, default=30, help="report / plan: days to read (0: all)")
     retro_parser.add_argument("--min", type=int, default=3, dest="minimum", help="report / plan: runs a signal must appear in")
     retro_parser.add_argument("--workflow", choices=("development", "review", "triage"), help="report: only this workflow")

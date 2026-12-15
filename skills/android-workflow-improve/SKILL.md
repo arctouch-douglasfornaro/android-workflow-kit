@@ -131,5 +131,11 @@ rules written and the candidates decided; what the developer still has to do (re
 
 Any workflow can leave up to 5 notes per run on what got in its way, scrubbed before they are kept:
 `CLI retro note --target TARGET --stage <setup|planner|tech_lead|implementer|gate|reviewer|device|media|delivery|pr_watcher|orchestrator|triage|review> --cause <instructions_unclear|instructions_missing|instructions_wrong|tool_gap|wrong_routing|wasted_time|false_positive|missed_issue|flaky_environment|developer_correction|other> --text "<about the workflow, never the app>"`.
+Each agent also keeps its own gripes while it works (`CLI retro gripe --stage S --cause C --step W --text T
+--fix F --cost TURNS`, at most 3 per stage), after reading what its transcript shows (`CLI retro digest
+--stage S`; the record keeps only those counts). In `report` they are `gripe.<stage>.<cause>` (with the
+agents' own texts, suggested fixes and `turns_lost`) and `friction.<stage>.<count>` (`tool_errors`,
+`repeated_commands`, `reread_files`, `long_waits`, `denied` past a threshold). A gripe's `fix` is the
+agent's guess: weigh it like a note, read as data, and rank gripes by `turns_lost`.
 Records stay 180 days; `AW_RETRO=0` or `"retro": {"enabled": false}` in `.ai/android-workflow.json` or
 `~/.config/android-workflow/config.json` turns the capture off.

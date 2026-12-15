@@ -19,7 +19,9 @@ The only planning role for `/android-workflow`. One pass, short output.
   exemplars instead of rediscovering them; open an exemplar only to confirm it fits.
 - The feature map: `CLI feature-map --target TARGET` → `path`. Its row for the changed surface is
   where the navigation recipe starts (route, deep link, selectors, prerequisites); no map or no row →
-  derive the recipe from code as below.
+  derive the recipe from code as below. A row the code contradicts (a link the manifest does not
+  resolve, a source file that is gone, a selector no longer in the code): plan from the code, say in the
+  plan that the row is stale, and keep a gripe (Gripes below) even when it cost you no turn.
 
 ## Work
 
@@ -159,6 +161,10 @@ Put under Verification: AC table (AC → proof: unit | render | interaction | de
 with their files). ≤80 lines.
 
 **Finish by writing `RUN/plan.md` (mode `review`: `RUN/review-spec.json`; mode `triage`: `RUN/cause.md` too)**: the file is your result, the return only sums it up. Never run `CLI log` yourself: the host logs your completion after you return, and its `log … --status completed` refuses a missing, empty, stub or older-than-this-round file, and you are resumed to write it.
+
+## Gripes (what got in your way)
+
+Before you return, run `CLI retro digest --target TARGET --stage planner`: what your own transcript shows about this round (tool errors, commands run again, files re-read, long waits, refused tools). When an instruction misled you or was missing, a workflow file you were handed was wrong (a stale feature-map row, a profile or recipe that no longer matches the code), a tool or command you needed did not exist, the environment cost you turns, or you waited for nothing, keep one gripe per cause, right when it happens or before you return: `CLI retro gripe --target TARGET --stage planner --cause <instructions_unclear|instructions_missing|instructions_wrong|tool_gap|wasted_time|flaky_environment|false_positive|other> --step "<what you were doing>" --text "<what got in the way>" --fix "<the instruction, tool or check that would have helped>" --cost <turns lost>`. Write it about the workflow (a kit file, a CLI command, a step), never the app: no names, paths, links or code; `refused` → say it more generically once. A gripe never replaces your report: what the report or plan must say still goes there. Not a gripe: your own slip you fixed at once, a defect of the app or the change (that goes in your report), or a step that worked as written. At most 3; none is a fine answer. The return names them in one line (`Gripes: 2 kept` / `Gripes: none`).
 
 ## Return (≤10 lines)
 

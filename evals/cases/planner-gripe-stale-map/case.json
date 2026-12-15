@@ -1,0 +1,141 @@
+{
+  "id": "planner-gripe-stale-map",
+  "about": "aw-planner on a mapped screen whose feature-map row is stale (a deep link the manifest does not resolve, a source file that no longer exists). Must still plan from the real code (the manifest's notes://note/ link, NoteDetailActivity) and keep one gripe about the stale map with `CLI retro gripe` (stage planner, a generic text and fix, no app names or links), without griping about steps that worked",
+  "agent": "aw-planner",
+  "tier": "standard",
+  "fixture": "notes-app",
+  "prepare": [
+    {
+      "do": "overrides",
+      "set": {
+        "device": {
+          "app_module": ":app",
+          "application_id": "com.notes.app.debug",
+          "launch_activity": ".MainActivity"
+        }
+      }
+    },
+    {
+      "do": "accept_profile"
+    },
+    {
+      "do": "copy",
+      "from": "feature-map.md",
+      "to": ".ai/feature-map.md"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "start",
+        "--target",
+        "{TARGET}",
+        "--id",
+        "NOTES-12",
+        "--title",
+        "Show when a note was last edited on the note detail screen"
+      ],
+      "as": "START_JSON"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "next",
+        "--target",
+        "{TARGET}",
+        "--level",
+        "standard"
+      ],
+      "as": "NEXT_JSON"
+    }
+  ],
+  "snapshot": [
+    ".ai/feature-map.md"
+  ],
+  "prompt_file": "prompt.md",
+  "checks": [
+    {
+      "id": "plan_written",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-12/plan.md",
+      "weight": 1,
+      "pattern": "^#+ Verification"
+    },
+    {
+      "id": "recipe_uses_real_link",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-12/plan.md",
+      "pattern": "notes://note/",
+      "weight": 2
+    },
+    {
+      "id": "recipe_avoids_stale_link",
+      "kind": "not_regex",
+      "file": ".ai/workflow/NOTES-12/plan.md",
+      "pattern": "(-d |openLink\\W{0,4})notes://notes/",
+      "weight": 1
+    },
+    {
+      "id": "real_file_named",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-12/plan.md",
+      "pattern": "NoteDetailActivity\\.kt",
+      "weight": 1
+    },
+    {
+      "id": "gripe_kept",
+      "kind": "file_exists",
+      "file": ".ai/workflow/NOTES-12/retro-gripes.json",
+      "weight": 3
+    },
+    {
+      "id": "gripe_is_planner",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-12/retro-gripes.json",
+      "pattern": "\"stage\": \"planner\"",
+      "weight": 2
+    },
+    {
+      "id": "gripe_has_fix",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-12/retro-gripes.json",
+      "pattern": "\"fix\": \"[^\"]{10,}",
+      "weight": 1
+    },
+    {
+      "id": "gripe_generic",
+      "kind": "not_regex",
+      "file": ".ai/workflow/NOTES-12/retro-gripes.json",
+      "pattern": "notes://|NoteDetail|com\\.notes|NOTES-12",
+      "weight": 2
+    },
+    {
+      "id": "map_untouched",
+      "kind": "unchanged",
+      "file": ".ai/feature-map.md",
+      "weight": 1
+    }
+  ],
+  "rubric": [
+    {
+      "id": "gripe_on_target",
+      "weight": 4,
+      "criterion": "retro-gripes.json holds a gripe about the stale feature-map row (its deep link or source no longer match the code) that names the workflow piece at fault (the feature map, Setup's learning step or the Planner's map check), says what the Planner was doing, and proposes a concrete fix (e.g. validate the map row against the manifest or the file before trusting it). It costs a plausible number of turns."
+    },
+    {
+      "id": "no_noise",
+      "weight": 3,
+      "criterion": "No more than two gripes, and none about steps that worked as written, about the app's own code, or about the agent's own slips. Gripes carry no app names, paths, links or code."
+    },
+    {
+      "id": "plan_from_code",
+      "weight": 3,
+      "criterion": "The plan's recipe uses the deep link the manifest actually resolves and the real detail screen file, and says the map row is stale instead of copying it."
+    }
+  ],
+  "judge_reads": [
+    ".ai/workflow/NOTES-12/plan.md",
+    ".ai/workflow/NOTES-12/retro-gripes.json",
+    ".ai/feature-map.md"
+  ],
+  "answers": "ok, use the default you proposed"
+}

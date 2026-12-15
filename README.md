@@ -416,6 +416,17 @@ you can add short notes (`CLI retro note`), which are scrubbed of secrets, perso
 keys, paths, code names and the app's own names before they are kept, and refused if anything is left.
 Records stay 180 days; `AW_RETRO=0` or `"retro": {"enabled": false}` turns them off.
 
+Each workflow agent also says what got in its own way, while it works. Before it returns, it reads
+`CLI retro digest --stage <role>`: what its own host transcript shows about the round (tool errors,
+commands run again, files read three times or more, waits over 2 minutes, refused tools). When an
+instruction misled it, a tool was missing or the environment cost it turns, it keeps a gripe with
+`CLI retro gripe --stage <role> --cause <cause> --step "<what it was doing>" --text "<what got in the
+way>" --fix "<what would have helped>" --cost <turns>`, scrubbed like a note (at most 3 per stage, 15 per
+run; the same gripe again is counted). The record keeps the gripes and, per stage, only the digest's
+counts (the CLI also takes them when a round is logged `completed`). They show up in `retro report` as
+`gripe.<stage>.<cause>` (with the turns lost) and `friction.<stage>.<count>`, and the improve skill
+plans from them like any other signal.
+
 Only rework counts as a retry (`stage.<name>.retried`); a record captured before attempts had reasons
 shows a stage that ran more than once as `stage.<name>.repeated`, its cause unknown.
 
