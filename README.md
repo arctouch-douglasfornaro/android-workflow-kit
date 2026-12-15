@@ -169,7 +169,10 @@ The chat gets one line per stage, e.g. `Reviewer: approved, 0 blocking → revie
 
 Two tickets at once work too: run each with `--worktree` in its own session. The CLI shares build
 slots (`execution.max_parallel_builds`, default 2) and gives each run its own emulator, up to
-`device.max_emulators`. By default (`device.dedicated: true`) runs only use emulators the workflow
+`device.max_emulators`. A free build slot goes to the build closest to a PR first (the Device build, then a
+fix round's gate and the base build, then a ticket's first gate), and `next` and the office say when a run
+waits for a build slot. An AC that only shows on a tablet gets a tablet AVD (`update-spec --device-kind
+tablet`). By default (`device.dedicated: true`) runs only use emulators the workflow
 started, never the emulator you opened or your phone; `false` lets them. With 3 or more runs on one
 laptop, keep 2 build slots or fewer and close Android Studio. Details: [`docs/cli-decisions.md`](docs/cli-decisions.md).
 

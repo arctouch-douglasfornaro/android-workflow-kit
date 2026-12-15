@@ -321,6 +321,24 @@ def _desk_state(stage: str, entry: dict[str, Any], route: list[str], gate: dict[
     return "idle"
 
 
+def _note_build_wait(target: Path, desks: list[dict[str, Any]]) -> None:
+    """A gate or Device desk whose build waits in the machine's build queue says so: the agent is not
+    slow and holds no device, a build slot is busy."""
+    from android_workflow.locks import build_wait, wait_text
+
+    try:
+        wait = build_wait(target)
+    except OSError:
+        return
+    if not wait:
+        return
+    label = str(wait.get("label") or "")
+    stage = "T5" if label.startswith("gate ") else "T7" if label.startswith(("device ", "scenario ")) else None
+    for desk in desks:
+        if desk["stage"] == stage and desk["state"] == "working":
+            desk.update({"state": "waiting", "note": wait_text(wait)[:200], "build_wait": wait})
+
+
 def _team(run: Path, stages: dict[str, Any]) -> dict[str, Any] | None:
     """The engineering team of this run, when the Tech Lead worked or split the plan into slices."""
     from android_workflow.team import owners, read_plan
@@ -457,6 +475,8 @@ def collect(target: Path, ticket: str | None = None, page_dir: Path | None = Non
             "ended_at": ended_at,
         })
     running = run_is_live(run, current=ticket == current)
+    if running and not snapshot:
+        _note_build_wait(target, desks)
     shown_status, stopped_at = run_status(run, state)
     live_tokens = _live_tokens(target, run, desks, measured_stages, state) if running and not snapshot else 0
     final_totals = dict(metrics.get("totals") or {})

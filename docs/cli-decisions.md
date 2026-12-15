@@ -222,7 +222,19 @@ Implementers of a team with each other (one owner per file).
 
 **Two runs at once** (two tickets, two worktrees) share the machine, and the CLI keeps them apart:
 - heavy builds (gate, base build, Device build) take one of `execution.max_parallel_builds` slots
-  (default 2; `ANDROID_WORKFLOW_BUILD_SLOTS`) and wait for a free one, logged in the stage log;
+  (default 2; `ANDROID_WORKFLOW_BUILD_SLOTS`) and wait for a free one, logged in the stage log. The
+  waiters queue (`locks/build-queue.json`) by priority: the Device build, a forced scenario's build and
+  the install task first (an agent sits on the device stage waiting), then a fix round's gate and the
+  base build (shared by every run on that commit and needed by each `before`), then a first gate and
+  the compose reports. Ten minutes of waiting moves a build up one priority, so a first gate is never
+  starved. Logs of a busy day showed agents that looked like they were waiting for a device: none had
+  been refused a device, but Device builds had waited 11 to 21 min and gates up to 31 min for a slot.
+  So the slots stay at 2 (the CPU was already saturated) and the order changed, and `next` (`build_wait`
+  in a wait answer), the office desk and a T7 `waiting` row now say a run waits for a build slot;
+- a run whose AC only shows on a tablet asks for one (`update-spec --device-kind tablet`, review-spec
+  `device_kind`, or the Device's `CLI emulator --wait-free --for tablet`): `claim` starts a tablet AVD,
+  closes an idle phone of a full pool to make room, or waits for the run holding the tablet; with no
+  tablet AVD, `next` asks before one is created (default no);
 - one base build per repository at a time; its APKs are cached by base commit, so the second run on
   the same base gets them at once;
 - each run has its own device: the first time it needs one it leases a ready device nobody uses (an

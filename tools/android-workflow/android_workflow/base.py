@@ -184,7 +184,7 @@ def build(target: Path, command: str, config: dict[str, Any] | None = None, log:
     """The base APKs for `target`'s base commit: from the cache, else built in the base checkout.
 
     Returns `{status: passed|failed, sha, apks, cached, ...}`; `on_wait` hears why it is waiting."""
-    from android_workflow.locks import build_slot, exclusive
+    from android_workflow.locks import PRIORITY_BASE, build_slot, exclusive
 
     repo = repository(target)
     sha = base_commit(target)
@@ -204,7 +204,7 @@ def build(target: Path, command: str, config: dict[str, Any] | None = None, log:
             path, report = prepare_checkout(target, repo, sha)
         except RuntimeError as error:
             return {"status": "failed", "sha": sha, "reason": str(error), "repo": repo["id"]}
-        with build_slot("base build " + repo["id"], config,
+        with build_slot("base build " + repo["id"], config, priority=PRIORITY_BASE, owner=target,
                         on_wait=(lambda holders: on_wait("waiting for a free build slot: "
                                                          + ", ".join(str(item.get("label")) for item in holders)))
                         if on_wait else None):

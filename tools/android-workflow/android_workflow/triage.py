@@ -348,9 +348,10 @@ def draft_id(agent_dir: Path, name: str = TICKET_DRAFT) -> str | None:
 
 def next_action(target: Path, record: bool = True, no_device: bool = False) -> dict[str, Any]:
     answer = _decide(target, record, no_device)
-    if record:
-        from android_workflow import decide
+    from android_workflow import decide
 
+    decide.note_build_wait(target, answer)
+    if record:
         try:
             agent_dir = _agent_dir(target)
             decide.settle_device(agent_dir, answer)

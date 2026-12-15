@@ -37,7 +37,7 @@ import shutil
 import subprocess
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from android_workflow import gradle_cache
 from android_workflow.paths import cache_dir, media_dir, run_dir
@@ -375,12 +375,14 @@ def install(target: Path, config: dict[str, Any], serial: str, log: Path) -> tup
     command = (config.get("commands") or {}).get("install")
     if not command:
         return False, "no install command recorded by Setup"
-    from android_workflow.locks import build_slot
+    from android_workflow.locks import PRIORITY_DEVICE, build_slot
 
     timeout = int((config.get("execution") or {}).get("command_timeout_seconds") or 900) * 2
     env = {**os.environ, "ANDROID_SERIAL": serial}
     try:
-        with log.open("w", encoding="utf-8") as handle, build_slot(f"device install ({target.name})", config):
+        with log.open("w", encoding="utf-8") as handle, \
+                build_slot(f"device install ({target.name})", config, on_wait=slot_waiter(target, "the device install"),
+                           priority=PRIORITY_DEVICE, owner=target):
             parts, env = gradle_cache.wrap(shlex.split(command) + ["--console=plain"], target, env)
             result = subprocess.run(parts, cwd=target, env=env, stdout=handle,
                                     stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=timeout, check=False)
@@ -391,6 +393,21 @@ def install(target: Path, config: dict[str, Any], serial: str, log: Path) -> tup
     if result.returncode != 0:
         return False, f"the install failed (exit {result.returncode}): {_tail(log, 5)}"
     return True, command
+
+
+def slot_waiter(target: Path, what: str) -> Callable[[list[dict[str, Any]]], None]:
+    """`build_slot`'s `on_wait` for a Device-stage build: one `waiting` row in the stage log naming who
+    holds the slots, so the run reads as waiting for a build slot, not for a device."""
+    def told(holders: list[dict[str, Any]]) -> None:
+        from android_workflow.cli import append_stage_log
+
+        busy = ", ".join(str(item.get("label")) for item in holders) or "other builds"
+        try:
+            append_stage_log(run_dir(target), "T7", "waiting", "cli",
+                             f"every build slot is busy ({busy}); {what} waits (the device is not held meanwhile)")
+        except OSError:
+            pass
+    return told
 
 
 def _app_module(config: dict[str, Any]) -> str:
@@ -414,7 +431,7 @@ def build_current(target: Path, config: dict[str, Any] | None = None) -> dict[st
     same source waits for the first instead of building twice."""
     from android_workflow.base import _run as run_build, find_apks
     from android_workflow.cli import append_stage_log, read_json, source_fingerprint
-    from android_workflow.locks import build_slot, exclusive
+    from android_workflow.locks import PRIORITY_DEVICE, build_slot, exclusive
 
     if config is None:
         config_path = cache_dir(target) / "project-config.json"
@@ -433,11 +450,14 @@ def build_current(target: Path, config: dict[str, Any] | None = None) -> dict[st
             return {**record, "cached": True}
         timeout = int((config.get("execution") or {}).get("command_timeout_seconds") or 900) * 2
         log = agent_dir / "device-build.log"
-        started = time.time()
+        asked = time.time()
         from android_workflow.cli import worktree_build_lock
 
         # After the gate's build in this checkout, never at the same time (Gradle's lock timeouts).
-        with worktree_build_lock(target), build_slot(f"device build ({target.name})", config) as slot:
+        with worktree_build_lock(target), build_slot(f"device build ({target.name})", config,
+                                                     on_wait=slot_waiter(target, "the device build"),
+                                                     priority=PRIORITY_DEVICE, owner=target) as slot:
+            started = time.time()  # the build itself: the wait for the checkout and the slot is apart
             code = run_build(command, target, log, timeout)
         # An up-to-date build does not write the APK again: then the newest one is this source's.
         built = _pick_apk(find_apks(target, started), config) or (_pick_apk(find_apks(target, 0.0), config) if code == 0 else None)
@@ -445,6 +465,7 @@ def build_current(target: Path, config: dict[str, Any] | None = None) -> dict[st
             "status": "passed" if code == 0 and built else "no_apk" if code == 0 else "failed",
             "fingerprint": fingerprint, "command": command,
             "build_seconds": round(time.time() - started, 1), "slot_wait_seconds": slot.get("waited_seconds"),
+            "waited_seconds": round(started - asked, 1),
             "log": str(log),
         }
         if built is not None and code == 0:
@@ -459,7 +480,10 @@ def build_current(target: Path, config: dict[str, Any] | None = None) -> dict[st
             result["note"] = "the source changed during the build: the next install builds again"
         record_path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     append_stage_log(agent_dir, "T7", {"passed": "built", "no_apk": "built"}.get(result["status"], "build_failed"), "cli",
-                     f"device APK in {result['build_seconds']}s" if result["status"] == "passed" else str(result.get("reason")))
+                     (f"device APK in {result['build_seconds']}s"
+                      + (f" after {int(result['waited_seconds'])}s waiting for a build slot"
+                         if (result.get("waited_seconds") or 0) >= 1 else ""))
+                     if result["status"] == "passed" else str(result.get("reason")))
     return result
 
 

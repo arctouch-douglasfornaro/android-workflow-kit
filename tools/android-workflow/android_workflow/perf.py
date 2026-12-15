@@ -339,7 +339,7 @@ def stability(target: Path) -> dict[str, Any]:
     """Compose stability of the change vs its base: RUN/compose-stability.json."""
     from android_workflow import base as base_build
     from android_workflow.cli import read_json
-    from android_workflow.locks import build_slot, exclusive
+    from android_workflow.locks import PRIORITY_REPORTS, build_slot, exclusive
     from android_workflow.paths import cache_dir, run_dir
 
     agent_dir = run_dir(target)
@@ -360,7 +360,7 @@ def stability(target: Path) -> dict[str, Any]:
     variant = _variant(config)
     work = agent_dir / "perf"
     started = time.time()
-    with build_slot("compose reports (PR)", config):
+    with build_slot("compose reports (PR)", config, priority=PRIORITY_REPORTS, owner=target):
         ok, tail = compile_reports(target, modules, variant, work / "reports-head", log=work / "head.log")
     if not ok:
         return _save(agent_dir, {"status": "failed", "phase": "head", "modules": modules, "reason": tail[-800:],
@@ -375,7 +375,7 @@ def stability(target: Path) -> dict[str, Any]:
         except RuntimeError as error:
             return _save(agent_dir, {"status": "failed", "phase": "base", "reason": str(error)})
         present = [module for module in modules if (path / module.strip(":").replace(":", "/")).is_dir()]
-        with build_slot("compose reports (base)", config):
+        with build_slot("compose reports (base)", config, priority=PRIORITY_REPORTS, owner=target):
             ok, tail = compile_reports(path, present, variant, work / "reports-base", log=work / "base.log") \
                 if present else (True, "")
     if not ok:

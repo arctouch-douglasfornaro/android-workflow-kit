@@ -392,6 +392,7 @@ def next_action(target: Path, no_device: bool = False, record: bool = True, no_w
     if level and record:
         choose(target, agent_dir, level)
     answer = _decide(target, agent_dir, no_device, no_watch, record)
+    note_build_wait(target, answer)
     if record:
         settle_device(agent_dir, answer)
         _record(target, agent_dir, answer)
@@ -475,6 +476,33 @@ def uses_device(answer: dict[str, Any]) -> bool:
         return True
     command = str(answer.get("command") or "")
     return "--serial" in command or command.startswith("CLI device ")
+
+
+WAIT_STEPS = frozenset({"wait", "wait_prebuild", "wait_device"})
+
+
+def note_build_wait(target: Path, answer: dict[str, Any]) -> None:
+    """A wait while a build of this checkout (or, for `wait_prebuild`, a base build) is queued for a build
+    slot says so in `why` and `build_wait`: the run waits for the machine's build queue, not for an agent
+    or a device."""
+    if answer.get("next") not in WAIT_STEPS:
+        return
+    from android_workflow.locks import build_wait, slot_holders, slot_queue, wait_text
+
+    try:
+        wait = build_wait(target)
+        if not wait and answer.get("next") == "wait_prebuild":
+            queue = slot_queue()
+            base = next((entry for entry in queue if str(entry.get("label") or "").startswith("base build ")), None)
+            if base:
+                wait = {"position": base["position"], "label": base.get("label"), "waited_seconds": base["waited_seconds"],
+                        "ahead": [str(entry.get("label")) for entry in queue[: base["position"] - 1]],
+                        "holders": [str(item.get("label")) for item in slot_holders()]}
+    except OSError:
+        return
+    if wait:
+        answer["build_wait"] = wait
+        answer["why"] = f"{answer.get('why')}; {wait_text(wait)}"
 
 
 def settle_device(agent_dir: Path, answer: dict[str, Any]) -> None:
@@ -1392,12 +1420,21 @@ def _avd_offer(target: Path, agent_dir: Path, current: dict[str, Any], record: b
             decline_new_avd(agent_dir)
         return None
     commands = " && ".join(offer.get("commands") or [])
-    return _answer("ask_user", f"no device renders frames on the GPU for this performance ticket: {current['fit'].get('reason')}",
-                   question=f"Create the AVD {offer.get('name')} ({offer.get('system_image')}, GPU on) so frame "
-                            "times can be measured? It downloads a system image of several GB. Default: no, "
-                            "measure without frame numbers.",
+    if offer.get("kind") == "tablet":
+        why = f"no tablet AVD for the AC that need a tablet screen: {current['fit'].get('reason')}"
+        question = (f"Create the tablet AVD {offer.get('name')} ({offer.get('system_image')}) so the tablet AC can be "
+                    "checked on a device? It downloads a system image of several GB. Default: no, those AC stay "
+                    "unverified on the device.")
+        without = "check the rest on the phone"
+    else:
+        why = f"no device renders frames on the GPU for this performance ticket: {current['fit'].get('reason')}"
+        question = (f"Create the AVD {offer.get('name')} ({offer.get('system_image')}, GPU on) so frame "
+                    "times can be measured? It downloads a system image of several GB. Default: no, "
+                    "measure without frame numbers.")
+        without = "measure without frame numbers"
+    return _answer("ask_user", why, question=question,
                    default="no", create_avd=offer,
-                   options={"no": "CLI emulator --target TARGET --new-avd no, then CLI next --target TARGET (also "
+                   options={"no": f"CLI emulator --target TARGET --new-avd no ({without}), then CLI next --target TARGET (also "
                                   "when the developer does not answer)",
                             "yes": f"only on the developer's explicit yes: {commands}; then CLI next --target TARGET"})
 

@@ -114,8 +114,10 @@ deeplink, permissions, lifecycle, notifications, workmanager, room_migration, au
 `--acceptance "a|b"`, `--type`, `--risk`, `--complexity`, `--reproduction`, `--visual yes|no`, and
 the Parallel work as numbers: `--parallel-parts N --parallel-files M` (`1` and `0` for single). Any
 surface other than `domain` routes through Device; an AC about sound or events adds `audio` /
-`analytics` back by code. `CLI next` reads these to pick the team and the
-device `before`; it never reads your prose for them.
+`analytics` back by code. `--device-kind tablet` when a `device` or `both` AC only shows on a tablet
+or wide layout (a sw600dp/Expanded-width branch, a two-pane screen, a control hidden on phones): every
+device step of the run then takes a tablet AVD. A `render` AC for a tablet needs no flag. `CLI next`
+reads these to pick the team and the device `before`; it never reads your prose for them.
 
 `RUN/plan.md` with headings exactly: Objective, Steps, Out of scope, Verification.
 `--proofs "p1|p2"`: one proof per AC in `--acceptance` order, `unit | render | interaction | device | both`.

@@ -3058,6 +3058,11 @@ def update_spec(target: Path, args: argparse.Namespace) -> dict[str, Any]:
         evidence_warnings = evidence_plan(spec).get("warnings") or []
     elif args.acceptance is not None:
         spec.pop("evidence", None)  # new AC: their captures are inferred again until the Planner restates them
+    if getattr(args, "device_kind", None) is not None:
+        if args.device_kind == "phone":
+            spec.pop("device_kind", None)
+        else:
+            spec["device_kind"] = args.device_kind
     if getattr(args, "perf_level", None) is not None:
         from android_workflow.perf_level import override as perf_override
 
@@ -3145,13 +3150,15 @@ def run_quality_gate(target: Path) -> dict[str, Any]:
     changed_toolkit = refresh_toolkit_fingerprint(agent_dir, "T5")
     if changed_toolkit:
         extras["toolkit_changed"] = changed_toolkit  # noted, never a block: the gate runs with the new code
-    from android_workflow.locks import build_slot
+    from android_workflow.locks import PRIORITY_FIX, PRIORITY_GATE, build_slot
 
     def slot_wait(holders: list[dict[str, Any]]) -> None:
         busy = ", ".join(str(item.get("label")) for item in holders) or "other builds"
         append_stage_log(agent_dir, "T5", "waiting", "cli", f"every build slot is busy ({busy}); the gate waits")
 
-    with build_slot(f"gate {agent_dir.name} ({target.name})", config, on_wait=slot_wait) as slot:
+    priority = PRIORITY_FIX if run_number > 1 else PRIORITY_GATE  # a fix round is closer to the PR
+    with build_slot(f"gate {agent_dir.name} ({target.name})", config, on_wait=slot_wait, priority=priority,
+                    owner=target) as slot:
         steps, warnings, duration = run_gate_rounds(
             target, config, change_set, needs_device, run_number=run_number, extras=extras,
         )
@@ -4837,6 +4844,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     spec_parser.add_argument("--parallel-parts", type=int, help="independent parts of the Parallel work (1 = single)")
     spec_parser.add_argument("--parallel-files", type=int, help="files across those parts")
     spec_parser.add_argument("--question", help="the Planner's NEEDS_INPUT, questions separated by |: pauses the run")
+    spec_parser.add_argument("--device-kind", dest="device_kind", choices=("phone", "tablet"),
+                             help="the screen a device AC needs: tablet = the run's device steps take a tablet AVD")
     spec_parser.add_argument("--perf-level", dest="perf_level", choices=("0", "1", "2", "none"),
                              help="raise or lower the performance level the CLI computed (with --perf-reason)")
     spec_parser.add_argument("--perf-reason", dest="perf_reason", help="why the level differs from the CLI's")
@@ -4940,8 +4949,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="block until a ready device no other run is using is free for this run (starts one more "
              "emulator first when device.max_emulators > 1)",
     )
-    emulator_parser.add_argument("--for", dest="need", choices=["perf"],
-                                 help="with --wait-free: a performance measurement (a GPU-rendering device first)")
+    emulator_parser.add_argument("--for", dest="need", choices=["perf", "tablet"],
+                                 help="with --wait-free: a performance measurement (a GPU-rendering device first), "
+                                      "or an AC only a tablet screen shows (smallest width >= 600 dp: a tablet AVD "
+                                      "starts, or waits for the run holding it); kept for the run's later device steps")
     emulator_parser.add_argument("--min-api", dest="min_api", type=int,
                                  help="with --wait-free: the API the measurement needs (e.g. a benchmark module's minSdk)")
     emulator_parser.add_argument("--new-avd", dest="new_avd", choices=["yes", "no"],

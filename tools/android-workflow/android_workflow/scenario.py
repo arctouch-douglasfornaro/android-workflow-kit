@@ -95,8 +95,8 @@ def build(target: Path, name: str, patch: Path, config: dict[str, Any] | None = 
     """Apply, build the APK, revert: one call, so the checkout is only patched while Gradle runs."""
     from android_workflow.base import _run as run_build, find_apks
     from android_workflow.cli import read_json, worktree_build_lock
-    from android_workflow.locks import build_slot
-    from android_workflow.replay import _digest, _pick_apk
+    from android_workflow.locks import PRIORITY_DEVICE, build_slot
+    from android_workflow.replay import _digest, _pick_apk, slot_waiter
 
     if not NAME_RE.match(name):
         raise ValueError("--name: lowercase letters, digits and dashes, 2 to 41 characters")
@@ -123,7 +123,9 @@ def build(target: Path, name: str, patch: Path, config: dict[str, Any] | None = 
     marker = agent_dir / APPLIED_FILE
     log = folder / f"{name}-build.log"
     timeout = int((config.get("execution") or {}).get("command_timeout_seconds") or 900) * 2
-    with worktree_build_lock(target), build_slot(f"scenario build ({target.name})", config):
+    with worktree_build_lock(target), build_slot(f"scenario build ({target.name})", config,
+                                                 on_wait=slot_waiter(target, f"the {name} scenario build"),
+                                                 priority=PRIORITY_DEVICE, owner=target):
         marker.write_text(json.dumps({"name": name, "patch": str(kept), "before": before, "at": time.time()}) + "\n",
                           encoding="utf-8")
         applied_now = _git(target, "apply", str(kept))

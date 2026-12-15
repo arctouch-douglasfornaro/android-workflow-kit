@@ -241,7 +241,7 @@ CLI cleanup --target T [--all] [--pr N] [--base] [--dry-run]
      `resume` for that agent: resume it to write the file, never write it yourself. `wait_device` starting with `booting`: an
      emulator is starting for this run (`CLI emulator --wait`); otherwise it names the run holding each
      device and `CLI emulator --wait-free` returns once this run has one (a performance ticket already gets a
-     GPU device first; one whose measurement needs an API, e.g. a benchmark module's minSdk, adds `--for perf --min-api N`). Past `device.wait_max_seconds`
+     GPU device first; one whose measurement needs an API, e.g. a benchmark module's minSdk, adds `--for perf --min-api N`; an AC only a tablet shows, `--for tablet`). A `wait` with `build_wait`: the run's build is queued for a build slot; keep waiting, it is not stuck. Past `device.wait_max_seconds`
      (900) of waiting it answers `ask_user` instead (keep waiting / JVM renders / skip the device).
    - `spawn` with `with_agent` (route `both`): spawn both in the same turn: `aw-device` for the AC that
      need a running app and the `with_agent` (`aw-media` mode `render`) for `render_ac`, the states the

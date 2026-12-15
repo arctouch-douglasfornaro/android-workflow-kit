@@ -112,6 +112,10 @@ the setting only when an AC is about what happens when it changes at runtime.
 - `serial`: the device `CLI next` leased to this run. Use only that serial (`adb -s`, `maestro
   --device`), never another one `adb devices` lists: another run, or the developer, may be using it.
   Never start, wipe or close an emulator. Not ready → `BLOCKED` (never PASS without a device).
+- An AC that only shows on a tablet or wide layout while your device is phone-size: run `CLI emulator
+  --target TARGET --wait-free --for tablet` (it starts a tablet AVD or waits for the run holding one)
+  and check that AC on the serial it returns; that serial is now the run's device. Report the AC
+  BLOCKED for want of a tablet only when that command fails, quoting its `reason`.
 - Never run Gradle: `CLI device replay` installs the current build, `CLI device install --target TARGET
   --serial <serial>` installs it alone; its answer is your proof of the build. Use
   `device.application_id` from the profile (flavors included).

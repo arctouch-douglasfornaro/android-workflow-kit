@@ -1257,9 +1257,10 @@ def _done(state: dict[str, Any], context: dict[str, Any], why: str) -> dict[str,
 
 def next_action(target: Path, record: bool = True, no_device: bool = False) -> dict[str, Any]:
     answer = _decide(target, record, no_device)
-    if record:
-        from android_workflow import decide
+    from android_workflow import decide
 
+    decide.note_build_wait(target, answer)
+    if record:
         try:
             decide.settle_device(agent_dir_for(target), answer)
         except FileNotFoundError:

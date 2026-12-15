@@ -471,18 +471,39 @@ DEFAULT_PERF_API = 34  # the AVD to suggest when no API is asked for: a recent i
 
 def run_need(run: Path | None) -> dict[str, Any] | None:
     """The need this run's device steps ask for: RUN/device-need.json, else `{"perf": true}` on a
-    performance ticket, else None (a replay that measures nothing takes any device, as before)."""
+    performance ticket, else None (a replay that measures nothing takes any device, as before); plus
+    the screen kind the Planner asked for (`device_kind` in ticket-spec.json or review-spec.json:
+    `{"kind": "tablet"}`) when device-need.json names none."""
     if run is None:
         return None
+    need: dict[str, Any] | None = None
     try:
         saved = json.loads((run / NEED_FILE).read_text(encoding="utf-8"))
         if isinstance(saved, dict) and saved:
-            return saved
+            need = saved
     except (OSError, ValueError):
         pass
-    from android_workflow.flows import _perf_ticket
+    if need is None:
+        from android_workflow.flows import _perf_ticket
 
-    return {"perf": True} if _perf_ticket(run) else None
+        need = {"perf": True} if _perf_ticket(run) else None
+    kind = planned_kind(run)
+    if kind and not (need or {}).get("kind"):
+        need = {**(need or {}), "kind": kind}
+    return need
+
+
+def planned_kind(run: Path) -> str | None:
+    """`tablet` when the Planner said a device AC needs a tablet screen (`device_kind` in the spec)."""
+    for name in ("ticket-spec.json", "review-spec.json"):
+        try:
+            value = json.loads((run / name).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        kind = value.get("device_kind") if isinstance(value, dict) else None
+        if kind in KINDS and kind != "phone":
+            return str(kind)
+    return None
 
 
 def save_need(run: Path | None, need: dict[str, Any] | None) -> None:
@@ -509,8 +530,39 @@ def fit_note(run: Path | None) -> str | None:
     return str(value.get("reason")) if isinstance(value, dict) and value.get("reason") else None
 
 
+KINDS = ("phone", "tablet")
+TABLET_DP = 600  # the smallest width from which Android lays a screen out as a tablet (sw600dp)
+
+
+def screen_kind(adb: str, serial: str) -> str:
+    """`tablet` when the device's smallest width is at least 600 dp (`wm size` / `wm density`), else
+    `phone` (also when the device does not say)."""
+    def shell(*args: str) -> str:
+        result = _run([adb, "-s", serial, "shell", *args], timeout=15)
+        return result.stdout if result and result.returncode == 0 else ""
+
+    sizes = re.findall(r"(\d+)x(\d+)", shell("wm", "size"))
+    densities = re.findall(r"(\d+)", shell("wm", "density"))
+    if not sizes or not densities:
+        return "phone"
+    width, height = (int(value) for value in sizes[-1])  # an `Override size` comes after the physical one
+    density = int(densities[-1])
+    return "tablet" if min(width, height) * 160 / max(density, 1) >= TABLET_DP else "phone"
+
+
+def need_text(need: dict[str, Any]) -> str:
+    """What `need` asks for, in words: `GPU rendering, API >= 34, a tablet screen (smallest width >= 600 dp)`."""
+    parts = (["GPU rendering"] if need.get("perf") else []) \
+        + ([f"API >= {need['min_api']}"] if need.get("min_api") else []) \
+        + ([f"a {need['kind']} screen" + (f" (smallest width >= {TABLET_DP} dp)" if need["kind"] == "tablet" else "")]
+           if need.get("kind") else [])
+    return ", ".join(parts) or "any device"
+
+
 def _fits(found: dict[str, Any], need: dict[str, Any]) -> str | None:
-    """Why a device (`{"renderer", "api"}`) does not fit `need`; None when it fits."""
+    """Why a device (`{"renderer", "api", "kind"}`) does not fit `need`; None when it fits."""
+    if need.get("kind") and found.get("kind") and found["kind"] != need["kind"]:
+        return f"a {found['kind']} screen, not a {need['kind']}"
     if need.get("perf") and found.get("renderer") == "software":
         return "software rendering"
     minimum = need.get("min_api")
@@ -519,18 +571,34 @@ def _fits(found: dict[str, Any], need: dict[str, Any]) -> str | None:
     return None
 
 
-def device_fit(adb: str, serial: str, need: dict[str, Any]) -> dict[str, Any]:
-    """`{"serial", "renderer", "api", "why", "misfit"}`: what `serial` renders with, read from the device."""
-    from android_workflow.perf import device_renderer
+def device_fit(adb: str, serial: str, need: dict[str, Any], avd: str | None = None) -> dict[str, Any]:
+    """`{"serial", "renderer", "api", "kind", "why", "misfit"}`: what `serial` renders with (read from the
+    device, only when `need` asks for GPU or an API) and its screen kind (from its AVD when the workflow
+    started it, else from the device)."""
+    found: dict[str, Any] = {}
+    if need.get("perf") or need.get("min_api"):
+        from android_workflow.perf import device_renderer
 
-    found = device_renderer(serial, adb)
+        found.update(device_renderer(serial, adb))
+    if need.get("kind"):
+        found["kind"] = avd_kind(avd) if avd else screen_kind(adb, serial)
     return {"serial": serial, **found, "misfit": _fits(found, need)}
+
+
+def _fit_of(adb: str, serial: str, need: dict[str, Any], pool: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """`device_fit`, reading the screen kind of an emulator the workflow started from its AVD."""
+    avd = (pool.get(serial) or {}).get("avd") if need.get("kind") else None
+    return device_fit(adb, serial, need, avd) if avd else device_fit(adb, serial, need)
+
+
+def _avd_found(name: str) -> dict[str, Any]:
+    return {"renderer": avd_renderer(name), "api": avd_api(name), "kind": avd_kind(name)}
 
 
 def fitting_avds(avds: list[str], preferred: list[str], need: dict[str, Any]) -> list[str]:
     """The AVDs whose config.ini fits `need`, in `rank_avds` order, an explicit GPU before `auto`."""
     fit = [name for name in rank_avds(avds, preferred)
-           if not _fits({"renderer": avd_renderer(name), "api": avd_api(name)}, need)]
+           if not _fits(_avd_found(name), need)]
     return sorted(fit, key=lambda name: avd_renderer(name) != "gpu")
 
 
@@ -541,15 +609,20 @@ def avd_to_create(need: dict[str, Any], avds: list[str]) -> dict[str, Any]:
     api = int(need.get("min_api") or DEFAULT_PERF_API)
     abi = "arm64-v8a" if platform.machine().lower() in {"arm64", "aarch64"} else "x86_64"
     image = f"system-images;android-{api};google_apis;{abi}"
-    name = f"Perf_API_{api}"
-    return {"system_image": image, "name": name, "config": {"hw.gpu.enabled": "yes", "hw.gpu.mode": "host"},
-            "commands": [f'sdkmanager "{image}"',
-                         f'avdmanager create avd -n {name} -k "{image}" -d pixel_6',
-                         f"set hw.gpu.enabled=yes and hw.gpu.mode=host in {name}.avd/config.ini"],
-            "why": f"none of the {len(avds)} AVD(s) on this machine renders on the GPU"
-                   + (f" with API >= {need['min_api']}" if need.get("min_api") else ""),
+    tablet = need.get("kind") == "tablet"
+    name = f"{'Tablet' if tablet else 'Perf'}_API_{api}"
+    gpu = bool(need.get("perf"))
+    commands = [f'sdkmanager "{image}"',
+                f'avdmanager create avd -n {name} -k "{image}" -d {"pixel_tablet" if tablet else "pixel_6"}']
+    if gpu:
+        commands.append(f"set hw.gpu.enabled=yes and hw.gpu.mode=host in {name}.avd/config.ini")
+    return {"system_image": image, "name": name, "kind": "tablet" if tablet else "phone",
+            "config": {"hw.gpu.enabled": "yes", "hw.gpu.mode": "host"} if gpu else {},
+            "commands": commands,
+            "why": f"none of the {len(avds)} AVD(s) on this machine fits ({need_text(need)})",
             "note": "created only after the developer says yes (`next` asks: it downloads several GB); "
-                    "without a yes the run measures without frame numbers"}
+                    + ("without a yes the run measures without frame numbers" if gpu and not tablet
+                       else "without a yes the AC that need it stay unverified on the device")}
 
 
 def _preferred_avds(target: Path) -> list[str]:
@@ -698,7 +771,7 @@ def claim(target: Path, record: bool = True, avd: str | None = None, headless: b
         held = leases()
         for serial in held_by(run):
             if serial in ready and _booted(adb, serial):
-                fit = device_fit(adb, serial, need) if need else None
+                fit = _fit_of(adb, serial, need, pool) if need else None
                 if fit and fit["misfit"] and record and not _measured_on(run, serial):
                     release(run, serial=serial)  # nothing measured on it yet: look for one that fits below
                     continue
@@ -723,7 +796,7 @@ def claim(target: Path, record: bool = True, avd: str | None = None, headless: b
                                           (pool.get(serial) or {}).get("avd") != prefer.get("avd")))
         fits: dict[str, dict[str, Any]] = {}
         if need and free:
-            fits = {serial: device_fit(adb, serial, need) for serial in free}
+            fits = {serial: _fit_of(adb, serial, need, pool) for serial in free}
             good = [serial for serial in free if not fits[serial]["misfit"]]
             if good:
                 free = good + [serial for serial in free if serial not in good]
@@ -774,7 +847,8 @@ def claim(target: Path, record: bool = True, avd: str | None = None, headless: b
                     "reason": "a phone is connected but USB debugging is not authorized: accept the prompt on the phone"}
         return {"status": "busy", "holders": holders, **({"dedicated": True} if only_ours else {}),
                 "reason": f"every device is in use and {len(pool)} of device.max_emulators={maximum} emulators already run"
-                          + ("; device.dedicated: devices the developer opened or connected are never used" if only_ours else "")}
+                          + ("; device.dedicated: devices the developer opened or connected are never used" if only_ours else "")
+                          + (f"; this run needs {need_text(need)}" if need and need.get("kind") else "")}
 
 
 def _measured_on(run: Path, serial: str) -> bool:
@@ -804,12 +878,21 @@ def _avd_that_fits(target: Path, adb: str, need: dict[str, Any], pool: dict[str,
 
 def _unmet(target: Path, adb: str, run: Path, need: dict[str, Any], record: bool, pool: dict[str, dict[str, Any]],
            listed: list[dict[str, str]], avd: str | None, headless: bool | None) -> dict[str, Any] | None:
-    """No free device fits `need`: start an AVD that fits when the pool may grow; with a minimum API asked
-    for, wait (`busy`) for a running emulator of an AVD that fits; else None (the caller takes a free
-    device that does not fit and says so)."""
+    """No free device fits `need`: start an AVD that fits when the pool may grow (for a screen kind, also
+    by closing an emulator of the pool nobody leases that does not fit); with a minimum API or a screen
+    kind asked for, wait (`busy`) for a running emulator of an AVD that fits; else None (the caller takes
+    a free device that does not fit and says so)."""
     from android_workflow.locks import acquire, leases, run_label
 
     name = avd or _avd_that_fits(target, adb, need, pool, listed)
+    if name and len(pool) >= _max_emulators(target) and need.get("kind") and record:
+        held = leases()
+        idle = [item for serial, item in pool.items()
+                if serial not in held and _fits(_avd_found(str(item.get("avd"))), need)]
+        if idle:  # the pool is full of phones nobody uses right now: one makes room for the tablet
+            _kill(adb, idle[0], grace=10)
+            _write_pool([item for item in _read_pool() if str(item.get("serial")) != str(idle[0].get("serial"))])
+            pool = {serial: item for serial, item in pool.items() if serial != str(idle[0].get("serial"))}
     if name and len(pool) < _max_emulators(target):
         if not record:
             return {"status": "would_start", "avd": name, "reason": f"no free device fits: {name} starts for this run"}
@@ -818,14 +901,13 @@ def _unmet(target: Path, adb: str, run: Path, need: dict[str, Any], record: bool
             acquire(str(started["serial"]), run)
             return {**started, "leased": True, "fit": {"avd": name, "renderer": avd_renderer(name),
                                                         "api": avd_api(name), "misfit": None}}
-    if need.get("min_api"):
+    if need.get("min_api") or need.get("kind"):
         held = leases()
         busy = {serial: run_label((held.get(serial) or {}).get("run") or "?") for serial, item in pool.items()
-                if serial in held and not _fits({"renderer": avd_renderer(str(item.get("avd"))),
-                                                 "api": avd_api(str(item.get("avd")))}, need)}
+                if serial in held and not _fits(_avd_found(str(item.get("avd"))), need)}
         if busy:
             return {"status": "busy", "holders": busy,
-                    "reason": f"the emulators that fit (GPU, API >= {need['min_api']}) are in use: "
+                    "reason": f"the emulators that fit ({need_text(need)}) are in use: "
                               + ", ".join(f"{serial} ({label})" for serial, label in busy.items())}
     return None
 
@@ -845,8 +927,9 @@ def _fit_record(target: Path, run: Path, need: dict[str, Any], fit: dict[str, An
     emulator = emulator_path(target)
     avds = list_avds(emulator) if emulator else []
     fitting = fitting_avds(avds, _preferred_avds(target), need)
-    wanted = "GPU rendering" + (f", API >= {need['min_api']}" if need.get("min_api") else "")
-    fit = {**fit, "reason": f"no device that fits a performance measurement ({wanted}) is free or can start: "
+    wanted = need_text(need)
+    what = "a performance measurement" if need.get("perf") and not need.get("kind") else "this run"
+    fit = {**fit, "reason": f"no device that fits {what} ({wanted}) is free or can start: "
                             f"{fit['serial']} has {fit['misfit']}"
                             + (f"; {', '.join(fitting)} fit(s) but cannot start now" if fitting
                                else "; no AVD on this machine fits")}
@@ -1016,7 +1099,9 @@ def wait_free(target: Path, timeout: float | None = None, poll: float = 5.0,
     limit = timeout if timeout is not None else DEFAULT_FREE_TIMEOUT
     deadline = time.monotonic() + limit
     if need:
-        save_need(_run_of(target), need)
+        run = _run_of(target)
+        need = {**(run_need(run) or {}), **need}  # a tablet asked for keeps the run's GPU need, and back
+        save_need(run, need)
     while True:
         current = claim(target, need=need)
         if current.get("status") in {"ready", "connected"}:
@@ -1043,6 +1128,7 @@ def dispatch_emulator(target: Path, args: argparse.Namespace) -> tuple[dict[str,
                 "next": "CLI next --target TARGET" + ("" if args.new_avd == "no" else
                                                       " once the AVD exists (the CLI never creates it)")}, 0
     need = {key: value for key, value in (("perf", getattr(args, "need", None) == "perf" or None),
+                                          ("kind", "tablet" if getattr(args, "need", None) == "tablet" else None),
                                           ("min_api", getattr(args, "min_api", None))) if value} or None
     if getattr(args, "wait_free", False):
         result = wait_free(target, timeout=args.timeout, need=need)
