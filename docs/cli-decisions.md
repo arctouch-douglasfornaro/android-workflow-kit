@@ -236,7 +236,13 @@ Implementers of a team with each other (one owner per file).
   closes an idle phone of a full pool to make room, or waits for the run holding the tablet; with no
   tablet AVD, `next` asks before one is created (default no);
 - one base build per repository at a time; its APKs are cached by base commit, so the second run on
-  the same base gets them at once;
+  the same base gets them at once. New branches start from today's base (`daily_base.py`): before it,
+  each worktree started from the tip of the moment, so a day of five tickets meant five base commits,
+  five base builds and Gradle state shared by none. The pin moves forward, never back, only when a
+  ticket needs newer code: a commit merged after it names the ticket, a file `plan.md` names changed
+  on the base branch (checked once after the Planner, when the branch has no commit yet and a
+  fast-forward is safe), or an agent asks (`CLI base refresh`). A branch with commits of its own is
+  never moved here: merging the base branch is `pr sync`'s job;
 - each run has its own device: the first time it needs one it leases a ready device nobody uses (an
   emulator already open, a phone), else one more emulator starts just for it, up to
   `device.max_emulators` (default: one per 12 GB of memory, 2 to 4; AVDs in `device.avd` order (a name or a list), then phones before tablets; a busy or failing one falls back to the next AVD that is not

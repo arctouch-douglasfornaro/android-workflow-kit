@@ -60,6 +60,12 @@ def current_status(target: Path) -> dict[str, Any]:
     if record.get("status") == "running" and not starting and not pid_alive(record.get("pid")):
         record = {**record, "status": "failed", "reason": "build process ended without a result"}
         write_record(target, record)
+    if record.get("status") in {"passed", "failed"} and record.get("sha"):
+        from android_workflow.base import base_commit
+
+        now = base_commit(target)
+        if now and now != record["sha"]:  # the base moved (`daily_base.refresh`): that APK is another commit's
+            return {"status": "not_started", "stale_sha": record["sha"], "sha": now}
     return record or {"status": "not_started"}
 
 

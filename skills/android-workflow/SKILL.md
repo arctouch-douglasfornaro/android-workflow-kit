@@ -165,7 +165,9 @@ CLI cleanup --target T [--all] [--pr N] [--base] [--dry-run]
    there: never share one checkout between two sessions), `TARGET` becomes the printed
    `worktree_path`. `start` refuses a checkout where another ticket's agent is still working; only
    when the user confirms that session is gone, `start --take-over`. Starting a ticket in a new
-   worktree closes its unfinished copy in the other checkout as `moved`. The script initialises what the main checkout already
+   worktree closes its unfinished copy in the other checkout as `moved`. A new branch starts from
+   today's base (`daily_base:` in its output): one pinned commit per repository per day, so every
+   ticket of the day shares one base APK; it moves forward by itself when a ticket needs newer code. The script initialises what the main checkout already
    uses (initialised submodules, `local.properties`) and prints `bootstrap_*` lines; relay any
    `bootstrap_submodule … failed` or `bootstrap_not_copied` line to the user and STOP until they
    answer; no agent works around it (nor runs the repository's own worktree setup scripts).

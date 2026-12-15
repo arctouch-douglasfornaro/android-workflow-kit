@@ -35,6 +35,11 @@ class RepoCase(unittest.TestCase):
     def setUp(self) -> None:
         root = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        # Today's base pin (daily_base) lives in the kit's state: never the developer's.
+        state = os.environ.get("ANDROID_WORKFLOW_STATE_HOME")
+        os.environ["ANDROID_WORKFLOW_STATE_HOME"] = os.path.join(root, "state")
+        self.addCleanup(lambda: os.environ.__setitem__("ANDROID_WORKFLOW_STATE_HOME", state) if state
+                        else os.environ.pop("ANDROID_WORKFLOW_STATE_HOME", None))
         self.origin = os.path.join(root, "origin.git")
         self.dir = os.path.join(root, "work")
         run(root, "init", "-q", "--bare", self.origin)
@@ -175,6 +180,33 @@ class TestStartPoint(RepoCase):
         self.assertNotEqual(stale_local, head, "branched from the stale local base")
         self.assertEqual(run(self.dir, "rev-parse", "origin/master"), head)
         self.assertTrue(os.path.exists(os.path.join(self.dir, "theirs.txt")))
+
+    def test_the_second_new_worktree_of_the_day_starts_from_todays_base(self) -> None:
+        """One base commit per day: a colleague's push after the first ticket does not give the second
+        ticket another base (and another cold base build); `daily_base` moves it only when needed."""
+        rc = fw.main(["--ticket", "XYZ-21", "--title", "first", "--username", "me",
+                      "--repo-root", self.dir, "--worktree", "--no-bootstrap"])
+        self.assertEqual(0, rc)
+        pinned = run(self.dir, "rev-parse", "origin/master")
+        other = os.path.join(os.path.dirname(self.dir), "other")
+        run(os.path.dirname(self.dir), "clone", "-q", self.origin, other)
+        run(other, "checkout", "-q", "-B", "master", "origin/master")
+        run(other, "config", "user.email", "other@example.com")
+        run(other, "config", "user.name", "Other")
+        with open(os.path.join(other, "theirs.txt"), "w") as f:
+            f.write("theirs\n")
+        run(other, "add", "theirs.txt")
+        run(other, "commit", "-qm", "colleague commit")
+        run(other, "push", "-q", "origin", "master")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = fw.main(["--ticket", "XYZ-22", "--title", "second", "--username", "me",
+                          "--repo-root", self.dir, "--worktree", "--no-bootstrap"])
+        self.assertEqual(0, rc)
+        path = next(line.split(": ", 1)[1] for line in out.getvalue().splitlines() if line.startswith("worktree_path: "))
+        self.assertEqual(pinned, run(path, "rev-parse", "HEAD"))
+        self.assertNotEqual(pinned, run(self.dir, "rev-parse", "origin/master"))
+        self.assertIn("daily_base: ", out.getvalue())
 
     def test_start_point_falls_back_to_local_base_without_a_remote_ref(self) -> None:
         run(self.dir, "remote", "remove", "origin")

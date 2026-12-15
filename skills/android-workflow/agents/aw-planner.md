@@ -52,7 +52,11 @@ The only planning role for `/android-workflow`. One pass, short output.
 3. Localizer: open at most the top 8 `change-set-map.json` candidates. Drop generic matches,
    add the real files (≤5 extra) found by following symbols from the ticket's screen/feature.
    Name the pattern to copy at `file:line` (from Code patterns when a row fits) and any
-   existing component/helper to reuse, so the Implementer does not write a duplicate.
+   existing component/helper to reuse, so the Implementer does not write a duplicate. Write each
+   file you name with its path in `plan.md`: `CLI next` moves the checkout to the base branch's tip
+   when one of them changed there since today's base. The ticket builds on work merged today (a
+   linked ticket or PR already merged, code it expects that this checkout lacks but `git log
+   origin/<base>` has) → `CLI base refresh --target TARGET --reason "<what is missing>"` before planning on it.
 4. Decide `device_required` (yes if any AC is visual, navigation, lifecycle, permission,
    notification, deep link, WorkManager or DI wiring at runtime, **or audio played or an analytics
    event / log line emitted**: those are proven on the device from the filtered logcat, never

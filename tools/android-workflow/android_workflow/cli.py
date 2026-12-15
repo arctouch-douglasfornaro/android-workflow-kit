@@ -134,7 +134,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         # Downstream modules that reference a changed declaration get compile + unit tests.
         "max_consumer_modules": 12,
     },
-    "execution": {"command_timeout_seconds": 900},
+    # `daily_base`: every new branch of the day starts from one pinned base commit (daily_base.py).
+    "execution": {"command_timeout_seconds": 900, "daily_base": True},
     # Device minutes of performance measuring per level (0, 1, 2): past it the level drops by one.
     "perf": {"budget_minutes": [10, 10, 60]},
     # Slack channels /next-work reads for requests besides the developer's mentions, and Linear epics whose
@@ -4805,6 +4806,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         metavar="REASON",
         help="the run stopped after the code was written: deliver a draft PR that lists what is unresolved",
     )
+    base_parser = subparsers.add_parser(
+        "base", help="today's base commit: status, or refresh (fast-forward to the base branch's tip and move the pin)")
+    base_parser.add_argument("base_action", choices=("status", "refresh"))
+    base_parser.add_argument("--target", required=True, type=Path)
+    base_parser.add_argument("--reason", help="refresh: why the checkout needs what was merged after today's base")
     prebuild_parser = subparsers.add_parser(
         "prebuild", help="build the base APK in the background while the Planner works",
     )
@@ -5266,6 +5272,15 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
 
         auto_collect(target)  # the run's findings into the rule-mining store; no network, never fails finish
         return finished, 0
+    if args.command == "base":
+        from android_workflow import daily_base
+
+        if args.base_action == "status":
+            return {"enabled": daily_base.enabled(target), "pin": daily_base.read_pin(target),
+                    "check": read_json(run_dir(target) / daily_base.CHECK_FILE)
+                    if (run_dir(target) / daily_base.CHECK_FILE).is_file() else None}, 0
+        result = daily_base.refresh(target, args.reason or "asked for (CLI base refresh)")
+        return result, 0 if result.get("status") in {"moved", "current"} else 1
     if args.command == "prebuild":
         from android_workflow.prebuild import current_status, start_prebuild, wait_prebuild
 

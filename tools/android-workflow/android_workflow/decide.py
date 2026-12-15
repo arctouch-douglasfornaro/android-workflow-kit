@@ -478,6 +478,17 @@ def uses_device(answer: dict[str, Any]) -> bool:
     return "--serial" in command or command.startswith("CLI device ")
 
 
+def _catch_up_base(target: Path, agent_dir: Path) -> None:
+    """After the Planner, before any code: move the checkout to the base branch's tip when the plan names
+    a file that changed there since today's base (`daily_base.catch_up`, once per run). Never blocks."""
+    from android_workflow import daily_base
+
+    try:
+        daily_base.catch_up(target, agent_dir)
+    except (OSError, ValueError, RuntimeError):
+        pass
+
+
 WAIT_STEPS = frozenset({"wait", "wait_prebuild", "wait_device"})
 
 
@@ -632,6 +643,8 @@ def _decide(target: Path, agent_dir: Path, no_device: bool, no_watch: bool = Fal
 
     implementer = stages.get("T4") or {}
     lead = stages.get("T4L") or {}
+    if level != "express" and not implementer.get("status") and record:
+        _catch_up_base(target, agent_dir)
     team = _read(agent_dir / "team-plan.json")
     if implementer.get("status") == "integrating" or (implementer.get("slices") and lead.get("status") != "completed"
                                                        and all((item or {}).get("status") == "completed"
@@ -1134,6 +1147,10 @@ def _device_before(target: Path, agent_dir: Path, spec: dict[str, Any], state: d
     from android_workflow.prebuild import current_status
 
     build = current_status(target)
+    if build.get("stale_sha") and record:
+        from android_workflow.prebuild import start_prebuild
+
+        build = start_prebuild(target)  # the base moved after the Planner: build (or reuse) the new one
     if build.get("status") == "running":
         # Bounded: the Implementer may return first, and then the run moves on (the late before
         # replays the flows on the base APK once it exists).

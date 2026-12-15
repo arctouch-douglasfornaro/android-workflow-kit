@@ -344,12 +344,38 @@ def checkout_busy(repo_root, ticket, current, base, now=None):
     return None
 
 
+def daily_start(repo_root, remote_base, ticket, result):
+    """Where a NEW branch starts: today's pinned base commit of the repository (one base APK and one
+    Gradle state for every ticket of the day; `android_workflow.daily_base`), else `remote_base`.
+    Only for a remote base (`origin/<name>`); any failure falls back to the tip as before."""
+    if not remote_base.startswith("origin/"):
+        return remote_base
+    try:
+        kit = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools", "android-workflow")
+        if kit not in sys.path:
+            sys.path.insert(0, kit)
+        from pathlib import Path
+
+        from android_workflow.daily_base import start_point
+
+        found = start_point(Path(repo_root), remote_base, ticket if is_valid_ticket(ticket) else None)
+    except Exception as error:  # noqa: BLE001 - the pin is an optimisation: never block the branch
+        result["daily_base"] = f"unavailable ({error}): {remote_base}"
+        return remote_base
+    if not found.get("sha"):
+        return remote_base
+    result["daily_base"] = f"{found['sha'][:10]}: {found['reason']}"
+    return found["sha"]
+
+
 def emit(result):
     for key in ("base_branch", "username", "username_source", "feature_id",
                 "branch", "current_branch", "action", "start_point", "sync", "worktree_path"):
         print(f"{key}: {result.get(key, '-')}")
     if result.get("auto_worktree"):
         print(f"auto_worktree: {result['auto_worktree']} (TARGET is worktree_path)")
+    if result.get("daily_base"):
+        print(f"daily_base: {result['daily_base']}")
     boot = result.get("bootstrap")
     if boot:
         for sub, outcome in boot["submodules"].items():
@@ -485,7 +511,7 @@ def main(argv=None):
                 result["start_point"] = branch
                 result["sync"] = sync_with_remote(branch, path)
             else:
-                start = f"origin/{branch}" if remote_only else remote_base
+                start = f"origin/{branch}" if remote_only else daily_start(repo_root, remote_base, args.ticket, result)
                 git(["worktree", "add", path, "-b", branch, start], repo_root)
                 result["action"] = "reused-remote-branch-worktree" if remote_only else "created-worktree"
                 result["start_point"] = start
@@ -505,7 +531,8 @@ def main(argv=None):
         # spec resolves the base as `origin/<name>` for exactly this reason. Fall back to the local
         # name when there is no remote ref (a repo with no origin, or a brand-new base).
         remote_base = f"origin/{base}" if remote_branch_exists(base, repo_root) else base
-        start_point = f"origin/{branch}" if remote_only else remote_base
+        start_point = f"origin/{branch}" if remote_only or exists \
+            else daily_start(repo_root, remote_base, args.ticket, result)
 
         if use_worktree:
             path = result["worktree_path"]
