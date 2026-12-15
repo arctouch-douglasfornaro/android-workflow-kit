@@ -141,6 +141,122 @@ class EscalationAndMergeTests(unittest.TestCase):
         self.assertIn("both reviewers raised", reasons[0])
 
 
+class SecondEngineTests(unittest.TestCase):
+    """`review.second_engine`: the second Reviewer on another provider, run headless by `CLI review second`."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.target = Path(self.tmp.name)
+        self.run = self.target / "run"
+        self.run.mkdir()
+        (self.target / ".ai").mkdir()
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def configure(self, **review: str) -> None:
+        (self.target / ".ai" / "android-workflow.json").write_text(json.dumps({"review": review}), encoding="utf-8")
+
+    def entry(self) -> dict:
+        return {**panel.second_spawn("review.panel is always", escalated=False), "mode": "full", "tree": "t1"}
+
+    def test_config_and_which_provider(self) -> None:
+        from unittest import mock
+
+        self.assertEqual(panel.config(self.target)["second_engine"], "same")
+        self.configure(second_engine="other", second_model="gpt-x")
+        self.assertEqual((panel.config(self.target)["second_engine"], panel.config(self.target)["second_model"]),
+                         ("other", "gpt-x"))
+        with mock.patch.object(panel.shutil, "which", return_value="/bin/x"):
+            self.assertEqual(panel.second_engine(self.target, "claude"), "codex")
+            self.assertEqual(panel.second_engine(self.target, "codex"), "claude")
+            self.assertIsNone(panel.second_engine(self.target, "cursor"))  # no other provider to pick
+            self.configure(second_engine="codex")
+            self.assertIsNone(panel.second_engine(self.target, "codex"))  # the host itself: its own subagent
+            self.configure(second_engine="bogus")
+            self.assertIsNone(panel.second_engine(self.target, "claude"))
+        self.configure(second_engine="codex")
+        with mock.patch.object(panel.shutil, "which", return_value=None):
+            self.assertIsNone(panel.second_engine(self.target, "claude"))  # its CLI is not installed
+
+    def test_a_worktree_reads_keys_its_copy_lacks_from_the_main_checkout(self) -> None:
+        main = self.target / "main"
+        main.mkdir()
+        git(main, "init", "-q")
+        git(main, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "base")
+        (main / ".ai").mkdir()
+        (main / ".ai" / "android-workflow.json").write_text(json.dumps({"review": {"panel": "always", "second_engine": "other"}}))
+        tree = self.target / "tree"
+        git(main, "worktree", "add", "-q", str(tree))
+        (tree / ".ai").mkdir()
+        (tree / ".ai" / "android-workflow.json").write_text(json.dumps({"review": {"post_mode": "full", "panel": "auto"}}))
+        settings = panel.config(tree)
+        self.assertEqual((settings["mode"], settings["second_engine"]), ("auto", "other"))
+
+    def test_remote_names_a_command_and_writes_the_request(self) -> None:
+        from unittest import mock
+
+        self.assertEqual(panel.remote(self.target, self.run, self.entry(), host="claude"), self.entry())
+        self.configure(second_engine="other")
+        with mock.patch.object(panel.shutil, "which", return_value="/bin/codex"):
+            dry = panel.remote(self.target, self.run, self.entry(), host="claude", write=False)
+            self.assertFalse((self.run / panel.REQUEST_FILE).exists())
+            answer = panel.remote(self.target, self.run, self.entry(), host="claude")
+        self.assertEqual(dry, answer)
+        self.assertNotIn("agent", answer)
+        self.assertEqual((answer["engine"], answer["model"], answer["command"]),
+                         ("codex", "gpt-6.2-sol", "CLI review second --target TARGET"))
+        self.assertEqual(answer["role"], "second")
+        request = read_json(self.run / panel.REQUEST_FILE)
+        self.assertEqual((request["status"], request["tree"], request["effort"]), ("requested", "t1", "high"))
+        prompt = panel.second_prompt(self.target, self.run, request)
+        self.assertIn("agents/aw-reviewer.md", prompt)
+        self.assertIn(f"{self.run}/{panel.SECOND_FILE}", prompt)
+        self.assertNotIn('"RUN/', prompt)
+
+    def test_run_second_checks_the_review_and_falls_back_once(self) -> None:
+        from unittest import mock
+
+        self.configure(second_engine="codex")
+        with mock.patch.object(panel.shutil, "which", return_value="/bin/codex"):
+            panel.remote(self.target, self.run, self.entry(), host="claude")
+        calls = []
+
+        def writes(command, **kwargs):
+            calls.append((command, kwargs))
+            (self.run / panel.SECOND_FILE).write_text(json.dumps({"status": "approved", "blocking": []}))
+            return subprocess.CompletedProcess(command, 0, "", "")
+
+        done = panel.run_second(self.target, self.run, runner=writes)
+        self.assertEqual((done["status"], done["engine"], done["verdict"]), ("done", "codex", "approved"))
+        command, kwargs = calls[0]
+        self.assertEqual(command[:2], ["codex", "exec"])
+        self.assertIn("gpt-6.2-sol", command)
+        self.assertEqual(kwargs["env"]["ANDROID_WORKFLOW_HOST"], "codex")
+        self.assertNotIn("CLAUDECODE", kwargs["env"])
+        self.assertEqual(read_json(self.run / panel.SECOND_FILE)["reviewed_by"],
+                         {"engine": "codex", "model": "gpt-6.2-sol"})
+        merged = panel.merge({"status": "approved"}, read_json(self.run / panel.SECOND_FILE), {"size": 2})
+        self.assertEqual(merged["panel"]["second_by"]["engine"], "codex")
+        self.assertIn("second on codex gpt-6.2-sol", panel.summary(merged))
+
+        def nothing(command, **kwargs):
+            return subprocess.CompletedProcess(command, 1, "", "model not found")
+
+        failed = panel.run_second(self.target, self.run, runner=nothing)
+        self.assertEqual(failed["status"], "failed")
+        self.assertIn("model not found", failed["error"])
+        self.assertFalse((self.run / panel.SECOND_FILE).exists())
+        self.assertTrue(panel.remote_failed(self.run))
+        with mock.patch.object(panel.shutil, "which", return_value="/bin/codex"):
+            fallback = panel.remote(self.target, self.run, self.entry(), host="claude")
+        self.assertEqual(fallback["agent"], "aw-reviewer")  # the host's own subagent now
+        self.assertIn("failed", fallback["note"])
+        panel.mark_fallback(self.run)
+        self.assertFalse(panel.remote_failed(self.run))
+        self.assertEqual(panel.run_second(self.target, self.run / "missing")["status"], "error")
+
+
 class PanelRunTests(unittest.TestCase):
     """The workflow end to end: `next` spawns, waits for, escalates and merges the second Reviewer."""
 
@@ -204,6 +320,32 @@ class PanelRunTests(unittest.TestCase):
         self.second({"status": "approved", "blocking": [], "concerns": [], "suggestions": []})
         self.assertEqual(self.next()["next"], "finish")
         self.assertEqual(read_json(self.rundir / "review.json")["status"], "approved")
+
+    def test_a_second_reviewer_on_another_provider_is_a_command_and_falls_back(self) -> None:
+        from unittest import mock
+
+        (self.root / ".ai").mkdir(exist_ok=True)
+        config_path = self.root / ".ai" / "android-workflow.json"
+        config = read_json(config_path) if config_path.is_file() else {}
+        config["review"] = {**(config.get("review") or {}), "panel": "always", "second_engine": "other"}
+        config_path.write_text(json.dumps(config), encoding="utf-8")
+        with mock.patch.dict(os.environ, {"ANDROID_WORKFLOW_HOST": "claude"}), \
+                mock.patch.object(panel.shutil, "which", return_value="/bin/codex"):
+            answer = self.checked()
+            second = answer["second"]
+            self.assertEqual((second["engine"], second["command"]), ("codex", "CLI review second --target TARGET"))
+            self.assertNotIn("agent", second)
+            self.gate("passed")
+            self.review("approved")
+            self.assertEqual(self.next()["next"], "wait")
+            request = read_json(self.rundir / panel.REQUEST_FILE)
+            (self.rundir / panel.REQUEST_FILE).write_text(json.dumps({**request, "status": "failed", "error": "boom"}))
+            fallback = self.next()
+            self.assertEqual((fallback["next"], fallback["agent"], fallback["role"]), ("spawn", "aw-reviewer", "second"))
+            self.assertNotIn("command", fallback)
+            self.assertEqual(self.next()["next"], "wait")  # the fallback is named once
+            self.second({"status": "approved", "blocking": [], "concerns": [], "suggestions": []})
+            self.assertEqual(self.next()["next"], "finish")
 
     def test_a_plain_approval_finishes_with_no_second_reviewer(self) -> None:
         self.checked()

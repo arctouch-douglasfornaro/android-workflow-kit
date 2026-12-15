@@ -60,7 +60,8 @@ differences.
   name. Where the skill spawns or resumes agents, do what comes before it (`CLI log … started` for an
   agent `next` did not log, `first`, the background commands of `also` and the gate), then end your turn
   with one `SPAWN` that lists every agent of that step (a panel's two Reviewers, the Device with
-  `aw-media`, one Implementer per slice). Its tier is in its definition (`aw-planner`, `aw-reviewer` and
+  `aw-media`, one Implementer per slice). A second Reviewer with `command` (another provider) is no
+  agent: run that command in the background yourself and leave it out of the `SPAWN`. Its tier is in its definition (`aw-planner`, `aw-reviewer` and
   `aw-setup` run on the strong model); give `model` only when the answer's `tier` says so.
 - The session answers a `SPAWN` with each agent's id; keep them, a later resume names them. An agent that
   ends reaches you as `RETURNED <agent> <id>:` and its result; then run `next` (the returned-agent form).

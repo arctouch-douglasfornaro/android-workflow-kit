@@ -732,9 +732,10 @@ def _decide(target: Path, agent_dir: Path, no_device: bool, no_watch: bool = Fal
         panel = _panel_choice(target, agent_dir, state, record) if "reviewer" in todo and not delta else None
         second = None
         if panel and panel.get("size") == 2:
-            from android_workflow.panel import second_spawn
+            from android_workflow.panel import remote, second_spawn
 
-            second = {**second_spawn(panel["reason"], escalated=False), "mode": "full", "tree": tree}
+            second = remote(target, agent_dir, {**second_spawn(panel["reason"], escalated=False), "mode": "full",
+                                                "tree": tree}, write=record)
         return _answer(
             "checks", "the change has no gate and review for its current source yet", run=todo,
             command="CLI gate --target TARGET" if "gate" in todo else None,
@@ -1696,6 +1697,14 @@ def _panel_step(target: Path, agent_dir: Path, state: dict[str, Any], review: di
             _set_panel(target, second="merged")
             append_stage_log(agent_dir, "T6", "merged", "cli", panel_rules.summary(merged))
             return None
+        if panel_rules.remote_failed(agent_dir):
+            entry = panel_rules.remote(target, agent_dir, {**panel_rules.second_spawn(
+                str(panel.get("escalated") or panel.get("reason")), bool(panel.get("escalated"))), "mode": "full",
+                "tree": review.get("reviewed_tree")}, write=False)
+            if record:
+                panel_rules.mark_fallback(agent_dir)
+            return _spawn("aw-reviewer", "the second Reviewer on another provider failed: spawn it here",
+                          **{key: value for key, value in entry.items() if key not in {"agent", "why"}})
         return _answer("wait", "the second Reviewer is still reviewing", agent="aw-reviewer", role="second",
                        if_returned=f"resume the second Reviewer (role second) to write RUN/{panel_rules.SECOND_FILE}, "
                                    "then CLI next --target TARGET")
@@ -1710,9 +1719,10 @@ def _panel_step(target: Path, agent_dir: Path, state: dict[str, Any], review: di
                       for item in review.get("unverified_risk") or []]
         _set_panel(target, checked=True, second="started", escalated=reason)
         append_stage_log(agent_dir, "T6", "panel", "cli", f"second reviewer: {reason}")
-        spawn = {key: value for key, value in panel_rules.second_spawn(reason, escalated=True,
-                                                                        unverified=unverified or None).items()
-                 if key not in {"agent", "why"}}
+        spawn = {key: value for key, value in panel_rules.remote(target, agent_dir, {
+                     **panel_rules.second_spawn(reason, escalated=True, unverified=unverified or None),
+                     "tree": review.get("reviewed_tree"), "mode": "full"}).items()
+                 if key not in {"agent", "why", "tree", "mode"}}
         return _spawn("aw-reviewer", "the first review asks for a second reviewer: " + reason, mode="full",
                       **spawn, tree=review.get("reviewed_tree"))
     return None

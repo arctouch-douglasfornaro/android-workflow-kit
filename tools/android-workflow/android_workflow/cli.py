@@ -5065,7 +5065,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     pr_parser.add_argument("--section", help='body: the heading whose section to replace, e.g. "## Analytics events"')
     pr_parser.add_argument("--file", type=Path, help="body: the markdown that becomes that section")
     review_parser = subparsers.add_parser("review", help="Android Review: review an open PR, post one review after the OK")
-    review_parser.add_argument("review_action", choices=("start", "next", "ci", "draft", "edit", "shown", "post", "answer", "device", "ticket", "wait", "replies", "reply", "status", "inbox", "launch", "finish", "measure", "stats"))
+    review_parser.add_argument("review_action", choices=("start", "next", "ci", "draft", "edit", "shown", "post", "answer", "device", "ticket", "wait", "replies", "reply", "status", "inbox", "launch", "finish", "measure", "stats", "second"))
     review_parser.add_argument("--target", required=True, type=Path,
                                help="start / status / inbox / launch / finish: the app's main checkout; every other action: the review worktree")
     review_parser.add_argument("--pr", help="start / status / launch / finish: PR number, URL or branch name")
@@ -5582,6 +5582,11 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
             raise ValueError(f"review {args.review_action} needs --{missing.replace('_', '-')}")
         if args.review_action == "answer" and not args.question:
             raise ValueError("review answer needs --question")
+        if args.review_action == "second":
+            from android_workflow.panel import run_second
+
+            result = run_second(target, run_dir(target))
+            return result, 0 if result.get("status") == "done" else 1
         return dispatch_review(target, args)
     if args.command == "triage":
         from android_workflow.triage import dispatch as dispatch_triage

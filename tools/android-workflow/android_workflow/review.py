@@ -580,14 +580,17 @@ def _panel_focus() -> str:
     return FOCUS["first"]
 
 
-def _second_entry(context: dict[str, Any], ticket_read: list[str], reason: str, escalated: bool,
-                  unverified: list[str] | None = None) -> dict[str, Any]:
-    """The second Reviewer's `run` entry: the diff, the claims and the ticket, never the first review."""
-    from android_workflow.panel import second_spawn
+def _second_entry(target: Path, agent_dir: Path, context: dict[str, Any], ticket_read: list[str], reason: str,
+                  escalated: bool, unverified: list[str] | None = None, remote: bool = True,
+                  write: bool = True) -> dict[str, Any]:
+    """The second Reviewer's `run` entry: the diff, the claims and the ticket, never the first review. On
+    another provider (`review.second_engine`) it is a background `command` instead of an agent."""
+    from android_workflow import panel
 
-    return {**second_spawn(reason, escalated, unverified), "mode": "pr", "stage": None,
-            "read": [f"RUN/{CONTEXT_FILE}", f"RUN/{SPEC_FILE}", *ticket_read,
-                     *[item["diff"] for item in context.get("copies") or []]]}
+    entry = {**panel.second_spawn(reason, escalated, unverified), "mode": "pr", "stage": None,
+             "read": [f"RUN/{CONTEXT_FILE}", f"RUN/{SPEC_FILE}", *ticket_read,
+                      *[item["diff"] for item in context.get("copies") or []]]}
+    return panel.remote(target, agent_dir, entry, write=write) if remote else entry
 
 
 def _current_panel(context: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]:
@@ -629,13 +632,19 @@ def _panel_step(target: Path, agent_dir: Path, context: dict[str, Any], state: d
         return None
     if panel.get("second") == "started":
         if not (agent_dir / rules.SECOND_FILE).is_file():
-            return "waiting"
+            if not rules.remote_failed(agent_dir):
+                return "waiting"
+            entry = _second_entry(target, agent_dir, context, ticket_read, str(panel.get("escalated") or panel.get("reason")),
+                                  bool(panel.get("escalated")), write=False)
+            if record:
+                rules.mark_fallback(agent_dir)
+            return entry
         if not record:
             return None
         merged = rules.merge_files(agent_dir, {k: v for k, v in panel.items() if k not in {"second", "head"}})
         if merged is None:
-            return {**_second_entry(context, ticket_read, f"RUN/{rules.SECOND_FILE} is not valid JSON", False),
-                    "resume": True}
+            return {**_second_entry(target, agent_dir, context, ticket_read,
+                                    f"RUN/{rules.SECOND_FILE} is not valid JSON", False, remote=False), "resume": True}
         panel["second"] = "merged"
         _write(agent_dir / STATE_FILE, state)
         _log_panel(target, rules.summary(merged))
@@ -643,7 +652,7 @@ def _panel_step(target: Path, agent_dir: Path, context: dict[str, Any], state: d
     if panel.get("size") == 1 and not panel.get("checked") and not delta:
         reason = rules.escalation(_review_json(agent_dir), str(panel.get("mode") or "auto"))
         if not record:
-            return _second_entry(context, ticket_read, reason, True) if reason else None
+            return _second_entry(target, agent_dir, context, ticket_read, reason, True, write=False) if reason else None
         panel["checked"] = True
         if reason:
             panel.update({"second": "started", "escalated": reason})
@@ -652,7 +661,7 @@ def _panel_step(target: Path, agent_dir: Path, context: dict[str, Any], state: d
         if reason:
             unverified = [str(item.get("area") if isinstance(item, dict) else item)
                           for item in _review_json(agent_dir).get("unverified_risk") or []]
-            return _second_entry(context, ticket_read, reason, True, unverified or None)
+            return _second_entry(target, agent_dir, context, ticket_read, reason, True, unverified or None)
     return None
 
 
@@ -1371,7 +1380,8 @@ def _decide(target: Path, record: bool, no_device: bool) -> dict[str, Any]:
             small = (context.get("reviewer") or {}).get("tier") == "standard" and not state.get("device_forced")
             panel = None if delta else _panel_choice(target, agent_dir, context, state, record)
             if panel and panel["size"] == 2:
-                run.append(_second_entry(context, ticket_read, panel["reason"], escalated=False))
+                run.append(_second_entry(target, agent_dir, context, ticket_read, panel["reason"], escalated=False,
+                                         write=record))
             run.append({"agent": "aw-reviewer", "mode": "pr-delta" if delta else "pr", "stage": "Reviewer",
                         **({"focus": _panel_focus()} if panel and panel["size"] == 2 else {}),
                         **({"tier": "standard"} if delta or (small and not (panel and panel["size"] == 2)) else {}),

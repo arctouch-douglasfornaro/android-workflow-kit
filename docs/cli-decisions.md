@@ -92,6 +92,15 @@ device APK build never build in the same checkout at once.
   concern both raised makes the event `COMMENT` even with `approve_with_concerns`. `review.panel`:
   `auto` (default), `single` (never two, never escalates) or `always`. The stage log records why 1 or 2
   (`panel` row) and the merge (`merged` row).
+- **Second Reviewer on another provider** (`review.second_engine`): two Reviewers of one model share its
+  blind spots, so the second can run on the other provider (`other`: Codex under Claude Code and the
+  reverse). It is not a subagent of the host: `next` writes `RUN/review.second.request.json` and names a
+  background `CLI review second`, which runs the same `aw-reviewer` role headless (`codex exec`,
+  `claude -p --agent`) with the entry's fields and the RUN path spelled out. The CLI checks the file it
+  wrote, so the host's wait and merge stay as they were. A run that ends with no valid review falls back
+  to the host's own subagent once (`status: fallback`), never a loop. The headless run has no sandbox and
+  no approvals, like a subagent of the host: the Reviewer reads code and runs the CLI. It is not shown by
+  name among the host's agents; its review carries `reviewed_by` and the `merged` row names the provider.
 - **JVM renders** (same rules as android-workflow, *How visible AC are proved*): an AC with
   `evidence: render` in `review-spec.json` is static UI a render proves. All visible AC `render` and the
   render probe passed in the module → no device, no APK builds: `aw-media` mode `render` renders the PR

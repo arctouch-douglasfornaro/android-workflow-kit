@@ -9,18 +9,34 @@ into `review.json`, so every reader of `review.json` (verdict, fix rounds, draft
 
 `review.panel` in `.ai/android-workflow.json`: `auto` (default), `single` (never two) or `always` (two on
 every first round); `review.panel_threshold` moves the score that calls the second one (default 4).
+
+`review.second_engine` puts the second Reviewer on another provider than the host: `other` (Codex when the
+host is Claude Code, Claude Code when it is Codex), `codex` or `claude`; `same` (default) keeps it a subagent
+of the host. A second Reviewer on another provider is not a subagent: `next` names a background command
+(`CLI review second`) that runs the same `aw-reviewer` role headless (`codex exec` or `claude -p`) with the
+entry's fields, from `RUN/review.second.request.json`. When that run ends with no valid review, the next
+answer falls back to the host's own subagent, once.
 """
 from __future__ import annotations
 
+import json
+import os
 import re
 import shutil
 import subprocess
+import time
 from pathlib import Path
 from typing import Any
 
 SECOND_FILE = "review.second.json"
 FIRST_FILE = "review.first.json"  # the first Reviewer's own review.json, kept when a second one is merged
+REQUEST_FILE = "review.second.request.json"  # the second Reviewer's entry when the CLI runs it on another provider
+REPLY_FILE = "review.second.reply.md"
 MODES = ("auto", "single", "always")
+ENGINES = ("same", "other", "claude", "codex")
+# The second Reviewer's model per provider (`review.second_model` overrides it): the strong tier.
+SECOND_MODELS = {"codex": ("gpt-6.2-sol", "high"), "claude": ("opus", None)}
+SECOND_TIMEOUT_SECONDS = 3600
 DEFAULT_THRESHOLD = 4
 FOCUS = {
     "first": "acceptance criteria, runtime behavior, concurrency and error handling",
@@ -137,19 +153,42 @@ def risk(target: Path, base: str, head: str | None = None, copies: int = 0) -> d
 
 
 def config(target: Path) -> dict[str, Any]:
-    """`review.panel` and `review.panel_threshold` of `.ai/android-workflow.json`, checked."""
-    import json
+    """`review.panel`, `review.panel_threshold`, `review.second_engine` and `review.second_model` of
+    `.ai/android-workflow.json`, checked."""
+    from android_workflow.review_rules import main_checkout
 
-    try:
-        review = json.loads((target / ".ai" / "android-workflow.json").read_text(encoding="utf-8")).get("review") or {}
-    except (OSError, ValueError, AttributeError):
-        review = {}
+    review: dict[str, Any] = {}
+    # A worktree's copy can predate a key set later in the main checkout: the worktree's own value wins.
+    for folder in dict.fromkeys([main_checkout(target), target.resolve()]):
+        section = _read(folder / ".ai" / "android-workflow.json").get("review")
+        if isinstance(section, dict):
+            review.update(section)
     mode = str(review.get("panel") or "auto").lower() if isinstance(review, dict) else "auto"
     try:
         threshold = int(review.get("panel_threshold", DEFAULT_THRESHOLD)) if isinstance(review, dict) else DEFAULT_THRESHOLD
     except (TypeError, ValueError):
         threshold = DEFAULT_THRESHOLD
-    return {"mode": mode if mode in MODES else "auto", "threshold": max(1, threshold)}
+    engine = str(review.get("second_engine") or "same").lower() if isinstance(review, dict) else "same"
+    model = review.get("second_model") if isinstance(review, dict) else None
+    return {"mode": mode if mode in MODES else "auto", "threshold": max(1, threshold),
+            "second_engine": engine if engine in ENGINES else "same",
+            "second_model": model.strip() if isinstance(model, str) and model.strip() else None}
+
+
+def second_engine(target: Path, host: str | None = None) -> str | None:
+    """The provider the second Reviewer runs on when it is not the host's own subagent, or None: `same`, the
+    host itself, a host with no other provider (Cursor, Gemini) under `other`, or that provider's CLI missing."""
+    choice = config(target)["second_engine"]
+    if choice == "same":
+        return None
+    if host is None:
+        from android_workflow.cli import agent_host
+
+        host = agent_host()
+    engine = {"claude": "codex", "codex": "claude"}.get(host or "") if choice == "other" else choice
+    if not engine or engine == host or not shutil.which(engine):
+        return None
+    return engine
 
 
 def decide(target: Path, base: str, head: str | None = None, copies: int = 0) -> dict[str, Any]:
@@ -196,6 +235,127 @@ def second_spawn(reason: str, escalated: bool, unverified: list[str] | None = No
         "note": f"second reviewer ({reason}): review the diff on your own, write RUN/{SECOND_FILE} only; "
                 "the CLI merges it, so never log the Reviewer stage",
     }
+
+
+def remote(target: Path, agent_dir: Path, entry: dict[str, Any], host: str | None = None,
+           write: bool = True) -> dict[str, Any]:
+    """`entry` (a second Reviewer's spawn) as a background command on another provider when
+    `review.second_engine` asks for one; `entry` unchanged otherwise, or once that run has failed.
+    `write` False (a dry `next`): the answer only, no request file."""
+    engine = second_engine(target, host)
+    previous = _read(agent_dir / REQUEST_FILE)
+    if previous.get("status") in {"failed", "fallback"}:
+        return {**entry, "note": f"the second Reviewer on {previous.get('engine')} failed "
+                                 f"({str(previous.get('error') or 'no review')[:160]}): spawn it here instead. "
+                                 + str(entry.get("note") or "")}
+    if not engine:
+        return entry
+    model, effort = SECOND_MODELS[engine]
+    model = config(target)["second_model"] or model
+    request = {key: value for key, value in entry.items() if key not in {"agent", "note"}}
+    request.update({"engine": engine, "model": model, "effort": effort, "status": "requested",
+                    "requested_at": int(time.time())})
+    if write:
+        _write(agent_dir / REQUEST_FILE, request)
+    fields = {key: value for key, value in entry.items() if key != "agent"}
+    return {**fields, "engine": engine, "model": model, "command": "CLI review second --target TARGET",
+            "note": f"second reviewer on {engine} ({model}): run `command` in the background (timeout 60 min) "
+                    f"instead of spawning an agent; it writes RUN/{SECOND_FILE}, then CLI next --target TARGET"}
+
+
+def remote_failed(agent_dir: Path) -> bool:
+    """The second Reviewer's run on another provider ended with no review, and no fallback was spawned yet."""
+    return _read(agent_dir / REQUEST_FILE).get("status") == "failed"
+
+
+def mark_fallback(agent_dir: Path) -> None:
+    """The host's own second Reviewer was named after a failed run elsewhere: wait for it, never twice."""
+    request = _read(agent_dir / REQUEST_FILE)
+    if request:
+        _write(agent_dir / REQUEST_FILE, {**request, "status": "fallback"})
+
+
+def _read(path: Path) -> dict[str, Any]:
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _write(path: Path, value: dict[str, Any]) -> None:
+    temporary = path.with_name(f".{path.name}.tmp")
+    temporary.write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    temporary.replace(path)
+
+
+def second_prompt(target: Path, agent_dir: Path, request: dict[str, Any]) -> str:
+    """What the headless second Reviewer reads: the role file, then the entry with RUN spelled out."""
+    from android_workflow.paths import KIT_ROOT
+
+    run = str(agent_dir)
+    fields = {key: value for key, value in request.items()
+              if key not in {"engine", "model", "effort", "status", "requested_at", "error", "finished_at",
+                             "seconds", "exit_code"}}
+    text = json.dumps(fields, indent=2, ensure_ascii=False).replace("RUN/", run + "/")
+    return (f"Read `{KIT_ROOT}/skills/android-workflow/agents/aw-reviewer.md` and act exactly as that role: it is "
+            "the source of truth for this agent.\n\n"
+            f"You are the second Reviewer (role second) of the run in `{run}` (RUN), for the app in `{target}`. "
+            "TARGET in a command is that app folder; CLI is `python3 ~/.ai/bin/android-workflow`. Review the diff on "
+            f"your own with this entry, write `{run}/{SECOND_FILE}` only, never read the files under `never_read`, "
+            "never log a stage and never edit source.\n\n" + text + "\n")
+
+
+def run_second(target: Path, agent_dir: Path, runner: Any = None) -> dict[str, Any]:
+    """`CLI review second`: run the requested second Reviewer headless on its provider and check that it
+    wrote a valid `review.second.json`. A failure is recorded, so the next answer spawns the host's own."""
+    request = _read(agent_dir / REQUEST_FILE)
+    engine = request.get("engine")
+    if engine not in SECOND_MODELS:
+        return {"status": "error", "error": f"no second Reviewer requested on another provider ({REQUEST_FILE})"}
+    from android_workflow.review_inbox import child_env
+
+    prompt = second_prompt(target, agent_dir, request)
+    reply = agent_dir / REPLY_FILE
+    model = str(request.get("model") or SECOND_MODELS[engine][0])
+    if engine == "codex":
+        effort = request.get("effort") or SECOND_MODELS["codex"][1]
+        command = ["codex", "exec", "-C", str(target), "--skip-git-repo-check",
+                   "--dangerously-bypass-approvals-and-sandbox", "-m", model,
+                   "-c", f"model_reasoning_effort={effort}", "-o", str(reply), prompt]
+    else:
+        command = ["claude", "-p", "--agent", "aw-reviewer", "--model", model, "--permission-mode",
+                   "bypassPermissions", "--strict-mcp-config", "--output-format", "text", "--", prompt]
+    (agent_dir / SECOND_FILE).unlink(missing_ok=True)
+    started = time.monotonic()
+    request.update({"status": "running", "started_at": int(time.time())})
+    _write(agent_dir / REQUEST_FILE, request)
+    run = runner or subprocess.run
+    try:
+        done = run(command, text=True, capture_output=True, check=False, cwd=str(target), stdin=subprocess.DEVNULL,
+                   timeout=SECOND_TIMEOUT_SECONDS, env=child_env(engine, dict(os.environ)))
+        code, output = done.returncode, (done.stdout or "") + (done.stderr or "")
+    except subprocess.TimeoutExpired:
+        code, output = 124, f"timed out after {SECOND_TIMEOUT_SECONDS} s"
+    except OSError as error:
+        code, output = 127, str(error)
+    if engine == "claude" and output.strip() and not reply.is_file():
+        reply.write_text(output, encoding="utf-8")
+    review = _read(agent_dir / SECOND_FILE)
+    seconds = round(time.monotonic() - started, 1)
+    if review.get("status") not in {"approved", "changes_requested"}:
+        error = f"{engine} exited {code} with no valid {SECOND_FILE}: " + output.strip()[-300:]
+        request.update({"status": "failed", "error": error, "exit_code": code, "seconds": seconds})
+        _write(agent_dir / REQUEST_FILE, request)
+        (agent_dir / SECOND_FILE).unlink(missing_ok=True)
+        return {"status": "failed", "engine": engine, "model": model, "error": error, "seconds": seconds,
+                "next": "CLI next --target TARGET (spawns the second Reviewer on this host instead)"}
+    review["reviewed_by"] = {"engine": engine, "model": model}
+    _write(agent_dir / SECOND_FILE, review)
+    request.update({"status": "done", "exit_code": code, "seconds": seconds, "finished_at": int(time.time())})
+    _write(agent_dir / REQUEST_FILE, request)
+    return {"status": "done", "engine": engine, "model": model, "verdict": review.get("status"),
+            "blocking": len(review.get("blocking") or []), "seconds": seconds, "next": "CLI next --target TARGET"}
 
 
 def _tokens(item: dict[str, Any]) -> set[str]:
@@ -261,7 +421,8 @@ def merge(first: dict[str, Any], second: dict[str, Any], panel: dict[str, Any]) 
     if verified:
         merged["verified"] = list(dict.fromkeys(verified))[:10]
     merged["panel"] = {**panel, "confirmed": confirmed, "added_by_second": added,
-                       "second_status": second.get("status")}
+                       "second_status": second.get("status"),
+                       **({"second_by": second["reviewed_by"]} if isinstance(second.get("reviewed_by"), dict) else {})}
     return merged
 
 
@@ -286,8 +447,6 @@ def _merge_acceptance(first: list[Any], second: list[Any]) -> list[Any]:
 def merge_files(agent_dir: Path, panel: dict[str, Any]) -> dict[str, Any] | None:
     """Fold `review.second.json` into `review.json` (the first review is kept as `review.first.json`).
     None while either file is missing or unreadable; the merged review otherwise."""
-    import json
-
     first_path, second_path = agent_dir / "review.json", agent_dir / SECOND_FILE
     try:
         first = json.loads(first_path.read_text(encoding="utf-8"))
@@ -308,6 +467,8 @@ def merge_files(agent_dir: Path, panel: dict[str, Any]) -> dict[str, Any] | None
 
 def summary(merged: dict[str, Any]) -> str:
     panel = merged.get("panel") or {}
-    return (f"panel of 2 ({panel.get('reason') or panel.get('why') or ''}): {panel.get('confirmed', 0)} finding(s) "
+    by = panel.get("second_by") or {}
+    on = f", second on {by.get('engine')} {by.get('model')}" if by.get("engine") else ""
+    return (f"panel of 2 ({panel.get('reason') or panel.get('why') or ''}{on}): {panel.get('confirmed', 0)} finding(s) "
             f"confirmed by both, {panel.get('added_by_second', 0)} added by the second; {merged.get('status')}, "
             f"{len(merged.get('blocking') or [])} blocking")

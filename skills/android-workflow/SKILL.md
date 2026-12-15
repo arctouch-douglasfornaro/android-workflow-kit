@@ -228,7 +228,10 @@ CLI cleanup --target T [--all] [--pr N] [--base] [--dry-run]
      With `second` (the CLI's panel picked two Reviewers from the diff), spawn that second `aw-reviewer` in
      the same turn with its fields as given (`role: second`, `focus`, `writes`, `never_read`, `tree`), and
      pass `focus` to the first one. A `spawn` or `wait` with `role: second` is that second Reviewer too
-     (an escalation of a lone review, or one still running). It writes `RUN/review.second.json`, never
+     (an escalation of a lone review, or one still running). A `second` (or a `spawn` with `role: second`)
+     that carries `command` runs on another provider (`review.second_engine`): run that command in the
+     background (60 min timeout) instead of spawning an agent; it ends when the review is written, then
+     `next`. It writes `RUN/review.second.json`, never
      logs the Reviewer stage, and never sees the first one's review.json; `next` merges the two. Start `also`
      in the background too (`CLI device build`: the APK the Device installs, built before it holds a
      device).
