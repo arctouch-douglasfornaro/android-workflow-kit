@@ -971,7 +971,8 @@ class DeviceTests(unittest.TestCase):
         self.assertIn("- ✅ Profile shows _(on device)_", value["body"])
         with Project(ui) as project:
             _, value = self.drafted_with_device(project, passed, [{"id": "AC1"}], before=False)
-        self.assertIn("**Device:** PASS — after (this PR) only, on a device; base replay missing.", value["body"])
+        self.assertIn("**Device:** PASS — after (this PR) only, on a device; base replay missing (the device was driven "
+                      "by hand: no saved flows to replay on the base).", value["body"])
         self.assertNotIn("before (base) and after", value["body"])
         blocked = "# Status\n\nBLOCKED\n\n# Not verified\n\n- The login wall hides the profile.\n"
         with Project(ui) as project:
@@ -1853,6 +1854,15 @@ class NotVerifiedGapsTest(unittest.TestCase):
         self.assertEqual(review.device_not_verified(report),
                          ["AC2 return from background: not seen; tried: Recents (no card)."])
 
+
+    def test_an_events_only_change_needs_no_base_capture(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            agent_dir = Path(folder)
+            (agent_dir / "media" / "after").mkdir(parents=True)
+            (agent_dir / "media" / "after" / "events.png").write_bytes(b"png")
+            (agent_dir / "ticket-spec.json").write_text(json.dumps({"surfaces": ["analytics"]}), encoding="utf-8")
+            self.assertEqual(review._captured_what(agent_dir), "after (this PR) checked on a device; no base replay: "
+                             "nothing changes on screen to compare.")
 
 if __name__ == "__main__":
     unittest.main()

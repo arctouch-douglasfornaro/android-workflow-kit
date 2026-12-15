@@ -3967,6 +3967,17 @@ def device_unreachable(target: Path, agent_dir: Path) -> str | None:
 
 GAP_AC = re.compile(r"^\W*(AC\d+)\b", re.I)
 TRIED = re.compile(r"\btried\b\s*:", re.I)
+STATE_UNREACHABLE = re.compile(r"\bstate unreachable\b", re.I)
+SCENARIO_CLAUSE = re.compile(r"\bscenarios?\b\s*:\s*([^;]+)", re.I)
+NOT_A_REASON = re.compile(r"\b(budget|no time|out of time|not (?:attempted|tried)|skipped)\b", re.I)
+
+
+def _scenario_answered(item: str) -> bool:
+    """A `state unreachable` line says what the forced scenario hit, or why no seam can force the state.
+    The device budget is no reason: the scenario's build is the CLI's time (a review wrote an AC off with
+    "forced scenario patch not attempted: the 300s device budget was spent")."""
+    clause = SCENARIO_CLAUSE.search(item)
+    return bool(clause) and not NOT_A_REASON.search(clause.group(1))
 
 
 def device_gaps_untried(agent_dir: Path) -> str | None:
@@ -3977,15 +3988,24 @@ def device_gaps_untried(agent_dir: Path) -> str | None:
     from android_workflow.review import NOT_A_DEVICE_GAP
 
     path = agent_dir / "device-report.md"
-    if not path.is_file() or recorded_verdict(agent_dir, "T7") not in {"pass", "partial"}:
+    verdict = recorded_verdict(agent_dir, "T7")
+    if not path.is_file() or verdict not in {"pass", "partial", "blocked"}:
         return None
     text = path.read_text(encoding="utf-8")
     match = re.search(r"^#+\s*Not verified\s*$(.*?)(?=^#|\Z)", text, re.M | re.S | re.I)
     bullets = [line.strip()[2:].strip() for line in (match.group(1) if match else "").splitlines()
                if line.strip().startswith(("- ", "* "))]
+    unforced = sorted({GAP_AC.match(item).group(1).upper() for item in bullets
+                       if GAP_AC.match(item) and STATE_UNREACHABLE.search(item) and not _scenario_answered(item)})
+    if unforced:
+        return (f"device-report.md writes {', '.join(unforced)} off as `state unreachable` without the forced "
+                "scenario (the ladder's step 4): write the smallest patch at the seam that decides the state, run "
+                "`CLI device scenario --target TARGET --name <name> --patch RUN/scenarios/<name>.patch` (its build is "
+                "the CLI's time, not your budget) and replay the AC's flow with `--scenario <name>`. Only when no seam "
+                "can force it, write `scenario: none (<why>)` on that line. Then log again")
     untried = sorted({GAP_AC.match(item).group(1).upper() for item in bullets
                       if GAP_AC.match(item) and not TRIED.search(item) and not NOT_A_DEVICE_GAP.search(item)})
-    if not untried:
+    if not untried or verdict == "blocked":
         return None
     return (f"device-report.md lists {', '.join(untried)} under Not verified without saying what was tried. "
             "Look the condition up in device-driving §7 (hard-to-reach conditions) and the state ladder, try "

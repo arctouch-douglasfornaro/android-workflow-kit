@@ -1963,7 +1963,12 @@ def _captured_what(agent_dir: Path) -> str:
                     + ", ".join(missing) + ").")
         return "before (base) and after (this PR) checked on a device."
     if after:
-        why = _before_missing(agent_dir)
+        from android_workflow.decide import flows_saved, visual
+
+        if not visual(_read(agent_dir / "ticket-spec.json")):
+            return "after (this PR) checked on a device; no base replay: nothing changes on screen to compare."
+        why = _before_missing(agent_dir) or ("" if flows_saved(agent_dir)
+                                             else "the device was driven by hand: no saved flows to replay on the base")
         return "after (this PR) only, on a device; base replay missing" + (f" ({why})" if why else "") + "."
     if before:
         return "only the base was captured; nothing on this PR's head."

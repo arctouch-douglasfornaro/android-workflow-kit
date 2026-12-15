@@ -132,9 +132,13 @@ the setting only when an AC is about what happens when it changes at runtime.
   key the developer fills in). A login subflow that stopped matching the app (`failed` with the app's
   login screen in the log) is yours to repair, like any flow: `.ai/flows/_login.yaml` in the main
   checkout, then `CLI device login --force`.
-- **The state an AC needs** (the plan's `state:` for it, or what you find the AC needs: an item not yet
-  finished, a plan, a server value). When the account does not show it, climb in this order before you
-  write the AC off, each within the device budget:
+- **The state an AC needs** (the plan's `state:` for it, a review's `state` and `seam` in
+  `RUN/review-spec.json`, or what you find the AC needs: an item not yet finished, a plan, a server
+  value). When the account does not show it, climb in this order before you write the AC off. Steps 1–3
+  get one try each (the data the plan names, or the first list that would hold it; never browse ids or
+  deep links one by one). A value only the server sets (a field the app reads from a response, a
+  server-side flag) skips steps 2–3 after that one look: go to step 4. Building the scenario's APK is
+  the CLI's time, not your budget:
   1. Other data on the account (another item, screen or list entry already in that state).
   2. Make the data through the app's own UI (create an item, reset its progress, undo a setting). The
      accounts are test accounts: creating data on them is fine; note what you created under `# Notes`
@@ -149,8 +153,10 @@ the setting only when an AC is about what happens when it changes at runtime.
      `PASS (forced scenario <name>: <what the patch forces>)`, with the patch path under Evidence.
   5. A JVM render of the state, when the AC is about how a screen looks.
   Only when all of them fail, the AC goes under Not verified as `ACn: state unreachable: <state>; tried:
-  <what each step hit>; unit tests: <Test.name>, …` naming the tests of this change that prove it (none
-  → leave out `unit tests:`). With unit tests the CLI opens the PR ready for review and says so.
+  <what each step hit>; scenario: <name> (<what the patch hit>) | none (<why no seam can force it>);
+  unit tests: <Test.name>, …` naming the tests of this change that prove it (none → leave out `unit
+  tests:`). `log` refuses a `state unreachable` line with no `scenario:`, or one whose reason is the
+  budget or time. With unit tests the CLI opens the PR ready for review and says so.
 - A login or auth wall is BLOCKED only on evidence: the resumed activity (`adb -s <serial> shell dumpsys
   activity activities | grep -E 'ResumedActivity|topResumedActivity'`) and a fresh capture, both quoted
   in the report. A stale capture is not a wall.

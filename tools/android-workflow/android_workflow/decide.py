@@ -1570,13 +1570,18 @@ def _late_before(target: Path, agent_dir: Path, spec: dict[str, Any], state: dic
         return _answer("wait_prebuild", "the base build is still running; the late before capture needs it",
                        command="CLI prebuild --target TARGET --wait --timeout 900", then="CLI next --target TARGET")
     if build.get("status") != "passed":
-        if build.get("status") == "failed" or state.get("device_before") == "late: building":
+        # One rebuild, a failed build included: most failed base builds were the machine's (a stale cache,
+        # another checkout's Gradle, a sleep), and a review without its base said "base replay missing".
+        if state.get("device_before") == "late: building":
+            why = str(build.get("reason") or "").strip().splitlines()
             if record:
-                _mark_before(target, f"late: skipped, no base APK (prebuild {build.get('status')})")
+                _mark_before(target, f"late: skipped, no base APK after a rebuild (prebuild {build.get('status')}"
+                             + (f": {why[-1][:160]}" if why else "") + ")")
             return None
         if record:
             _mark_before(target, "late: building")
-        return _answer("wait_prebuild", "no base APK yet: build the base for the late before capture",
+        return _answer("wait_prebuild", "no base APK yet: build the base for the late before capture"
+                       + (" (the last base build failed: one rebuild)" if build.get("status") == "failed" else ""),
                        command="CLI prebuild --target TARGET --force --wait", then="CLI next --target TARGET")
     serial, waiting, reason = _device_for(target, agent_dir, record)
     if waiting is not None and (waiting["why"].startswith(BOOTING) or waiting.get("next") == "ask_user"):

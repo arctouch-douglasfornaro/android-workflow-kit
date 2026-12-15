@@ -865,3 +865,12 @@ runtime theme change, a window size, offline, the event payload) the Device did 
 - `log --stage Device` refuses a PASS or PARTIAL whose Not verified names an AC without `tried:`. The
   rule lives in the CLI because an instruction alone did not stop "not checked" lines; a BLOCKED report
   is exempt (a missing device or a failed install leaves nothing to try).
+- A `state unreachable` line needs a `scenario:` clause: what the forced scenario hit, or `none (<why no
+  seam can force it>)`. The budget is no reason: a review wrote three AC off with "forced scenario patch
+  not attempted: the 300s device budget was spent", after browsing ids for data the server alone sets.
+  So the ladder gives steps 1–3 one try each, a server-only value goes to the scenario after one look,
+  and the review Planner names the `state` and `seam` of such an AC in review-spec.json.
+- A base build that failed is rebuilt once before the late `before` gives up, and a review with no base
+  capture says why (a hand-driven check has no flows to replay; a change with nothing on screen needs
+  no base).
+

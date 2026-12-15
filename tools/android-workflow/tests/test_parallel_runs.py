@@ -307,6 +307,17 @@ class DecideDeviceTests(test_decide.RunTests):
         self.assertEqual(tried["verdict"], "partial")
         self.tearDown()
         self.setUp()
+        unforced = self.device_partial("- AC2: state unreachable: a server-only value; tried: other sets; "
+                                       "forced scenario not attempted: the device budget was spent")
+        self.assertNotEqual(unforced["verdict"], "partial")
+        self.assertIn("without the forced scenario", unforced["answer"])
+        self.tearDown()
+        self.setUp()
+        forced = self.device_partial("- AC2: state unreachable: a server-only value; tried: other sets; "
+                                     "scenario: none (the app verifies a signed server token)")
+        self.assertEqual(forced["verdict"], "partial")
+        self.tearDown()
+        self.setUp()
         elsewhere = self.device_partial("- AC3: proved by unit tests, not on the device.\n- State left on the account: none.")
         self.assertEqual(elsewhere["verdict"], "partial")
 
@@ -328,19 +339,25 @@ class DecideDeviceTests(test_decide.RunTests):
         self.assertIn("--phase before --install-base", answer["command"])
         self.assertEqual(done["next"], "finish")
 
-    def test_a_late_before_is_tried_once_when_the_base_build_failed(self) -> None:
+    def test_a_failed_base_build_is_rebuilt_once_for_the_late_before(self) -> None:
         with StateHome():
             self.visual_run()
             flows = self.rundir / "media/flows"
             flows.mkdir(parents=True)
             (flows / "screen.yaml").write_text("- takeScreenshot: screen\n", encoding="utf-8")
-            with self.connected(), mock.patch("android_workflow.prebuild.current_status", return_value={"status": "failed"}):
+            failed = {"status": "failed", "reason": "Gradle daemon disappeared"}
+            with self.connected(), mock.patch("android_workflow.prebuild.current_status", return_value=failed), \
+                    mock.patch("android_workflow.decide.base_cached", return_value=True):  # express reuses a cached base
                 self.next()
                 self.device_report("PASS")
                 (self.rundir / "media/after/screen.png").write_bytes(b"png")
+                rebuild = self.next()
                 answer = self.next()
+        self.assertEqual(rebuild["next"], "wait_prebuild")
+        self.assertIn("--force", rebuild["command"])
         self.assertEqual(answer["next"], "finish")
-        self.assertIn("late: skipped", read_json(self.rundir / "run-state.json")["device_before"])
+        self.assertEqual(read_json(self.rundir / "run-state.json")["device_before"],
+                         "late: skipped, no base APK after a rebuild (prebuild failed: Gradle daemon disappeared)")
 
     def partial_report(self, scenarios: str) -> None:
         (self.rundir / "device-report.md").write_text(
@@ -388,7 +405,8 @@ class DecideDeviceTests(test_decide.RunTests):
             report = self.rundir / "device-report.md"
             report.write_text(report.read_text(encoding="utf-8").replace(
                 "## Not verified\n\n", "## Not verified\n\n- AC1: state unreachable: an item below 100%; tried: "
-                f"other items, a new item, the second account, a forced scenario; unit tests: {named}\n"), encoding="utf-8")
+                f"other items, a new item, the second account; scenario: unfinished-item (the patch never reached the list); "
+                f"unit tests: {named}\n"), encoding="utf-8")
             return self.next()
 
     def test_an_ac_no_state_reached_but_its_unit_tests_prove_opens_ready(self) -> None:
