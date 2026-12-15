@@ -58,7 +58,7 @@ commit, so a change is judged against the run before it.
    last 3 runs on that host at 9.5 or more with no failed check: a gain no longer shows) and at the
    `floor` (the last 3 at 3 or less: a loss no longer shows); `--streak N` changes the 3. For those,
    propose harder checks or rubric items to the developer; never change a case on your own.
-7. `EVAL clean` keeps the last 10 workspaces.
+7. `EVAL clean` keeps the last 10 workspaces and removes the rest with their base-build folders; `EVAL run` does it after every run (keeping at least the cases it just ran).
 
 ## On Codex
 

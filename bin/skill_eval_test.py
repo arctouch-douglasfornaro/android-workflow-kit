@@ -8,6 +8,24 @@ from unittest.mock import patch
 import skill_eval
 
 
+class CleanTests(unittest.TestCase):
+    def test_old_workspaces_go_with_their_base_build_folders(self) -> None:
+        import subprocess
+
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {"ANDROID_WORKFLOW_STATE_HOME": folder}):
+            ws = Path(folder) / "ws"
+            for index in range(3):
+                app = ws / f"w{index}" / "notes-app"
+                app.mkdir(parents=True)
+                subprocess.run(["git", "init", "-q", str(app)], check=True)
+                os.utime(ws / f"w{index}", (index, index))
+                (Path(folder) / "base" / skill_eval._base_ids(ws / f"w{index}")[0]).mkdir(parents=True)
+            result = skill_eval.clean(1)
+            self.assertEqual(sorted(path.name for path in ws.iterdir()), ["w2"])
+            self.assertEqual(len(result["bases_removed"]), 2)
+            self.assertEqual(len(list((Path(folder) / "base").iterdir())), 1)
+
+
 class SkillEvalTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

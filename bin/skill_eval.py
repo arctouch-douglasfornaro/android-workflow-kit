@@ -831,7 +831,11 @@ def run_cases(case_ids: list[str], host: str = "claude", model: str | None = Non
         return {"cases": []}
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(parallel, len(case_ids)))) as pool:
         rows = list(pool.map(lambda case_id: run_case(case_id, host, model), case_ids))
-    return {"cases": rows, "cost_usd": round(sum(row.get("cost_usd") or 0 for row in rows), 2)}
+    # Old workspaces go after every run (each holds a synthetic app, its Gradle output and a base build);
+    # this run's stay for reading.
+    cleaned = clean(max(10, len(case_ids)))
+    return {"cases": rows, "cost_usd": round(sum(row.get("cost_usd") or 0 for row in rows), 2),
+            "cleaned": len(cleaned["removed"])}
 
 
 CEILING_SCORE = 9.5
@@ -883,12 +887,35 @@ def report(host: str | None = None, streak: int = 3) -> dict[str, Any]:
     return {"cases": rows, "ceiling": marked("ceiling"), "floor": marked("floor"), "streak": streak}
 
 
+def _base_ids(space: Path) -> list[str]:
+    """The base-build folders (`state_home()/base/<repo id>`) of the apps in an eval workspace: each run's
+    synthetic app is its own repository, so its base checkout and APKs go with the workspace."""
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools" / "android-workflow"))
+        from android_workflow.base import repository
+    except ImportError:
+        return []
+    ids = []
+    for git_dir in space.glob("*/.git"):
+        repo = repository(git_dir.parent)
+        if repo:
+            ids.append(repo["id"])
+    return ids
+
+
 def clean(keep: int = 10) -> dict[str, Any]:
+    """Keep the `keep` newest eval workspaces; remove the rest with their base-build folders."""
     spaces = sorted((state_home() / "ws").glob("*"), key=lambda path: path.stat().st_mtime, reverse=True)
     removed = [str(path) for path in spaces[keep:]]
+    bases = []
     for path in spaces[keep:]:
+        for repo_id in _base_ids(path):
+            folder = state_home() / "base" / repo_id
+            if folder.is_dir():
+                shutil.rmtree(folder, ignore_errors=True)
+                bases.append(repo_id)
         shutil.rmtree(path, ignore_errors=True)
-    return {"removed": removed}
+    return {"removed": removed, "bases_removed": bases}
 
 
 def main(argv: list[str] | None = None) -> int:
