@@ -408,7 +408,7 @@ def agent_command(target: Path, number: int, config: dict[str, Any], name: str |
 
 
 def _env_lines(target: Path) -> list[str]:
-    """PATH and JAVA_HOME as this CLI resolved them: a login shell or Terminal One never reads `.zshrc`."""
+    """PATH and JAVA_HOME as this CLI resolved them: a login shell or a terminal app never reads `.zshrc`."""
     from android_workflow import toolenv
 
     env = {"PATH": os.environ.get("PATH", ""), **({"JAVA_HOME": os.environ["JAVA_HOME"]} if "JAVA_HOME" in os.environ else {})}
@@ -428,8 +428,8 @@ def write_script(target: Path, number: int | str, config: dict[str, Any], kind: 
                  prompt: str | None = None) -> Path:
     """The launcher: records its PID (kept by `exec`) and replaces itself with the agent session.
 
-    The script lives in the app's main checkout even when the session runs in a worktree: Terminal One
-    files the tab under the project of the script's folder, and a worktree would be another project."""
+    The script lives in the app's main checkout even when the session runs in a worktree: a terminal app may
+    file the tab under the project of the script's folder, and a worktree would be another project."""
     script = launch_dir(script_home(target)) / f"{kind}-{number}.sh"
     script.parent.mkdir(parents=True, exist_ok=True)
     # A new worktree has no cache folder yet: without it `echo $$ >` fails and the session is never tracked.

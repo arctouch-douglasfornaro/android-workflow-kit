@@ -331,8 +331,8 @@ merges. Closing the session stops the watch.
 With no PR, `/android-review` reviews nothing itself. It listens for open PRs in this repository
 that request **your** review and opens each one in a new Terminal.app or iTerm tab running
 `claude -n "review PR-N" "/android-review N"`. Each tab is an ordinary review: it stops at the draft
-and posts by itself only a fully checked APPROVE or COMMENT; the rest waits for your OK **in that tab**. With Terminal One, the listener also adds one task per PR
-to the board.
+and posts by itself only a fully checked APPROVE or COMMENT; the rest waits for your OK **in that tab**. When the host has a task board, the listener also adds one
+task per PR to it.
 
 - It picks up direct review requests, plus PRs assigned to you. Team requests are off by default.
 - It reports drafts, forks, bots (dependabot, renovate, github-actions) and authors outside

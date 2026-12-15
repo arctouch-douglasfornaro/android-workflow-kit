@@ -160,7 +160,7 @@ nothing before the developer's OK in that tab. Say which applies in the first ch
 2. Loop: `CLI review inbox --target MAIN --wait` (background, `--timeout 3300` on Claude Code) and act
    on its `status`, then wait again:
    - `new`: run every `commands` entry (`CLI review launch --target MAIN --pr N`) and tell the developer
-     its `tell` line, one per PR. If the host has a task board (Terminal One), create one task per PR
+     its `tell` line, one per PR. If the host has a task board, create one task per PR
      ("Review PR #N: <title>"). `failed` → relay `error` and the script path the developer can run.
    - `skipped`: one line per PR with its `why` (draft, fork, bot, untrusted author). Never launch it;
      the developer starts it with `/android-review N` if they want.
@@ -168,7 +168,7 @@ nothing before the developer's OK in that tab. Say which applies in the first ch
    - `idle` / `timed_out`: wait again silently.
    - `offline`: GitHub is unreachable (network, VPN, sleep), not a login problem: wait again silently.
    Every listener is this loop, a scheduled or unattended run included (its prompt says so, e.g.
-   Terminal One's "Android review inbox"), and so is every later `/android-review` in the same
+   a scheduled "Android review inbox"), and so is every later `/android-review` in the same
    session: a pass that finds nothing never ends the listener, so a PR that asks for the developer's
    review later is still picked up. Never `--once`. On a board, keep one listener task in progress
    while listening (never one task per poll).

@@ -1,6 +1,6 @@
 """The tools every CLI run needs on PATH (`gh`) and a JDK for Gradle, whatever shell started it.
 
-A session opened by a launcher (`zsh -l`, Terminal One, cron) never reads `.zshrc`, so `gh` in
+A session opened by a launcher (`zsh -l`, a terminal app, cron) never reads `.zshrc`, so `gh` in
 `~/.local/bin` and the `JAVA_HOME` set there are missing, and `./gradlew` stops with "Unable to locate
 a Java Runtime". `prepare()` runs once per CLI call: it adds the usual tool folders that exist to PATH
 and, when `JAVA_HOME` is unset or points at a removed JDK, picks one Gradle can start with.

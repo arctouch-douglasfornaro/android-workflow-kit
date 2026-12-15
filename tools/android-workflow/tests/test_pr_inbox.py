@@ -195,7 +195,7 @@ class OpenWatchTest(unittest.TestCase):
         git(main, "worktree", "add", "-q", "-b", "dev/ABC-4", str(tree))
         found = review_inbox.open_watch(tree, 4, "ABC-4", dry_run=True)
         script = Path(found["script"])
-        self.assertEqual(script.parent, review_inbox.launch_dir(main.resolve()))  # Terminal One: same project
+        self.assertEqual(script.parent, review_inbox.launch_dir(main.resolve()))
         text = script.read_text()
         self.assertIn(f"cd {shlex.quote(str(tree))}", text)  # the session still runs in the worktree
         self.assertIn(str(review_inbox.pid_file(tree, 4, "WATCH")), text)

@@ -186,24 +186,38 @@ class NextWorkTest(AppTest):
         self.assertIn("--running A-1", autopilot.next_work_prompt("claude", self.main, 2, ["A-1"]))
         self.assertIn("--running none", autopilot.next_work_prompt("claude", self.main, 2, []))
 
-    def test_the_headless_run_gets_terminal_ones_mcp_without_the_token_in_argv(self) -> None:
-        self.assertEqual(autopilot.terminal_one_mcp_args({}), [])
-        args = autopilot.terminal_one_mcp_args({"TERMINAL_ONE_HOOK_URL": "http://127.0.0.1:5/agent/hook",
-                                                "TERMINAL_ONE_MCP_TOKEN": "secret"})
-        self.assertEqual(args[0], "--mcp-config")
-        server = json.loads(args[1])["mcpServers"]["terminal-one"]
-        self.assertEqual(server["url"], "http://127.0.0.1:5/mcp")
-        self.assertNotIn("secret", args[1])
+    def test_the_headless_run_may_call_only_the_configured_extra_tools(self) -> None:
+        command = autopilot.next_work_command("claude", self.main, "p", {"next_work_allowed_tools": ["mcp__x__get"]}, env={})
+        self.assertIn("mcp__x__get", command)
+        self.assertNotIn("--mcp-config", command)
 
-    def test_the_headless_run_may_call_terminal_ones_read_tools_only_when_it_gets_the_server(self) -> None:
-        env = {"TERMINAL_ONE_HOOK_URL": "http://127.0.0.1:5/agent/hook", "TERMINAL_ONE_MCP_TOKEN": "secret"}
-        with mock.patch.dict(os.environ, env):
-            command = autopilot.next_work_command("claude", self.main, "p", {})
-        self.assertIn("mcp__terminal-one__list_tasks", command)
-        self.assertIn("--mcp-config", command)
-        with mock.patch.dict(os.environ, {"TERMINAL_ONE_HOOK_URL": "", "TERMINAL_ONE_MCP_TOKEN": ""}):
-            command = autopilot.next_work_command("claude", self.main, "p", {})
-        self.assertNotIn("mcp__terminal-one__list_tasks", command)
+    BOARD = {"mcpServers": {"board": {"type": "http", "url": "${HOST_HOOK_URL|origin}/mcp",
+                                      "headers": {"Authorization": "Bearer ${HOST_TOKEN}"}}}}
+    ENV = {"HOST_HOOK_URL": "http://127.0.0.1:5/agent/hook", "HOST_TOKEN": "secret"}
+
+    def test_the_configured_mcp_reaches_the_headless_claude_without_the_token_in_argv(self) -> None:
+        command = autopilot.next_work_command("claude", self.main, "p", {"next_work_mcp": self.BOARD}, env=self.ENV)
+        server = json.loads(command[command.index("--mcp-config") + 1])["mcpServers"]["board"]
+        self.assertEqual(server["url"], "http://127.0.0.1:5/mcp")
+        self.assertEqual(server["headers"]["Authorization"], "Bearer ${HOST_TOKEN}")
+        self.assertFalse(any("secret" in part for part in command))
+
+    def test_a_server_whose_variable_is_unset_is_left_out_with_the_reason(self) -> None:
+        servers, skipped = autopilot.next_work_servers({"next_work_mcp": self.BOARD}, {"HOST_HOOK_URL": "http://h:1/x"})
+        self.assertEqual((servers, skipped), ({}, ["board: HOST_TOKEN unset"]))
+        command = autopilot.next_work_command("claude", self.main, "p", {"next_work_mcp": self.BOARD}, env={})
+        self.assertNotIn("--mcp-config", command)
+
+    def test_a_launcher_can_hand_the_servers_through_the_environment(self) -> None:
+        env = {**self.ENV, autopilot.MCP_ENV: json.dumps(self.BOARD)}
+        servers, _ = autopilot.next_work_servers({}, env)
+        self.assertEqual(list(servers), ["board"])
+
+    def test_codex_gets_the_same_servers_as_config_overrides(self) -> None:
+        command = autopilot.next_work_command("codex", self.main, "p", {"next_work_mcp": self.BOARD}, env=self.ENV)
+        self.assertIn('mcp_servers.board.url="http://127.0.0.1:5/mcp"', command)
+        self.assertIn('mcp_servers.board.bearer_token_env_var="HOST_TOKEN"', command)
+        self.assertFalse(any("secret" in part for part in command))
 
     def test_step_one_is_gathered_here_and_handed_over_as_a_file(self) -> None:
         subprocess.run(["git", "-C", str(self.main), "branch", "dev/C-1-thing"], check=True)

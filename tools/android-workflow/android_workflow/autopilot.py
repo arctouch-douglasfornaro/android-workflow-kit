@@ -55,6 +55,7 @@ DEFAULTS: dict[str, Any] = {
     "next_work_model": "sonnet",  # Claude Code: the headless next-work's model (`inherit`: the CLI's default)
     "next_work_timeout_minutes": 15,
     "next_work_allowed_tools": [],  # Claude Code: tools the headless next-work may use besides the defaults
+    "next_work_mcp": {},          # MCP servers handed to the headless next-work (`.mcp.json` shape, `${VAR}`)
     "max_new_per_day": 8,         # new tickets launched per day (0: no limit)
     "keep_awake": True,           # macOS: `caffeinate -i` while the supervisor runs
 }
@@ -63,10 +64,6 @@ EARLY_EXIT_SECONDS = 600       # a ticket session gone this soon with no run cou
 FAILURES_TO_PAUSE = 3
 SKILLS = ("android-workflow", "android-review", "next-work")
 CLAUDE_TOOLS = ["Read", "Grep", "Glob", "Bash(gh *)", "Bash(git *)", "Bash(python3 ~/.ai/bin/android-workflow *)"]
-# Read tools of the Terminal One MCP (its board and Linear), handed to the headless run by terminal_one_mcp_args:
-# dontAsk denies every MCP tool that is not listed.
-TERMINAL_ONE_READ_TOOLS = ["mcp__terminal-one__list_tasks", "mcp__terminal-one__linear__list_issues",
-                           "mcp__terminal-one__linear__get_issue"]
 # Only plain commands match the allowed patterns above, so the headless session is told to send them plain.
 HEADLESS_NOTE = ("You run unattended: no one reads or answers you, and nothing may be written or posted. Run each "
                  "shell command alone, with no cd, export, pipes, ;, && or redirections: the working folder is "
@@ -137,6 +134,8 @@ def settings(main: Path) -> dict[str, Any]:
             config[key] = DEFAULTS[key]
     if not isinstance(config["next_work_allowed_tools"], list):
         config["next_work_allowed_tools"] = []
+    if not isinstance(config["next_work_mcp"], dict):
+        config["next_work_mcp"] = {}
     return config
 
 
@@ -302,30 +301,84 @@ def next_work_prompt(agent: str, main: Path, slots: int, running: list[str], con
     return words if agent == "claude" else f"Use the next-work skill: {words}"
 
 
-def terminal_one_mcp_args(env: Any) -> list[str]:
-    """Terminal One hands its MCP (Linear, …) only to the tabs it opens; give the headless run the same server."""
-    hook, token = env.get("TERMINAL_ONE_HOOK_URL") or "", env.get("TERMINAL_ONE_MCP_TOKEN") or ""
-    match = re.match(r"(https?://[^/]+)", hook)
-    if not (match and token):
-        return []
-    server = {"type": "http", "url": f"{match.group(1)}/mcp",
-              "headers": {"Authorization": "Bearer ${TERMINAL_ONE_MCP_TOKEN}"}}
-    return ["--mcp-config", json.dumps({"mcpServers": {"terminal-one": server}})]
+MCP_ENV = "ANDROID_WORKFLOW_NEXT_WORK_MCP"
+_VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?:\|(origin))?\}")
 
 
-def next_work_command(agent: str, main: Path, prompt: str, config: dict[str, Any]) -> list[str]:
+def next_work_servers(config: dict[str, Any], env: Any) -> tuple[dict[str, Any], list[str]]:
+    """The MCP servers the headless next-work gets, and why any was left out.
+
+    A host hands its MCP servers (a task board, a tracker) only to the tabs it opens; the headless run
+    the supervisor starts sees only what the agent itself registered. `autopilot.next_work_mcp` (or the
+    `ANDROID_WORKFLOW_NEXT_WORK_MCP` JSON a launcher sets) names them in the `.mcp.json` shape. In `url`,
+    `${VAR}` is the variable and `${VAR|origin}` its scheme://host:port, filled in here; every other
+    `${VAR}` (a token in a header) is left for the agent to expand, so no secret lands in the command
+    line. A server whose variable is unset is left out, with the reason."""
+    raw: Any = env.get(MCP_ENV) or config.get("next_work_mcp") or {}
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return {}, [f"{MCP_ENV} is not JSON"]
+    servers = (raw.get("mcpServers") if isinstance(raw, dict) and "mcpServers" in raw else raw) or {}
+    chosen: dict[str, Any] = {}
+    skipped: list[str] = []
+    for name, server in (servers.items() if isinstance(servers, dict) else []):
+        if not isinstance(server, dict):
+            continue
+        text = json.dumps(server)
+        missing = sorted({match.group(1) for match in _VAR.finditer(text) if not env.get(match.group(1))})
+        if missing:
+            skipped.append(f"{name}: {', '.join(missing)} unset")
+            continue
+
+        def fill(match: re.Match[str]) -> str:
+            value = str(env.get(match.group(1)))
+            if match.group(2) == "origin":
+                found = re.match(r"(https?://[^/]+)", value)
+                return found.group(1) if found else value
+            return value
+
+        server = dict(server)
+        if isinstance(server.get("url"), str):
+            server["url"] = _VAR.sub(fill, server["url"])
+        chosen[str(name)] = server
+    return chosen, skipped
+
+
+def _codex_mcp(servers: dict[str, Any]) -> list[str]:
+    """`-c mcp_servers.<name>.…` overrides for `codex exec`: a command server as is; an HTTP one by its URL,
+    with a `Bearer ${VAR}` header as `bearer_token_env_var` (Codex reads the token from the environment)."""
+    args: list[str] = []
+    for name, server in servers.items():
+        prefix = f"mcp_servers.{name}"
+        if server.get("command"):
+            args += ["-c", f"{prefix}.command={json.dumps(server['command'])}"]
+            if server.get("args"):
+                args += ["-c", f"{prefix}.args={json.dumps(server['args'])}"]
+        elif server.get("url"):
+            args += ["-c", f"{prefix}.url={json.dumps(server['url'])}"]
+            auth = str((server.get("headers") or {}).get("Authorization") or "")
+            token = re.fullmatch(r"Bearer \$\{([A-Za-z_][A-Za-z0-9_]*)\}", auth.strip())
+            if token:
+                args += ["-c", f"{prefix}.bearer_token_env_var={json.dumps(token.group(1))}"]
+    return args
+
+
+def next_work_command(agent: str, main: Path, prompt: str, config: dict[str, Any], env: Any = None) -> list[str]:
     """Read-only headless run of the next-work skill in `agent`; its last message is the JSON answer."""
+    servers, _ = next_work_servers(config, os.environ if env is None else env)
     if agent == "claude":
-        mcp = terminal_one_mcp_args(os.environ)
-        tools = CLAUDE_TOOLS + (TERMINAL_ONE_READ_TOOLS if mcp else []) + [
-            str(tool) for tool in config.get("next_work_allowed_tools") or []]
+        tools = CLAUDE_TOOLS + [str(tool) for tool in config.get("next_work_allowed_tools") or []]
         chosen = str(config.get("next_work_model") or "inherit").strip()
         model = [] if chosen.lower() == "inherit" else ["--model", chosen]
+        mcp = ["--mcp-config", json.dumps({"mcpServers": servers})] if servers else []
         return ["claude", "-p", prompt, *model, "--output-format", "json", "--permission-mode", "dontAsk",
                 "--append-system-prompt", HEADLESS_NOTE, *mcp,
                 "--allowedTools", *tools, "--disallowedTools", "Edit", "Write", "NotebookEdit"]
     out = cache_dir(main) / NEXT_WORK_OUT
-    return ["codex", "exec", "-C", str(main), "--skip-git-repo-check", "-o", str(out), f"{prompt}\n\n{HEADLESS_NOTE}"]
+    return ["codex", "exec", "-C", str(main), "--skip-git-repo-check", *_codex_mcp(servers), "-o", str(out),
+            f"{prompt}\n\n{HEADLESS_NOTE}"]
 
 
 def parse_answer(text: str) -> dict[str, Any] | None:
@@ -382,6 +435,9 @@ class NextWork:
             _write(path, context)
         prompt = next_work_prompt(self.agent, self.main, slots, running, path)
         command = next_work_command(self.agent, self.main, prompt, config)
+        _, skipped = next_work_servers(config, os.environ)
+        if skipped:
+            log(self.main, "next-work MCP left out: " + "; ".join(skipped))
         (cache_dir(self.main) / NEXT_WORK_OUT).unlink(missing_ok=True)
         self.stdout.parent.mkdir(parents=True, exist_ok=True)
         with self.stdout.open("w", encoding="utf-8") as out:
