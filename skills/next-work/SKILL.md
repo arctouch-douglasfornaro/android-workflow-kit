@@ -15,7 +15,9 @@ comment or react anywhere.
 
 - `--target PATH`: the app's checkout. Default: the current workspace if it has `settings.gradle(.kts)`.
 - `--max N`: tickets per parallel batch. Default 2 (one device and one build slot per run).
-- `--sources board,linear,jira,slack`: limit the sources. Default: every one this host offers.
+- `--sources board,linear,jira,slack`: limit the sources. Default: `next_work.sources` in the project's
+  `.ai/android-workflow.json` (in a worktree, the main checkout's) when set, else every one this host offers.
+  A source left out is not read and not named in the footer.
 - `--since 7d`: how far back to read context and Slack. Default 7 days.
 - `--running A-1,B-2`: tickets already being built (the autopilot passes them; `none` for none). They are
   in progress (left out), and the batch in step 4 is what can start **beside them**.

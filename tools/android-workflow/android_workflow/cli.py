@@ -138,9 +138,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "execution": {"command_timeout_seconds": 900, "daily_base": True},
     # Device minutes of performance measuring per level (0, 1, 2): past it the level drops by one.
     "perf": {"budget_minutes": [10, 10, 60]},
-    # Slack channels /next-work reads for requests besides the developer's mentions, and Linear epics whose
-    # unstarted sub-issues it ranks first.
-    "next_work": {"slack_channels": [], "linear_epics": []},
+    # Slack channels /next-work reads for requests besides the developer's mentions, Linear epics whose
+    # unstarted sub-issues it ranks first, and the only sources it reads (empty: every one the host offers).
+    "next_work": {"slack_channels": [], "linear_epics": [], "sources": []},
     # How far back the first `rules collect` reads the team's PR comments; later ones start at the cursor.
     "rules": {"backfill_days": 90},
     # The office's sound and the macOS notification when a run waits for the developer.
