@@ -123,6 +123,7 @@ it runs once per build configuration and every later run trusts what it records.
 | Jira tickets | A Jira connector (MCP) in your coding tool, so the ticket text is fetched for you |
 | An app behind a login | Test accounts by kind in `device.accounts` (e.g. `free`, `plus`), their values in a local file outside the repo and the app's `.ai/flows/_login.yaml`: `android-workflow accounts init --target .` adds an empty entry per kind for you to fill. The CLI logs each flow's account in; agents never see the credentials |
 | A state no account reaches | The Device climbs: other data, data it creates on the test account, another account kind, then a forced scenario: a small patch at the seam the code decides that state (`## Scenario seams` in the profile), built into the APK by `CLI device scenario` and reverted at once, never in the PR, and disclosed per AC. An AC nothing reached but this change's unit tests prove opens the PR ready, saying so |
+| A condition hard to set by hand | device-driving §7 says how per condition (background and return, process death, rotation, a runtime theme or font change, a window size, split screen, offline, event payload fields). The Device writes an AC off only with what it tried (`tried:`), which `log` checks; an AC proved by unit tests, renders or a follow-up never counts as "not verified" in the PR or the review |
 
 **Claude Code in auto mode:** `link.sh` also allows the workflow's own commands in
 `~/.claude/settings.json` (`Bash(python3 ~/.ai/bin/android-workflow:*)` and

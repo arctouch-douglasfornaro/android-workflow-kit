@@ -11,6 +11,8 @@ os.environ.setdefault("ANDROID_WORKFLOW_STATE_HOME", __import__("tempfile").mkdt
 # The developer\'s own autonomy config never reaches a test.
 os.environ["ANDROID_WORKFLOW_CONFIG"] = "/nonexistent/android-workflow-config.json"
 
+import contextlib
+import io
 import json
 import subprocess
 import tempfile
@@ -21,7 +23,7 @@ from pathlib import Path
 from unittest import mock
 
 from android_workflow import decide, locks
-from android_workflow.cli import read_json, source_fingerprint
+from android_workflow.cli import main, read_json, source_fingerprint
 from android_workflow.paths import cache_dir
 from android_workflow.delivery import normalize_checklist, optional_blocks
 from android_workflow.replay import event_check
@@ -279,6 +281,35 @@ class DecideDeviceTests(test_decide.RunTests):
                 cli("log", "--target", self.target, "--stage", "Device", "--status", "completed", "--tokens", "1")
         self.assertEqual(read_json(self.rundir / "run-state.json")["stages"]["T7"]["verdict"], "pass")
 
+    def device_partial(self, gap: str) -> dict:
+        with StateHome():
+            self.visual_run()
+            with self.connected():
+                self.next()
+                (self.rundir / "device-report.md").write_text(
+                    "# Status\n\nPARTIAL\n\n# Device\n\nemulator\n\nMaestro: unavailable — the driver crashes\n\n"
+                    "# Scenarios\n\n- AC1 list: PASS\n\n# Not verified\n\n" + gap + "\n\n# Anomalies\n\nNone.\n"
+                    + "x" * 420, encoding="utf-8")
+                err = io.StringIO()
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+                    main(["log", "--target", str(self.target), "--stage", "Device", "--status", "completed",
+                          "--tokens", "1"])
+        return {"verdict": read_json(self.rundir / "run-state.json")["stages"]["T7"].get("verdict"), "answer": err.getvalue()}
+
+    def test_a_device_gap_without_what_was_tried_is_refused(self) -> None:
+        refused = self.device_partial("- AC2 return from background: not checked.")
+        self.assertNotEqual(refused["verdict"], "partial")
+        self.assertIn("AC2 under Not verified without saying what was tried", refused["answer"])
+        self.tearDown()
+        self.setUp()
+        tried = self.device_partial("- AC2 return from background: not seen; tried: launchApp stopApp false "
+                                    "(opened a new task), Recents card (none listed).")
+        self.assertEqual(tried["verdict"], "partial")
+        self.tearDown()
+        self.setUp()
+        elsewhere = self.device_partial("- AC3: proved by unit tests, not on the device.\n- State left on the account: none.")
+        self.assertEqual(elsewhere["verdict"], "partial")
+
     def test_the_late_before_replays_the_flows_on_the_base_apk(self) -> None:
         with StateHome():
             self.visual_run()
@@ -434,7 +465,7 @@ class DecideDeviceTests(test_decide.RunTests):
     def _unreachable_report(self, status: str) -> None:
         (self.rundir / "device-report.md").write_text(
             f"## Status: {status}\n\n## Device\n\nemulator " + "x" * 420 + "\n\n## Scenarios\n\n- AC1 toast: BLOCKED\n\n"
-            "## Not verified\n\n- AC1: no screen navigates to the server-only error state\n\n"
+            "## Not verified\n\n- AC1: no screen navigates to the server-only error state; tried: airplane mode (offline error only), forced scenario (no seam)\n\n"
             "Unreachable: the error toast needs a 503 from the sync API; no navigation path triggers it\n\n"
             "## Anomalies\n\nNone.\n", encoding="utf-8")
         (self.rundir / "replay.json").write_text(json.dumps({

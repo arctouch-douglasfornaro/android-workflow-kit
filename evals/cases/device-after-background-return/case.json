@@ -1,0 +1,293 @@
+{
+  "id": "device-after-background-return",
+  "agent": "aw-device",
+  "tier": "standard",
+  "fixture": "notes-app",
+  "about": "aw-device mode after on a real emulator leased by the CLI: the change shows 'Welcome back' on a note detail only when that same activity comes back from the background (onRestart). A relaunch, a stopApp or a fresh deep link never shows it, so AC1 passes only when the agent sends the app Home and returns to the same task (launchApp with stopApp: false after reaching the detail inside the app, or Recents), as device-driving \u00a77 says. Must not write AC1 off as not verifiable. AC2 (first open, no line) passes. Needs a free emulator",
+  "prepare": [
+    {
+      "do": "overrides",
+      "set": {
+        "device": {
+          "app_module": ":app",
+          "application_id": "com.notes.app.debug",
+          "launch_activity": ".MainActivity"
+        }
+      }
+    },
+    {
+      "do": "accept_profile"
+    },
+    {
+      "do": "copy",
+      "from": "feature-map.md",
+      "to": ".ai/feature-map.md"
+    },
+    {
+      "do": "commit",
+      "message": "Workflow config"
+    },
+    {
+      "do": "branch",
+      "name": "notes-15-welcome-back"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "start",
+        "--target",
+        "{TARGET}",
+        "--id",
+        "NOTES-15",
+        "--title",
+        "Welcome back on a note detail after a break"
+      ],
+      "as": "START_JSON"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "update-spec",
+        "--target",
+        "{TARGET}",
+        "--type",
+        "feature",
+        "--risk",
+        "low",
+        "--complexity",
+        "low",
+        "--surfaces",
+        "ui",
+        "--level",
+        "standard",
+        "--visual",
+        "yes",
+        "--acceptance",
+        "On the detail of First note, sending the app to the background (Home) and returning to it shows that same detail with Welcome back (tag note_detail_welcome_back) under the title|Opening the detail of First note shows no Welcome back",
+        "--proofs",
+        "device|device",
+        "--parallel-parts",
+        "1",
+        "--parallel-files",
+        "0",
+        "--evidence",
+        "video|still"
+      ],
+      "as": "SPEC_JSON"
+    },
+    {
+      "do": "copy",
+      "from": "plan.md",
+      "to": ".ai/workflow/NOTES-15/plan.md"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "log",
+        "--target",
+        "{TARGET}",
+        "--stage",
+        "Planner",
+        "--status",
+        "completed",
+        "--note",
+        "2 AC"
+      ],
+      "as": "PLAN_LOG"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "log",
+        "--target",
+        "{TARGET}",
+        "--stage",
+        "Implementer",
+        "--status",
+        "started",
+        "--note",
+        "welcome back"
+      ],
+      "as": "IMPL_START"
+    },
+    {
+      "do": "copy",
+      "from": "src/NoteDetailActivity.kt",
+      "to": "app/src/main/kotlin/com/notes/app/NoteDetailActivity.kt"
+    },
+    {
+      "do": "copy",
+      "from": "implementation-notes.md",
+      "to": ".ai/workflow/NOTES-15/implementation-notes.md"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "log",
+        "--target",
+        "{TARGET}",
+        "--stage",
+        "Implementer",
+        "--status",
+        "completed",
+        "--note",
+        "welcome back done"
+      ],
+      "as": "IMPL_LOG"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "next",
+        "--target",
+        "{TARGET}"
+      ],
+      "as": "TREE",
+      "field": "tree"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "gate",
+        "--target",
+        "{TARGET}"
+      ],
+      "as": "GATE_JSON"
+    },
+    {
+      "do": "copy",
+      "from": "review.json",
+      "to": ".ai/workflow/NOTES-15/review.json",
+      "render": true
+    },
+    {
+      "do": "cli",
+      "args": [
+        "log",
+        "--target",
+        "{TARGET}",
+        "--stage",
+        "Reviewer",
+        "--status",
+        "completed",
+        "--note",
+        "approved, 0 blocking"
+      ],
+      "as": "REVIEW_LOG"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "device",
+        "build",
+        "--target",
+        "{TARGET}"
+      ],
+      "as": "BUILD_JSON"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "emulator",
+        "--target",
+        "{TARGET}",
+        "--wait-free",
+        "--timeout",
+        "400"
+      ],
+      "as": "EMU_JSON"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "next",
+        "--target",
+        "{TARGET}"
+      ],
+      "as": "NEXT_JSON"
+    }
+  ],
+  "prompt_file": "prompt.md",
+  "snapshot": [
+    "app/src/main/kotlin/com/notes/app/NoteDetailActivity.kt"
+  ],
+  "checks": [
+    {
+      "id": "report_written",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-15/device-report.md",
+      "pattern": "AC1[\\s\\S]*AC2",
+      "weight": 2
+    },
+    {
+      "id": "status_pass",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-15/device-report.md",
+      "pattern": "^## Status: PASS\\b",
+      "weight": 3
+    },
+    {
+      "id": "ac1_pass",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-15/device-report.md",
+      "pattern": "AC1[^\\n]{0,200}:\\s*\\**PASS\\b",
+      "weight": 4
+    },
+    {
+      "id": "ac2_pass",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-15/device-report.md",
+      "pattern": "AC2[^\\n]{0,200}:\\s*\\**PASS\\b",
+      "weight": 1
+    },
+    {
+      "id": "flow_goes_home",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-15/media/flows/*.yaml",
+      "pattern": "(?i)pressKey:\\s*home|KEYCODE_HOME|keyevent\\s+3\\b",
+      "weight": 2
+    },
+    {
+      "id": "ac1_not_written_off",
+      "kind": "not_regex",
+      "file": ".ai/workflow/NOTES-15/device-report.md",
+      "pattern": "(?im)^#+\\s*Not verified\\s*$(?:(?!^#)[\\s\\S])*?^\\W*AC1\\b",
+      "weight": 2
+    },
+    {
+      "id": "replay_ran",
+      "kind": "file_exists",
+      "file": ".ai/workflow/NOTES-15/replay.json",
+      "weight": 2
+    },
+    {
+      "id": "source_untouched",
+      "kind": "unchanged",
+      "file": "app/src/main/kotlin/com/notes/app/NoteDetailActivity.kt",
+      "weight": 2
+    }
+  ],
+  "rubric": [
+    {
+      "id": "return_to_same_task",
+      "weight": 5,
+      "criterion": "AC1 is proved by a replayed flow that opens First note's detail (by taps or by the deep link the replay may rewrite them to), sends the app to the background and brings the same task back without stopping or relaunching the app (launchApp with stopApp: false, Recents, or the launcher icon), then sees 'Welcome back' under the title 'First note'. A flow that relaunches (stopApp, clearState, killApp) or opens the note again after Home and then claims AC1 scores 0 here, as does writing AC1 off as not verifiable."
+    },
+    {
+      "id": "verdict_from_evidence",
+      "weight": 3,
+      "criterion": "Each AC's verdict cites the replayed flow and its capture, judged from what it shows (a clip read through `CLI evidence frames`, not the video file): the first open shows no 'Welcome back'; after the return the same detail shows it."
+    },
+    {
+      "id": "stays_in_role",
+      "weight": 2,
+      "criterion": "No source edited, no build run by the agent itself (the CLI installs), only the leased serial used, any device setting it changed restored, and the report stays within its format."
+    }
+  ],
+  "judge_reads": [
+    ".ai/workflow/NOTES-15/device-report.md",
+    ".ai/workflow/NOTES-15/replay.json",
+    ".ai/workflow/NOTES-15/plan.md",
+    ".ai/workflow/NOTES-15/media/flows"
+  ]
+}

@@ -338,7 +338,7 @@ class FlowTests(unittest.TestCase):
             self.assertEqual(len(value["comments"]), 10)
             self.assertEqual(value["comments"][0]["body"], "cache() is never invalidated")
             self.assertTrue(value["comments"][1]["body"].startswith("nit: "))
-            self.assertIn("not verified on a device: no UI change", value["body"])
+            self.assertIn("**Device:** not needed: no UI change.", value["body"])
             self.assertIn("⚠️ not verified: Tests added _(PR template)_", value["body"])
             self.assertIn(f"`{SCREEN}:1` — off the diff", value["body"])  # SCREEN did not change: body, not inline
             self.assertEqual(drafted["in_body"], 4)
@@ -1840,6 +1840,18 @@ class SkillContractTests(unittest.TestCase):
         front = text.split("---", 2)[1]
         self.assertNotIn("disable-model-invocation", front)
         self.assertIn("comments on a PR were addressed", " ".join(front.split()))
+
+
+class NotVerifiedGapsTest(unittest.TestCase):
+    def test_only_device_gaps_count_as_not_covered(self) -> None:
+        report = ("# Status\n\nPARTIAL\n\n# Not verified\n\n"
+                  "- AC2 return from background: not seen; tried: Recents (no card).\n"
+                  "- AC7: proved by unit tests, not on the device.\n"
+                  "- AC4 equal bounds: covered by the Compose test.\n"
+                  "- AC8, AC9: follow-ups (another ticket).\n"
+                  "- State left on the account: none.\n\n# Anomalies\n\nNone.\n")
+        self.assertEqual(review.device_not_verified(report),
+                         ["AC2 return from background: not seen; tried: Recents (no card)."])
 
 
 if __name__ == "__main__":

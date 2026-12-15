@@ -92,7 +92,9 @@ activities and the files that build a navigation graph. Run it with `--init` whe
    name, never a password), content that exercises audio or events, how to turn a setting on
    (its test tag, or that it has none), and the log source that shows analytics events (the tag or
    class that prints them, checked in code). Record `device.event_log_source` (the tag or class) when
-   it is known. `device.avd` only when the developer names one or a list (`["Pixel_9_Pro", "Pixel_Tablet"]`);
+   it is known. When that line carries only the event name, also find how a debug build shows the full
+   payload (a debug-only log of the whole event, a tag it checks with `Log.isLoggable`, a debug network
+   log of the request) and write it as one `## Device recipes` line ("Event payloads: …"). `device.avd` only when the developer names one or a list (`["Pixel_9_Pro", "Pixel_Tablet"]`);
    otherwise leave it out: the CLI ranks the SDK's AVDs itself, phones first.
    **Test accounts**, only when the app has a login screen:
    - The kinds, from code (subscription tiers, user roles, the checks that gate a screen on them), as

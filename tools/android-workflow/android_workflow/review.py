@@ -1912,13 +1912,21 @@ def _norm(text: Any) -> str:
     return re.sub(r"\W+", " ", str(text or "")).strip().lower()
 
 
+# A Not verified bullet that is no device gap: the AC is proved by renders or tests, belongs to a follow-up,
+# or the bullet only says what the run left on the test account. Older reports and agents still put these
+# there; counted as gaps they made a review say "not verified" about AC that were proved.
+NOT_A_DEVICE_GAP = re.compile(
+    r"^\W*state left on\b|\b(?:proved|proven|covered)\s+by\s+(?:the\s+|a\s+|its\s+)?(?:jvm\s+)?"
+    r"(?:renders?|unit|compose|screen|robolectric|tests?)\b|\bfollow[- ]?ups?\b|\bout of scope\b", re.I)
+
+
 def device_not_verified(report: str, limit: int = 3) -> list[str]:
-    """The first bullets of the report's `# Not verified` section."""
+    """The first bullets of the report's `# Not verified` section that are device gaps (`NOT_A_DEVICE_GAP`)."""
     match = re.search(r"^#+\s*Not verified\s*$(.*?)(?=^#|\Z)", report, re.M | re.S | re.I)
     if not match:
         return []
     items = [line.strip()[2:].strip() for line in match.group(1).splitlines() if line.strip().startswith(("- ", "* "))]
-    return [item for item in items if item][:limit]
+    return [item for item in items if item and not NOT_A_DEVICE_GAP.search(item)][:limit]
 
 
 def _captured(folder: Path) -> bool:
@@ -2178,7 +2186,7 @@ def draft(target: Path, allow_quiet: bool = True) -> dict[str, Any]:
         lines.append(f"**Device:** {carried} ({_captured_what(agent_dir).rstrip('.')} then)."
                      + (" Not covered: " + "; ".join(g.rstrip(".") for g in gaps) + "." if gaps and device != "pass" else ""))
     elif not device_needed:
-        lines.append("**Device:** not verified on a device: no UI change.")
+        lines.append("**Device:** not needed: no UI change.")
     elif device and RENDER_PROOF in report:
         status = device_report_status(report) or device
         gaps = device_not_verified(report)

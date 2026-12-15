@@ -3547,7 +3547,7 @@ def _log_stage(
         slice_id = normalize_slice(slice_id)
     shown = slice_role(slice_id) if slice_id else role
     if stage == "T7" and status == "completed":
-        unproven = device_pass_unproven(target, agent_dir)
+        unproven = device_pass_unproven(target, agent_dir) or device_gaps_untried(agent_dir)
         if unproven:
             raise ValueError(unproven)
     if status == "completed" and not slice_id and read_json(agent_dir / "run-state.json").get("status") != "paused":
@@ -3963,6 +3963,35 @@ def device_unreachable(target: Path, agent_dir: Path) -> str | None:
         return None
     return " ".join(match.group(1).split()).strip(" .-\u2014") or "no navigation path"
 
+
+
+GAP_AC = re.compile(r"^\W*(AC\d+)\b", re.I)
+TRIED = re.compile(r"\btried\b\s*:", re.I)
+
+
+def device_gaps_untried(agent_dir: Path) -> str | None:
+    """Why a PASS or PARTIAL device report cannot be logged yet, or None: an AC under Not verified that does
+    not say what was tried. Most "not verified" AC in past runs were reachable with a known technique
+    (background and return, night mode, rotation, a window size, offline, the event payload): the Device
+    looks the condition up in device-driving §7 and the state ladder first, and writes what each step hit."""
+    from android_workflow.review import NOT_A_DEVICE_GAP
+
+    path = agent_dir / "device-report.md"
+    if not path.is_file() or recorded_verdict(agent_dir, "T7") not in {"pass", "partial"}:
+        return None
+    text = path.read_text(encoding="utf-8")
+    match = re.search(r"^#+\s*Not verified\s*$(.*?)(?=^#|\Z)", text, re.M | re.S | re.I)
+    bullets = [line.strip()[2:].strip() for line in (match.group(1) if match else "").splitlines()
+               if line.strip().startswith(("- ", "* "))]
+    untried = sorted({GAP_AC.match(item).group(1).upper() for item in bullets
+                      if GAP_AC.match(item) and not TRIED.search(item) and not NOT_A_DEVICE_GAP.search(item)})
+    if not untried:
+        return None
+    return (f"device-report.md lists {', '.join(untried)} under Not verified without saying what was tried. "
+            "Look the condition up in device-driving §7 (hard-to-reach conditions) and the state ladder, try "
+            "what applies within the budget, then write `ACn: <what stays unseen>; tried: <each step and what it "
+            "hit>`. An AC proved by unit tests, renders or a follow-up goes in Scenarios, not Not verified. "
+            "Then log again")
 
 
 STALE_REPORT_SECONDS = 30  # a replay this much newer than device-report.md ran after the report was written

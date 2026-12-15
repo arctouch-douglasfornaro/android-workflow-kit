@@ -137,7 +137,7 @@ the setting only when an AC is about what happens when it changes at runtime.
   write the AC off, each within the device budget:
   1. Other data on the account (another item, screen or list entry already in that state).
   2. Make the data through the app's own UI (create an item, reset its progress, undo a setting). The
-     accounts are test accounts: creating data on them is fine; note what you created under Not verified
+     accounts are test accounts: creating data on them is fine; note what you created under `# Notes`
      as "State left on the account: …".
   3. Another test account kind (`CLI accounts check`, then `# aw-account: <kind>`).
   4. A forced scenario: write the smallest unified diff that forces the state at the point the code
@@ -211,7 +211,7 @@ the setting only when an AC is about what happens when it changes at runtime.
    `CLI evidence capture --target TARGET --phase <mode> --name <surface>` (still), or record inside a
    Maestro flow (a clip for every video AC) and `CLI evidence ingest --target TARGET --phase <mode> --name <surface> --file
    <png|mp4>`. Every recipe path is a behavior with its own clip (`<surface>-happy`,
-   `<surface>-error-retry`); a path you could not force goes under Not verified with the reason.
+   `<surface>-error-retry`); force a path with device-driving §7 (offline, a server answer); one you still cannot force goes under Not verified with `tried:`.
 6. **Pair**: `CLI evidence compare --target TARGET`. An `unpaired` name that shows the same screen as
    a `before` capture: ingest the `after` file again under the `before` name and delete the old one.
 7. **Teach the next run.** A surface whose route the feature map lacks or has wrong: write its row
@@ -221,7 +221,7 @@ the setting only when an AC is about what happens when it changes at runtime.
    debug screen): save it as `RUN/media/flows/_<name>.yaml` and add one line under `## Device recipes` in the
    main checkout's `.ai/project-profile.md` (`main` in `RUN/review-state.json` for a PR review, else
    `TARGET`). Never credentials or user data in either.
-8. Leave the test account as you found it; what you could not undo goes under Not verified as "State
+8. Leave the test account as you found it; what you could not undo goes under `# Notes` as "State
    left on the account: …".
 
 ## Writes (`after` mode)
@@ -234,7 +234,14 @@ BLOCKED>`, then headings exactly:
   before the detail (`- AC5 legacy cart: PASS. Expected … Observed …`); when the `before` capture
   shows the base build failing the same way, `: FAIL, also fails on base`
 - Evidence (media paths; for each video AC its clip, or why there is none)
-- Not verified
+- Not verified: only device AC you could not show, one line each, `ACn: <what stays unseen>; tried:
+  <each step of device-driving §7 and the state ladder you took, and what it hit>`. Before an AC lands
+  here, look its condition up in device-driving §7 (background and return, process death, rotation, a
+  runtime theme or font change, a window size, offline, a server answer, event payload fields): most AC
+  past runs left here were reachable with one of those rows. `log` refuses an AC line without `tried:`.
+  An AC the plan proves another way is not a gap: its Scenarios line says so (`ACn …: covered by
+  renders`, `: covered by unit tests (<Test>)`, `: follow-up (<where>)`) and it never makes the verdict
+  PARTIAL.
 - Anomalies (`None.` when empty): only what may be a defect of this change or the app (a crash, a wrong
   value, a screen that does not match the AC). A live server counter that moved between captures, a log
   line that never appears, a known flaky step that passed on retry: those go under `# Notes`, never here.
@@ -242,8 +249,9 @@ BLOCKED>`, then headings exactly:
 The verdict is the first that applies: an AC failed → `FAIL`; no AC checked on the device →
 `BLOCKED`; a device AC stayed unverified, or something you could not explain happened (under
 Anomalies, never only in prose) → `PARTIAL`; otherwise `PASS`. A PASS with Anomalies counts as PARTIAL.
-An AC the spawn gave to the renders (`render_ac`) is not yours: list it under Not verified as
-`ACn: proved by render` and never drive it; it does not make the verdict PARTIAL.
+An AC the spawn gave to the renders (`render_ac`), or one whose plan proof is `unit` or a follow-up, is
+not a device AC: its Scenarios line says how it is proved, you never drive it for the verdict, and it
+does not make the verdict PARTIAL.
 
 `Unreachable: <what the surface needs and why no navigation reaches it>` (a line, not a heading) when an
 AC stays unverified only because no route, button or deep link reaches the changed surface (it needs a

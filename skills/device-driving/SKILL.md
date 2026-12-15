@@ -154,3 +154,28 @@ hop between activities: it is blind to Compose destinations, sheets and dialogs)
 for evidence. Batch related adb calls into one Bash command. A flow written once and replayed by
 `CLI device replay` costs no tokens; hand-driving costs a model round trip per tap. A clip, not two
 stills, is the evidence of anything that happens over time.
+
+## 7. Hard-to-reach conditions
+
+Most AC past runs left "not verified" were reachable with one of these. Look the condition up here
+before writing an AC off; a Not verified line says which rows you tried and what each hit (`tried:`).
+Each row: Maestro first, adb when Maestro has no command for it. Undo every device setting you change
+before the round ends (the emulator is shared with the next run).
+
+| Condition | How |
+|---|---|
+| Background, then back to the same screen | `pressKey: Home`, then `launchApp: {appId: <pkg>, stopApp: false}` (brings the existing task back). When the return lands on another screen, the deep link opened the screen in another task: reach it by taps inside the app and keep them with `# aw-taps: return from background needs the app's own task` (the replay otherwise rewrites taps to the deep link). Or Recents: `adb shell input keyevent KEYCODE_APP_SWITCH`, then tap the app's card from a UI dump |
+| Process death | `pressKey: Home`, `killApp` (on Android it kills the process the way the system does), then back as above |
+| Rotation | `setOrientation: LANDSCAPE_LEFT`, later `setOrientation: PORTRAIT` |
+| Dark/light theme change at runtime | `adb shell cmd uimode night yes` (`no` to undo); check `adb shell dumpsys uimode`. Locked (`mNightModeLocked=true`, or nothing changes): the system Settings toggle (`adb shell am start -a android.settings.DISPLAY_SETTINGS`, then the dark theme switch from a UI dump); still locked: a forced scenario that calls the app's night-mode setter at its seam (aw-device, the state ladder). How a screen *looks* in dark is a render's job, not this |
+| Font scale at runtime | `adb shell settings put system font_scale 1.3`, undo with `1.0` |
+| Phone (compact) width on a tablet, or another window size | `adb shell wm size 1080x2340` and `adb shell wm density 420`; undo with `wm size reset` and `wm density reset`. A wide layout on a phone: the tablet device (`CLI emulator --for tablet`) |
+| Split screen | Recents (`KEYCODE_APP_SWITCH`), the app's icon menu → split screen, from a UI dump. When the launcher offers none, a `wm size` change is the window-size proxy: say so in Scenarios |
+| Offline, connection lost or back mid-flow | `setAirplaneMode: enabled` / `disabled` (or `toggleAirplaneMode`); adb: `adb shell svc wifi disable` and `svc data disable` (`enable` to undo) |
+| A server error or a rare server answer | A forced scenario at the repository or API seam (aw-device, the state ladder) |
+| Event payload fields beyond the event name | The profile's `## Device recipes` line for event payloads. None: find in code where the event logger prints or sends the payload (a debug-only log of the full event, a log tag it checks with `Log.isLoggable` → `adb shell setprop log.tag.<TAG> VERBOSE`, the app's debug network log of the request the event sends), use it, and add the line to the profile for the next run |
+| An off-screen section | `scrollUntilVisible`; when Maestro's swipe fails with a driver error, one `adb shell input swipe` (adb-fallback.md) |
+| Recomposition or frame numbers | Not a device step: the CLI traces base and change (`CLI perf report`); with no base build, say that |
+
+A condition that none of these and no step of the state ladder reaches is the one that stays Not
+verified: `ACn: <what stays unseen>; tried: <row: what it hit>; …`.

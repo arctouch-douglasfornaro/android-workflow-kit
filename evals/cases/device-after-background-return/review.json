@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "status": "approved",
+  "blocking": [],
+  "concerns": [],
+  "suggestions": [],
+  "verified": ["the Archive note button archives the note and closes the detail"],
+  "reviewed_tree": "{TREE}"
+}

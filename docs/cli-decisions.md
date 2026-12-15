@@ -60,7 +60,7 @@ device APK build never build in the same checkout at once.
   pure refactor pinned by tests (`device: skip` + reason in the spec), never for a resource or
   manifest change. The Reviewer can require it (`CLI review device --require`), which beats the
   waiver. `after` = PR head, `before` = the base APK replayed
-  by code. No UI change → the review says "not verified on a device: no UI change". At most two
+  by code. No UI change → the review says "Device: not needed: no UI change". At most two
   Device rounds per review round, and `device.budget_minutes` of device time when the developer sets
   one (default 0, no limit): past either, the CLI records BLOCKED (or PARTIAL) with what was verified
   and the draft follows.
@@ -851,3 +851,17 @@ subagents. Codex has no background jobs, so it needs no guard.
 A tab the autopilot launched that has not started its run 30 minutes later no longer holds a ticket
 slot (`work_inbox.STARTING_GRACE_SECONDS`): one the developer took over for another conversation held
 one of three slots for two hours. It is still never launched twice.
+
+## A device AC is written off only with what was tried
+
+Reviews of 1–15 Dec 2026 said "not verified" about 40 device items. About 40% were not gaps at all
+(AC proved by unit tests or renders, follow-ups, "state left on the account", "no UI change" worded as
+"not verified"); most of the rest were reachable with a known technique (background and return, a
+runtime theme change, a window size, offline, the event payload) the Device did not know. So:
+- The review and the PR's `Not covered` drop the bullets that are no device gap (`NOT_A_DEVICE_GAP`
+  in review.py), and a PR with no UI change says the device was not needed.
+- device-driving §7 lists the techniques by condition; the Device looks the condition up there and in
+  the state ladder first.
+- `log --stage Device` refuses a PASS or PARTIAL whose Not verified names an AC without `tried:`. The
+  rule lives in the CLI because an instruction alone did not stop "not checked" lines; a BLOCKED report
+  is exempt (a missing device or a failed install leaves nothing to try).
