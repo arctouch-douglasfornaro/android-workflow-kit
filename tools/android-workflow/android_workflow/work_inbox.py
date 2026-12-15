@@ -29,6 +29,9 @@ STATE_FILE = "work-inbox.json"
 KIND = "WORK"
 KEY_RE = re.compile(r"^[A-Z][A-Z0-9]*-\d+$")
 DONE_STATUSES = frozenset({"completed", "moved", "cancelled"})
+# A launched tab that has not started its run after this long is doing something else (the developer took
+# it over, or it is stuck before `start`): it stops holding one of the autopilot's ticket slots.
+STARTING_GRACE_SECONDS = 30 * 60
 
 
 def _read(path: Path) -> dict[str, Any]:
@@ -108,15 +111,20 @@ def session_alive(main: Path, key: str) -> bool:
     return alive(main, key, KIND)  # type: ignore[arg-type]
 
 
-def in_progress(main: Path, runs: dict[str, dict[str, Any]] | None = None) -> list[dict[str, Any]]:
-    """Launched tickets still being built: a live session and no PR yet."""
+def in_progress(main: Path, runs: dict[str, dict[str, Any]] | None = None,
+                now: float | None = None) -> list[dict[str, Any]]:
+    """Launched tickets still being built: a live session, a run started (or launched in the last
+    STARTING_GRACE_SECONDS) and no PR yet."""
     runs = ticket_runs(main) if runs is None else runs
+    now = time.time() if now is None else now
     found = []
     for key, entry in sorted((_read(state_path(main)).get("tickets") or {}).items()):
         if not session_alive(main, key):
             continue
         run = runs.get(key) or {}
         if run.get("pr") or run.get("status") in DONE_STATUSES:
+            continue
+        if not run and now - float(entry.get("launched_at") or 0) > STARTING_GRACE_SECONDS:
             continue
         found.append({"ticket": key, "title": entry.get("title"), "status": run.get("status") or "starting",
                       "checkout": run.get("checkout"), "agent": entry.get("agent")})

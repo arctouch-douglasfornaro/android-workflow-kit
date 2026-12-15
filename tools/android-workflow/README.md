@@ -152,7 +152,7 @@ Every key of `.ai/android-workflow.json` (all may be left out; Setup writes the 
 | `next_work.linear_epics` | `[]` | `/next-work` (skill): Linear epic keys whose sub-issues not started yet, assigned to the developer or to no one, rank first like continuations; an epic the Linear tool cannot read is one footer line; a worktree uses the main checkout's |
 | `rules.backfill_days` | `90` | `rules collect`: how many days of the team's PR comments the first collect reads; later collects start at the stored cursor |
 | `autopilot.agent` | `auto` | `autopilot start`: `claude` or `codex` for every launched session; `auto`: the agent that runs `start` |
-| `autopilot.max_in_progress` | `3` | tickets being built at once; a ticket stops counting when its PR opens |
+| `autopilot.max_in_progress` | `3` | tickets being built at once; a ticket stops counting when its PR opens, or when its tab has started no run 30 min after the launch |
 | `autopilot.max_reviews` | `2` | review sessions still reviewing at once (replaces `review.inbox.max_parallel` for the autopilot) |
 | `autopilot.watch_all_prs` | `true` | every open PR of yours keeps a watch tab |
 | `autopilot.poll_seconds` | `120` | seconds between the supervisor's passes (at least 30) |

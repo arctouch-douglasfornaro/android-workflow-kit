@@ -93,7 +93,10 @@ Then, once:
 
 It links `~/.claude`, `~/.codex`, `~/.cursor`, `~/.gemini` and `~/.agents` to the matching folder in
 this kit, enables `multi_agent_v2` in `~/.codex/config.toml` (Codex needs it to spawn agents) and
-allows the workflow's commands in `~/.claude/settings.json`.
+allows the workflow's commands in `~/.claude/settings.json`, where it also installs a Bash guard
+(`bin/aw_bash_guard.py`, a PreToolUse hook) that refuses the `aw-*` agents a background wait loop or
+`pgrep -f`/`pkill -f`: those never end, and the host holds an agent's report while one of its
+background jobs runs.
 Anything already there with the same name is moved to `~/.ai-backup/`, never deleted.
 
 Everything points at one source of truth, so edits to the workflow apply at once in every tool. Run

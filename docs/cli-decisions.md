@@ -828,3 +828,26 @@ no code change could fix:
 - The autopilot asks next-work every `next_work_minutes` (15) while a slot is free, even when the last answer had
   nothing it could start: a ticket assigned since then is picked up within that time. It runs on
   Sonnet: it ranks a list, it writes no code, and each of those asks costs about half.
+
+## The agents' Bash calls that never end are refused before they run
+
+On 15 Dec 2026 two ticket runs stood still for three and four hours with nothing failing. Each
+Implementer had sent a wait loop to the background (`until [ -s <task>.output ]; do sleep 5; done`, or
+`until …; ! pgrep -f "gradlew…"`) and then tried to report. Claude Code holds a subagent's report while
+any of its background jobs runs, and these loops could not end: the job they watched wrote its output
+to another file, and `pgrep -f` always finds the shell running the loop, whose command line holds the
+pattern. The session said "waiting for the Implementer" and nothing woke it until the developer asked.
+About 45 such loops ran in the six days before, 19 of them on `pgrep -f`, from the Implementer, the
+Device, the conductor and Delivery.
+
+An instruction alone would not hold (the loops came from four roles, each improvising a wait), so
+`bin/aw_bash_guard.py` is a PreToolUse hook that `link.sh` installs in `~/.claude/settings.json`. It
+reads `agent_type` and acts only for `aw-*` agents: a background command with a `sleep` loop, and any
+`pgrep -f`/`pkill -f` (which also kills other runs' builds), are refused with the way out: run the
+command itself, in the foreground or in the background on its own, or `CLI next --wait`. A hook in the
+agents' own frontmatter would scope it more tightly, but Claude Code 2.1 does not run those for
+subagents. Codex has no background jobs, so it needs no guard.
+
+A tab the autopilot launched that has not started its run 30 minutes later no longer holds a ticket
+slot (`work_inbox.STARTING_GRACE_SECONDS`): one the developer took over for another conversation held
+one of three slots for two hours. It is still never launched twice.

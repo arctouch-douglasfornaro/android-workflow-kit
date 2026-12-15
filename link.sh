@@ -97,17 +97,30 @@ if not isinstance(allow, list):
     print(f"claude: permissions.allow in {settings} is not a list; add these permissions by hand: {', '.join(rules)}")
     raise SystemExit(0)
 missing = [rule for rule in rules if rule not in allow]
-if not missing:
-    print("claude: workflow commands already allowed")
+# The guard refuses the Bash calls of the aw-* agents that never end (a background wait loop, pgrep -f):
+# the host holds an agent's report while one of its background jobs runs, so one such loop stalls the run.
+guard = "python3 ~/.ai/bin/aw_bash_guard.py"
+hooks = data.setdefault("hooks", {})
+pre = hooks.setdefault("PreToolUse", []) if isinstance(hooks, dict) else None
+has_guard = isinstance(pre, list) and any(
+    guard in str(hook.get("command")) for entry in pre if isinstance(entry, dict)
+    for hook in entry.get("hooks") or [] if isinstance(hook, dict))
+if not isinstance(pre, list):
+    print(f"claude: hooks.PreToolUse in {settings} is not a list; add the hook by hand: {guard}")
+    has_guard = True
+if not missing and has_guard:
+    print("claude: workflow commands already allowed, Bash guard already installed")
     raise SystemExit(0)
 if settings.exists():
     backup = Path(sys.argv[1]) / ".claude"
     backup.mkdir(parents=True, exist_ok=True)
     shutil.copy2(settings, backup / "settings.json")
 allow.extend(missing)
+if not has_guard:
+    pre.append({"matcher": "Bash", "hooks": [{"type": "command", "command": guard, "timeout": 5}]})
 settings.parent.mkdir(parents=True, exist_ok=True)
 settings.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-print(f"claude: allowed the workflow commands in {settings}")
+print(f"claude: allowed the workflow commands and installed the agents' Bash guard in {settings}")
 PY
 
 echo "done: Claude Code, Codex, Cursor and Gemini now read the android-workflow kit from $KIT"

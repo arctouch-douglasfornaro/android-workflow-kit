@@ -146,12 +146,23 @@ class WorkInboxTest(AppTest):
         self.assertEqual(work_inbox.launch(self.main, "ABC-4", "Thing")["status"], "refused")
 
     def test_a_ticket_counts_while_its_session_lives_and_its_pr_is_not_open(self) -> None:
-        state = {"tickets": {"A-1": {"launched_at": 1}, "A-2": {"launched_at": 1}, "A-3": {"launched_at": 1}}}
+        now = time.time()
+        state = {"tickets": {"A-1": {"launched_at": now}, "A-2": {"launched_at": 1}, "A-3": {"launched_at": now}}}
         work_inbox._write(work_inbox.state_path(self.main), state)
         self.add_run("A-2", pr=12)
         alive = {"A-1", "A-2"}
         with mock.patch.object(work_inbox, "session_alive", side_effect=lambda _m, key: key in alive):
             self.assertEqual([item["ticket"] for item in work_inbox.in_progress(self.main)], ["A-1"])
+
+    def test_a_tab_that_never_started_its_run_frees_its_slot_after_the_grace(self) -> None:
+        state = {"tickets": {"A-1": {"launched_at": 1000}, "A-2": {"launched_at": 1000}}}
+        work_inbox._write(work_inbox.state_path(self.main), state)
+        self.add_run("A-2")
+        later = 1000 + work_inbox.STARTING_GRACE_SECONDS
+        with mock.patch.object(work_inbox, "session_alive", return_value=True):
+            self.assertEqual([i["ticket"] for i in work_inbox.in_progress(self.main, now=later)], ["A-1", "A-2"])
+            self.assertEqual([i["ticket"] for i in work_inbox.in_progress(self.main, now=later + 1)], ["A-2"])
+            self.assertIn("still running", work_inbox.refusal(self.main, "A-1"))  # never launched twice
 
     def test_runs_in_worktrees_are_found(self) -> None:
         tree = Path(self.tmp.name) / "wt-a"
