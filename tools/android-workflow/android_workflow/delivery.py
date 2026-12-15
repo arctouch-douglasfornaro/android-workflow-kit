@@ -133,7 +133,8 @@ def pull_request_disclosures(gate: dict[str, Any], state: dict[str, Any], body: 
             lines.append("**Device:** not run: the visible AC were proved by JVM renders (Robolectric native "
                          "graphics); the `render-*` captures show them.")
         elif rendered.get("met"):
-            lines.append(f"**Render:** {', '.join(rendered['met'])} shown by JVM renders (states the device does not reach).")
+            met = ", ".join(f"AC{item}" if isinstance(item, int) else str(item) for item in rendered["met"])
+            lines.append(f"**Render:** {met} shown by JVM renders (states the device does not reach).")
     device = (state.get("stages") or {}).get("T7") or {}
     if device.get("status") == "skipped" and device.get("reason") not in (None, "not_required"):
         if "device" not in lower:

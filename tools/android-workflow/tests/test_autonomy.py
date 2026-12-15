@@ -77,5 +77,11 @@ class AutonomyTests(unittest.TestCase):
         self.assertIn("→ Star", lines[1])
 
 
+    def test_render_ids_written_as_numbers_still_name_their_ac(self) -> None:
+        # The render reviewer writes AC ids; an id written as a number must not break the delivery.
+        state = {"render": {"verdict": "partial", "mode": "both", "met": [1, "AC2"]}}
+        lines = pull_request_disclosures({}, state, "body")
+        self.assertIn("**Render:** AC1, AC2 shown by JVM renders", lines[0])
+
 if __name__ == "__main__":
     unittest.main()
