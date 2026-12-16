@@ -313,7 +313,7 @@ runs the device on the base APK and on the PR head. Then it shows the review it 
 is an APPROVE or COMMENT with every check done (CI, device, each acceptance criterion). A
 REQUEST_CHANGES, or anything left unchecked, waits for **your OK**
 (`"review": {"post_mode": "manual"}` always asks; `"full"` posts every review and every proposed
-reply by itself, holding only a possible security finding or a draft you edited).
+reply by itself, a possible security finding included, holding only a draft you edited after it asked you).
 With `attribution` on for the project, the review body ends with the host's `Generated with` line.
 
 After the post it keeps following the PR until it is merged or closed (`--no-watch` stops right

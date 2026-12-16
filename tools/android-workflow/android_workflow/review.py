@@ -73,8 +73,8 @@ DEFAULT_REVIEW = {
     # Legacy switch: false means post_mode "manual" when post_mode is unset.
     "auto_post": True,
     # How drafts reach GitHub: "default" (as auto_post above), "full" (every draft and every proposed
-    # reply posts by itself, REQUEST_CHANGES and unchecked items included; only a possible security
-    # finding or a draft the developer edited waits), "manual" (everything waits for the OK).
+    # reply posts by itself, REQUEST_CHANGES, unchecked items and a possible security finding
+    # included; only a draft the developer edited after being asked waits), "manual" (everything waits for the OK).
     # Unset: "default", or "manual" when auto_post is false.
     "post_mode": None,
 }
@@ -1503,7 +1503,7 @@ def _decide(target: Path, record: bool, no_device: bool) -> dict[str, Any]:
                                 "stop → resolve nothing"])
     gaps = draft.get("gaps") or []
     mine = draft.get("edited") or draft.get("touched")
-    if mode == "full" and not mine and not any(gap.startswith("possible security issue") for gap in gaps):
+    if mode == "full" and not mine:
         return _answer("post", f"{draft['event']} posted without asking (review.post_mode full)"
                        + (": not checked, said in the body: " + "; ".join(gaps) if gaps else "")
                        + "; print the draft, then post it",
@@ -3045,12 +3045,18 @@ def replies(target: Path, drop: list[str] | None = None, set_text: list[list[str
             str(i) for i in proposed.get("resolve") or []
             if i in items and items[i].get("kind") == "thread" and items[i].get("opened_by_us")
             and i not in value["ask_user"])
+    # An edit is the developer's only when they were asked: the batch was shown for their OK, or the item
+    # was one of their calls. Any other edit is the orchestrator's and keeps full mode posting by itself.
+    edited_ids = {*(drop or []), *(keep_open or []), *(item_id for item_id, _ in set_text or [])}
+    developer_edit = bool(edited_ids) and (bool(value.get("asked")) or bool(edited_ids & set(value["ask_user"])))
+    if developer_edit:
+        value["edited"] = True
     for item_id in drop or []:
         if item_id not in items:
             raise ValueError(f"{item_id} is not in {INBOX_FILE}")
         value["replies"].pop(item_id, None)
         value["ask_user"].pop(item_id, None)
-        value["skipped"][item_id] = "dropped by the developer"
+        value["skipped"][item_id] = "dropped by the developer" if developer_edit else "dropped"
         value["resolve"] = [i for i in value.get("resolve") or [] if i != item_id]
     for item_id in keep_open or []:
         if item_id not in (value.get("resolve") or []):
@@ -3063,6 +3069,10 @@ def replies(target: Path, drop: list[str] | None = None, set_text: list[list[str
         value["skipped"].pop(item_id, None)
         value["ask_user"].pop(item_id, None)
     value["id"] = _replies_id(value)
+    full = post_mode(target, _read(agent_dir / STATE_FILE)) == "full"
+    auto = bool(value["replies"] or value.get("resolve")) and full and not value.get("edited")
+    if not auto:
+        value["asked"] = True  # shown for the developer's OK: an edit from now on is theirs
     _write(agent_dir / REPLIES_DRAFT, value)
 
     lines = [f"# Replies on PR #{inbox.get('pr')} — draft `{value['id']}`", ""]
@@ -3080,8 +3090,7 @@ def replies(target: Path, drop: list[str] | None = None, set_text: list[list[str
             lines += ["**Then resolve the thread** (keep it open: `--keep-open " + item_id + "`)", ""]
     (agent_dir / REPLIES_MD).write_text("\n".join(lines), encoding="utf-8")
     # Full mode posts the agent's own proposal; once the developer edits the batch, their OK posts it.
-    if (value["replies"] or value.get("resolve")) and not (drop or keep_open or set_text) \
-            and post_mode(target, _read(agent_dir / STATE_FILE)) == "full":
+    if auto:
         return {"status": "draft", "auto": True, "draft_id": value["id"], "show": f"RUN/{REPLIES_MD}",
                 "replies": len(value["replies"]), "skipped": len(value["skipped"]),
                 "resolve": len(value.get("resolve") or []),

@@ -47,7 +47,7 @@ OPTIONS: list[dict[str, Any]] = [
      "example": ["login", "org/team"], "infer": _codeowners},
     {"key": "review.post_mode", "since": "2026-12-08",
      "what": "how android-review posts: default (a clean APPROVE/COMMENT by itself), full (every review and "
-             "reply but a possible security finding), manual (always asks)",
+             "reply, a possible security finding included), manual (always asks)",
      "choices": ["default", "full", "manual"], "default": "default", "present": ["review.auto_post"]},
 ]
 

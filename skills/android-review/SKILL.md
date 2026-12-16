@@ -28,9 +28,10 @@ actions, tickets, retro notes). **Nothing reaches GitHub before the developer's 
 draft id. The exceptions are the CLI's, set by `review.post_mode` (`review.inbox.post_mode` for a
 session the inbox launched): `default` makes `next` return `post` for an APPROVE or COMMENT draft
 (concerns and nits included) with nothing left unchecked (device, every AC, no security finding; CI is
-never waited for); `full` makes it return `post` for any draft (REQUEST_CHANGES and unchecked items
-included) except one with a possible security finding, and makes `replies` return `auto: true`;
-`manual` always asks. A draft or reply batch the developer edited always waits for their OK. A
+never waited for); `full` makes it return `post` for any draft (REQUEST_CHANGES, unchecked items
+and a possible security finding included), and makes `replies` return `auto: true`;
+`manual` always asks. A draft or reply batch the developer edited after the CLI asked them always waits
+for their OK; any other edit is yours and keeps the posting rules (the CLI tells them apart). A
 standing preference to be asked before a review is posted counts as `manual`: ask.
 
 ## Invocation
@@ -168,7 +169,7 @@ CLI review finish --target MAIN --pr N                                   (merged
 agent session in a new terminal tab running the ordinary `/android-review N`. No one watches those tabs:
 what posts by itself under the developer's account follows `review.inbox.post_mode` (else
 `review.post_mode`): `default` posts an APPROVE or COMMENT with every check done, `full` posts every
-review and reply but a possible security finding, `manual` (or `review.inbox.auto_post: false`) posts
+review and reply, a possible security finding included, `manual` (or `review.inbox.auto_post: false`) posts
 nothing before the developer's OK in that tab. Say which applies in the first chat line.
 
 1. First chat line: the repository, what is listened for (direct requests; teams and assignments per

@@ -1139,7 +1139,7 @@ class AutoPostTests(unittest.TestCase):
                 out = self.drafted(project, clean)
             self.assertEqual(out["next"]["next"], expected, (launched, inbox_auto_post))
 
-    def test_post_mode_full_posts_everything_but_a_security_finding_or_an_edited_draft(self) -> None:
+    def test_post_mode_full_posts_everything_but_a_draft_the_developer_edited(self) -> None:
         blocking = {"status": "changes_requested", "blocking": [
             {"id": "B1", "file": REPO, "line": 3, "problem": "crashes on null", "fix": "guard"}]}
         unverified = {"status": "approved", "blocking": [], "acceptance": [{"id": "AC1", "status": "unverified"}]}
@@ -1153,6 +1153,9 @@ class AutoPostTests(unittest.TestCase):
         with Project({REPO: "package com.example\n\nclass ProfileRepository\n"}) as project:
             out = self.drafted(project, secret, config={"post_mode": "full"})
         self.assertIn("possible security issue: the developer decides", out["draft"]["gaps"])
+        self.assertEqual(out["next"]["next"], "post")  # full posts a possible security finding too
+        with Project({REPO: "package com.example\n\nclass ProfileRepository\n"}) as project:
+            out = self.drafted(project, secret)  # default still asks
         self.assertEqual(out["next"]["next"], "ask_user")
 
     def test_the_agents_own_correction_keeps_the_draft_posting_by_itself(self) -> None:
@@ -1719,8 +1722,15 @@ class ReplyWatchTests(unittest.TestCase):
             self.assertTrue(drafted["auto"])
             self.assertIn("without asking", drafted["next"])
             self.assertIn("ask_user items stay open", drafted["next"])
+            # The orchestrator rewording its own proposal (nobody asked the developer) still posts by itself.
+            reworded = review.replies(worktree, set_text=[["R1", "A token refresh keeps it (Repo.kt:40)."]])
+            self.assertTrue(reworded["auto"])
+            self.assertEqual(read_json(agent_dir / review.REPLIES_DRAFT)["replies"]["R1"],
+                             "A token refresh keeps it (Repo.kt:40).")
+            # Answering one of the developer's calls is their edit: their OK posts it.
             edited = review.replies(worktree, set_text=[["R2", "loadProfile"]])
             self.assertNotIn("auto", edited)
+            self.assertNotIn("auto", review.replies(worktree, drop=["R1"]))  # asked now: theirs
 
     def test_a_settled_thread_we_opened_is_resolved_after_its_reply(self) -> None:
         with Project(self.CHANGE) as project:

@@ -912,6 +912,11 @@ only an edit after that counts as the developer's. Without an open question an e
 that changes the event is refused, since the event is the developer's call (`review.max_event` caps it for a
 repository whose policy forbids an agent's APPROVE).
 
+The reply batch follows the same rule: an edit is the developer's when the batch was shown for their OK or
+the item was one of their `ask_user` calls; any other `--drop`/`--set`/`--keep-open` is the agent's and
+`full` keeps posting. `full` also posts a draft with a possible security finding: the developer chose it as
+the mode in which nothing waits for them, and the CLI still tells them to raise it in #security.
+
 ## The autopilot follows open PRs itself; agent tabs only do agent work
 
 A watch tab spent a model turn over its whole session on every `review wait` or `pr wait` (every 5 to 9
