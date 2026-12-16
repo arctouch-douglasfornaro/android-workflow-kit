@@ -924,3 +924,15 @@ the session quitting before its goal. `supervisor` stays as an opt-in.
 
 `review next --drive` runs `draft`, an allowed `post` and the device hand-back on `done` in the same call:
 each was a turn whose only content was running the command the answer named.
+
+## The dashboard reads the retro records and borrows names from the office
+
+`dashboard` measures nothing: the retro record of each run already keeps its cost (from `usage.run_cost` at
+capture time), stages, rounds, verdicts and decisions, so the page and `retro report` can never disagree on a
+total. A record holds no ticket or app name on purpose; the office index does, and it lives on the same
+machine, so the dashboard recomputes the retro key of every run the office lists (salted app hash of the
+remote, workflow, ticket folder) and shows its ticket and title. `--share` skips that join and writes only
+what the records hold, so a report can leave the machine without a name in it. The HTML is one file with
+inline SVG and no script or CDN, so it opens from disk and can be attached as is. Stage times are the
+stages' wall clock (a stage the host slept through still counts it); only the end-to-end time removes
+`host_slept_seconds`, because the record does not say which stage the sleep fell in.

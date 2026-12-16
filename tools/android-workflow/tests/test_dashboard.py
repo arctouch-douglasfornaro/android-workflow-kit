@@ -1,0 +1,186 @@
+"""Dashboard: the period's runs, cost, tokens and time from the retro records, joined to the office's names."""
+
+from __future__ import annotations
+
+import os
+import tempfile
+
+os.environ["ANDROID_WORKFLOW_NO_WATCH"] = "1"
+os.environ.setdefault("ANDROID_WORKFLOW_OFFICE_HOME", tempfile.mkdtemp(prefix="aw-office-"))
+os.environ.setdefault("ANDROID_WORKFLOW_STATE_HOME", tempfile.mkdtemp(prefix="aw-state-"))
+os.environ["ANDROID_WORKFLOW_CONFIG"] = "/nonexistent/android-workflow-config.json"
+os.environ["ANDROID_WORKFLOW_NO_USAGE"] = "1"
+
+import contextlib
+import io
+import json
+import subprocess
+import time
+import unittest
+from datetime import datetime
+from pathlib import Path
+from unittest import mock
+
+from android_workflow import dashboard, retro
+from android_workflow.cli import main
+
+DAY = 86400
+TICKET = "ZEB-42"
+TITLE = "Zebra checkout shows the wrong price"
+PR_URL = "https://github.com/acmecorp/zebra-notes/pull/7"
+
+
+def git(root: Path, *args: str) -> None:
+    subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True, text=True)
+
+
+def stage_cost(usd: float, model: str, tokens: int) -> dict:
+    return {"usd": usd, "model": model, "host": "claude", "requests": 3,
+            "tokens": {"input": 10, "output": tokens // 10, "cache_read": tokens - tokens // 10 - 10,
+                       "cache_write_5m": 0, "cache_write_1h": 0}}
+
+
+def record(key: str, workflow: str, outcome: str, captured: int, usd: float | None = None, app: str = "aaa111",
+           started: int | None = None, **extra) -> dict:
+    body = {"schema_version": retro.SCHEMA_VERSION, "key": key, "workflow": workflow, "app": app,
+            "outcome": outcome, "captured_at": captured, "started_at": started, "kit": "abc1234",
+            "stages": {"planner": {"attempts": 1, "seconds": 120, "status": "completed"},
+                       "implementer": {"attempts": 2, "seconds": 600, "status": "completed"}},
+            "decisions": {}, "notes": [], "signals": [], **extra}
+    if usd is not None:
+        body["cost"] = {"usd": usd, "tokens": 1000, "unpriced": [],
+                        "stages": {"orchestrator": stage_cost(round(usd * 0.6, 4), "claude-opus-5-5", 600),
+                                   "implementer": stage_cost(round(usd * 0.4, 4), "claude-sonnet-5-5", 400)}}
+    return body
+
+
+class DashboardTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.store = Path(self.temp.name) / "retro"
+        (self.store / "runs").mkdir(parents=True)
+        self.now = time.time()
+
+    def put(self, *records: dict) -> None:
+        for item in records:
+            (self.store / "runs" / f"{item['key']}.json").write_text(json.dumps(item), encoding="utf-8")
+
+    def test_aggregates_runs_cost_and_coverage(self) -> None:
+        now = int(self.now)
+        self.put(record("k1", "development", "merged", now - DAY, 10.0, started=now - DAY - 3600,
+                        host_slept_seconds=1800, rounds={"gate_failures": 2, "device_not_passed": 1},
+                        verdicts={"device": "pass"}, decisions={"ask.other": 2, "fix.device": 1}),
+                 record("k2", "development", "pr_open", now - 2 * DAY, 4.0, verdicts={"device": "partial"}),
+                 record("k3", "development", "no_pr", now - 3 * DAY, None, draft=True, verdicts={"device": "not_run"}),
+                 record("k4", "review", "posted", now - DAY, 2.0),
+                 record("old", "development", "merged", now - 60 * DAY, 99.0))
+        data = dashboard.build(self.store, 30, now=self.now, index_path=Path(self.temp.name) / "none.json")
+        self.assertEqual(4, data["runs"])
+        self.assertEqual(16.0, data["cost"]["usd"])
+        self.assertEqual(3, data["cost"]["measured"])
+        self.assertEqual(1, data["cost"]["unmeasured"])
+        self.assertEqual(0.75, data["cost"]["coverage"])
+        self.assertEqual(9.6, data["cost"]["orchestrator_usd"])
+        self.assertEqual(6.4, data["cost"]["agents_usd"])
+        self.assertEqual(["k1", "k2", "k4"], [item["key"] for item in data["cost"]["top"]])
+        development = data["workflows"]["development"]
+        self.assertEqual(0.5, development["success_rate"])  # merged of the 2 that ended (pr_open is still going)
+        self.assertEqual({"gate": 2, "device": 1}, data["quality"]["fix_rounds"])
+        self.assertEqual(2, data["quality"]["questions"])
+        self.assertEqual(1, data["quality"]["drafts"])
+        self.assertEqual(0.5, data["quality"]["device_pass_rate"])  # not_run is not a device check
+        self.assertEqual({"claude-opus-5-5", "claude-sonnet-5-5"}, set(data["cost"]["by_model"]))
+        self.assertEqual(30.0, data["time"]["wall_minutes"]["median"])  # 1 h minus the 30 min the host slept
+
+    def test_matches_retro_report_totals(self) -> None:
+        now = int(self.now)
+        self.put(record("a", "development", "merged", now - DAY, 3.25), record("b", "review", "posted", now - DAY, 1.5),
+                 record("c", "triage", "posted", now - DAY, 0.75))
+        data = dashboard.build(self.store, 30, now=self.now, index_path=Path(self.temp.name) / "none.json")
+        report = retro.report(self.store, 30)
+        self.assertEqual(report["runs"], data["runs"])
+        self.assertEqual(round(sum(item["total_usd"] for item in report["cost"].values()), 2), data["cost"]["usd"])
+
+    def test_run_without_captured_at_counts_from_its_start(self) -> None:
+        item = record("s", "development", "unfinished", 0, 1.0, started=int(self.now) - DAY)
+        item.pop("captured_at")
+        self.assertEqual(int(self.now) - DAY, dashboard.when(item))
+
+    def test_percentile_is_nearest_rank(self) -> None:
+        values = list(range(1, 11))
+        self.assertEqual(5, dashboard.percentile(values, 0.5))
+        self.assertEqual(9, dashboard.percentile(values, 0.9))
+        self.assertEqual(7, dashboard.percentile([7], 0.9))
+        self.assertIsNone(dashboard.percentile([], 0.5))
+
+    def test_week_starts_on_monday_in_local_time(self) -> None:
+        with mock.patch.dict(os.environ, {"TZ": "America/Sao_Paulo"}):
+            time.tzset()
+            try:
+                # Monday 00:30 in São Paulo is still Sunday in UTC: the week is the local Monday's.
+                monday = datetime(2026, 12, 14, 0, 30).timestamp()
+                self.assertEqual("2026-12-14", dashboard.week_start(monday))
+                self.assertEqual("2026-12-07", dashboard.week_start(monday - 3600))
+            finally:
+                os.environ.pop("TZ", None)
+        time.tzset()
+
+    def test_weekly_trend_splits_cost_by_workflow(self) -> None:
+        now = int(self.now)
+        self.put(record("w1", "development", "merged", now - 1, 2.0), record("w2", "review", "posted", now - 2, 1.0),
+                 record("w3", "development", "merged", now - 15 * DAY, 5.0))
+        data = dashboard.build(self.store, 30, now=self.now, index_path=Path(self.temp.name) / "none.json")
+        self.assertEqual(2, len(data["weekly"]))
+        self.assertEqual({"development": 2.0, "review": 1.0}, data["weekly"][-1]["usd_by_workflow"])
+        self.assertEqual(3.0, data["weekly"][-1]["usd"])
+
+    def test_names_come_from_the_office_index_and_share_drops_them(self) -> None:
+        app = Path(self.temp.name) / "zebra-notes"
+        app.mkdir()
+        git(app, "init", "-q")
+        git(app, "remote", "add", "origin", "git@github.com:acmecorp/zebra-notes.git")
+        app_key = retro.app_hash(app, self.store)
+        key = retro.run_key(app_key, "development", TICKET, self.store)
+        self.put(record(key, "development", "merged", int(self.now) - DAY, 7.0, app=app_key))
+        index = Path(self.temp.name) / "index.json"
+        index.write_text(json.dumps({
+            "apps": {"x1": {"id": "x1", "path": str(app), "project": "p1", "project_name": "zebra-notes",
+                            "branch": "feature/zebra-price"}},
+            "runs": {"x1/" + TICKET: {"app": "x1", "ticket": TICKET, "title": TITLE, "pr": PR_URL}}}),
+            encoding="utf-8")
+        local = dashboard.build(self.store, 30, now=self.now, index_path=index)
+        self.assertEqual(1, local["named"])
+        self.assertEqual(TICKET, local["cost"]["top"][0]["ticket"])
+        self.assertIn(TICKET, dashboard.page(local))
+        self.assertEqual(1, dashboard.build(self.store, 30, app=app, now=self.now, index_path=index)["runs"])
+        shared = dashboard.build(self.store, 30, share=True, now=self.now, index_path=index)
+        self.assertEqual("share", shared["mode"])
+        for fmt in dashboard.FORMATS:
+            text = dashboard.render(shared, fmt)
+            for leak in (TICKET, TITLE, "zebra", "acmecorp", PR_URL, "feature/"):
+                self.assertNotIn(leak, text, f"{leak} in {fmt}")
+
+    def test_command_writes_each_format(self) -> None:
+        self.put(record("c1", "development", "merged", int(self.now) - DAY, 1.25))
+        out = Path(self.temp.name) / "out"
+        for fmt, marker in (("html", "<svg"), ("md", "| Workflow |"), ("json", '"workflows"')):
+            buffer = io.StringIO()
+            with contextlib.redirect_stdout(buffer):
+                code = main(["dashboard", "--store", str(self.store), "--format", fmt, "--no-open", "--share",
+                             "--out", str(out / f"d.{fmt}")])
+            self.assertEqual(0, code)
+            result = json.loads(buffer.getvalue())
+            self.assertEqual(1, result["runs"])
+            self.assertEqual(1.25, result["usd"])
+            self.assertIn(marker, (out / f"d.{fmt}").read_text(encoding="utf-8"))
+
+    def test_empty_period_still_renders(self) -> None:
+        data = dashboard.build(self.store, 30, now=self.now, index_path=Path(self.temp.name) / "none.json")
+        self.assertEqual(0, data["runs"])
+        for fmt in dashboard.FORMATS:
+            self.assertTrue(dashboard.render(data, fmt))
+
+
+if __name__ == "__main__":
+    unittest.main()

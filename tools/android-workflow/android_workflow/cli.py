@@ -5040,6 +5040,18 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     office_parser.add_argument("--prune", action="store_true",
                                help="drop runs whose app or run folder is gone (a removed worktree, a clean)")
     office_parser.add_argument("--days", type=float, help="with --prune: also drop past runs idle this many days")
+    dashboard_parser = subparsers.add_parser("dashboard", help="what the workflows did over a period: runs, outcomes, "
+                                                               "tokens, US$, time (HTML, Markdown or JSON)")
+    dashboard_parser.add_argument("--since", type=float, default=30, help="days to read (0: every record kept)")
+    dashboard_parser.add_argument("--workflow", choices=("development", "review", "triage"), help="only this workflow")
+    dashboard_parser.add_argument("--app", type=Path, help="only this app's runs (any checkout of it)")
+    dashboard_parser.add_argument("--format", choices=("html", "md", "json"), default="html")
+    dashboard_parser.add_argument("--out", type=Path, help="where to write it (default the state folder: ~/.cache/android-workflow/dashboard/)")
+    dashboard_parser.add_argument("--no-open", action="store_true", help="html: do not open it in the browser")
+    dashboard_parser.add_argument("--share", action="store_true",
+                                  help="no ticket, app, branch or PR names: hashes and counts only")
+    dashboard_parser.set_defaults(target=None)  # main() refreshes the office of a --target; this reads no app
+    dashboard_parser.add_argument("--store", type=Path, help="where the retro records live (default ~/.cache/android-workflow/retro)")
     pr_parser = subparsers.add_parser("pr", help="PR Watcher: follow the open PR until it is merged")
     pr_parser.add_argument("action", choices=("status", "wait", "reply", "rerequest", "ci", "sync", "merge", "feedback",
                                               "body", "base", "gh", "launch", "finish", "inbox", "release"))
@@ -5209,6 +5221,10 @@ def _office(args: argparse.Namespace) -> tuple[Any, int]:
 def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
     if args.command == "office" and not args.target:
         return _office(args)
+    if args.command == "dashboard":  # reads the retro records and the office index, never an app's run
+        from android_workflow.dashboard import run as run_dashboard
+
+        return run_dashboard(args)
     if args.command == "retro":  # report / plan / guard read no app; capture / note take --target
         from android_workflow.retro import dispatch as dispatch_retro
 

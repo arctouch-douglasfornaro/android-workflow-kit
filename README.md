@@ -200,6 +200,9 @@ laptop, keep 2 build slots or fewer and close Android Studio. Details: [`docs/cl
 - Before/after evidence in `.ai/workflow/<TICKET>/media/`, with the PR template's Before/After table
   filled in. Nothing is uploaded: drag the files into the PR.
 - A log in `.ai/workflow/<TICKET>/stage-log.md`, with time and tokens per stage in `stage-metrics.json`, and what the run cost (US$ and tokens per stage, orchestrator included) under its `cost` once the run ends.
+- `android-workflow dashboard` draws every run of the period on one local page: runs and outcomes, US$
+  per workflow, stage and model, the most expensive runs, tokens, time per stage, fix rounds and a weekly
+  trend (`--format md` for a report, `--share` without ticket or app names).
 
 Everything under `.ai/workflow/` stays on your machine and is git-ignored.
 

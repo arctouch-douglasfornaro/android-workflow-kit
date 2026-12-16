@@ -1,0 +1,553 @@
+"""Dashboard: what the workflows did over a period (runs, outcomes, tokens, US$, time, fix rounds), drawn from
+the retro records this machine keeps (`retro.py`), as one self-contained HTML page, Markdown or JSON.
+
+Nothing is measured again here: a record's `cost` comes from `usage.run_cost` at capture time, its `stages`
+from stage-metrics.json. A retro record has no ticket or app name (only salted hashes); the office index
+(`hub.py`) knows each run's app folder and ticket, so the dashboard joins the two by recomputing the retro key
+of every run the office lists. `--share` drops that join: the output then holds hashes and counts only, like the
+records themselves. Nothing leaves the machine.
+"""
+from __future__ import annotations
+
+import html
+import json
+import math
+import os
+import time
+from collections import Counter, defaultdict
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any, Iterable
+
+from android_workflow import retro
+
+FORMATS = ("html", "md", "json")
+SUCCESS = frozenset({"merged", "posted", "completed"})
+OPEN = frozenset({"pr_open", "unfinished"})
+TOKEN_KINDS = ("input", "output", "cache_read", "cache_write_5m", "cache_write_1h")
+DEVICE_RAN = frozenset({"pass", "partial", "fail", "blocked"})
+ROUND_NAMES = {"gate_failures": "gate", "review_changes_requested": "review", "device_not_passed": "device"}
+TOP = 5
+
+
+def out_dir() -> Path:
+    from android_workflow.paths import state_home
+
+    return state_home() / "dashboard"
+
+
+# ---------------------------------------------------------------- which runs, and their names
+
+def when(record: dict[str, Any]) -> int:
+    """The moment a run counts at: when it was captured, else when it started."""
+    return int(record.get("captured_at") or record.get("started_at") or 0)
+
+
+def select(store: Path | None, since_days: float | None, workflow: str | None = None, app: str | None = None,
+           now: float | None = None) -> list[dict[str, Any]]:
+    now = time.time() if now is None else now
+    cutoff = now - since_days * 86400 if since_days else 0
+    found = [record for record in retro.records(store, None, workflow)
+             if when(record) >= cutoff and (app is None or record.get("app") == app)]
+    return sorted(found, key=when)
+
+
+def names(store: Path | None, index_path: Path | None = None) -> dict[str, dict[str, Any]]:
+    """Retro key → the ticket, title, project and PR the office index knows for that run. A run whose app
+    folder is gone from every worktree of its project, or whose git remote cannot be read, has no name."""
+    from android_workflow import hub
+
+    index = hub._json(index_path or hub.hub_dir() / hub.INDEX_JSON)
+    apps, runs = index.get("apps") or {}, index.get("runs") or {}
+    folder = retro.store_dir(store)
+    by_project: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for app in apps.values():
+        by_project[str(app.get("project") or app.get("id"))].append(app)
+    project_hash: dict[str, str | None] = {}
+
+    def hashed(app: dict[str, Any]) -> str | None:
+        project = str(app.get("project") or app.get("id"))
+        if project not in project_hash:
+            live = [Path(item["path"]) for item in by_project[project] if Path(str(item.get("path") or "")).is_dir()]
+            project_hash[project] = retro.app_hash(live[0], folder) if live else None
+        return project_hash[project]
+
+    found: dict[str, dict[str, Any]] = {}
+    for run in runs.values():
+        app = apps.get(run.get("app")) or {}
+        app_key = hashed(app) if app else None
+        if not app_key or not run.get("ticket"):
+            continue
+        label = {"ticket": str(run["ticket"]), "title": str(run.get("title") or ""),
+                 "project": str(app.get("project_name") or ""), "pr": run.get("pr")}
+        for flow in retro.WORKFLOWS:
+            found[retro.run_key(app_key, flow, str(run["ticket"]), folder)] = label
+    return found
+
+
+# ---------------------------------------------------------------- numbers
+
+def percentile(values: Iterable[float], share: float) -> float | None:
+    """Nearest-rank percentile: the smallest value with at least `share` of the values at or below it."""
+    ordered = sorted(values)
+    if not ordered:
+        return None
+    return ordered[max(0, math.ceil(share * len(ordered)) - 1)]
+
+
+def week_start(moment: float) -> str:
+    """The Monday (local time) of the week a moment falls in, as YYYY-MM-DD."""
+    day = datetime.fromtimestamp(moment).date()
+    return (day - timedelta(days=day.weekday())).isoformat()
+
+
+def _usd(record: dict[str, Any]) -> float | None:
+    cost = record.get("cost")
+    return float(cost["usd"]) if isinstance(cost, dict) and isinstance(cost.get("usd"), (int, float)) else None
+
+
+def _wall_seconds(record: dict[str, Any]) -> int | None:
+    start, end = record.get("started_at"), record.get("captured_at")
+    if not isinstance(start, int) or not isinstance(end, int) or end < start:
+        return None
+    return max(0, end - start - int(record.get("host_slept_seconds") or 0))
+
+
+def _spread(values: list[float]) -> dict[str, Any]:
+    return {"runs": len(values), "median": percentile(values, 0.5), "p90": percentile(values, 0.9)}
+
+
+def _round(value: float | None, digits: int = 2) -> float | None:
+    return None if value is None else round(value, digits)
+
+
+def aggregate(found: list[dict[str, Any]], labels: dict[str, dict[str, Any]] | None = None, share: bool = False,
+              since_days: float | None = None, now: float | None = None) -> dict[str, Any]:
+    labels = {} if share or labels is None else labels
+    now = time.time() if now is None else now
+    measured = [record for record in found if _usd(record) is not None]
+
+    outcomes: dict[str, Counter] = defaultdict(Counter)
+    for record in found:
+        outcomes[str(record.get("workflow"))][str(record.get("outcome"))] += 1
+    workflows = {}
+    for flow, counts in sorted(outcomes.items()):
+        ended = sum(count for outcome, count in counts.items() if outcome not in OPEN)
+        good = sum(count for outcome, count in counts.items() if outcome in SUCCESS)
+        flow_cost = [_usd(record) for record in measured if record.get("workflow") == flow]
+        workflows[flow] = {
+            "runs": sum(counts.values()), "outcomes": dict(counts.most_common()),
+            "success_rate": _round(good / ended) if ended else None,
+            "measured": len(flow_cost), "usd": _round(sum(flow_cost)),
+            "mean_usd": _round(sum(flow_cost) / len(flow_cost)) if flow_cost else None,
+            "median_usd": _round(percentile(flow_cost, 0.5)),
+        }
+
+    stage_usd: Counter = Counter()
+    stage_tokens: Counter = Counter()
+    kinds: Counter = Counter()
+    models: dict[str, Counter] = defaultdict(Counter)
+    for record in measured:
+        for name, stage in (record["cost"].get("stages") or {}).items():
+            tokens = stage.get("tokens") or {}
+            total = sum(value for value in tokens.values() if isinstance(value, int))
+            usd = stage.get("usd") if isinstance(stage.get("usd"), (int, float)) else 0.0
+            stage_usd[name] += usd
+            stage_tokens[name] += total
+            for kind, value in tokens.items():
+                kinds[kind] += value if isinstance(value, int) else 0
+            model = models[str(stage.get("model") or stage.get("host") or "unknown")]
+            model["usd"] += usd
+            model["tokens"] += total
+            model["stages"] += 1
+    total_usd = sum(_usd(record) for record in measured)
+    total_tokens = sum(int(record["cost"].get("tokens") or 0) for record in measured)
+    orchestrator = stage_usd.get("orchestrator", 0.0)
+
+    top = []
+    for record in sorted(measured, key=lambda item: -_usd(item))[:TOP]:
+        label = labels.get(str(record.get("key"))) or {}
+        top.append({"key": record.get("key"), "workflow": record.get("workflow"), "outcome": record.get("outcome"),
+                    "usd": _round(_usd(record)), "ticket": label.get("ticket"), "title": label.get("title"),
+                    "project": label.get("project"), "pr": label.get("pr"),
+                    "day": datetime.fromtimestamp(when(record)).date().isoformat()})
+
+    wall = [float(value) for value in (_wall_seconds(record) for record in found) if value is not None]
+    stage_seconds: dict[str, list[float]] = defaultdict(list)
+    for record in found:
+        for name, stage in (record.get("stages") or {}).items():
+            if isinstance(stage.get("seconds"), (int, float)) and stage["seconds"] > 0:
+                stage_seconds[name].append(float(stage["seconds"]))
+
+    development = [record for record in found if record.get("workflow") == "development"]
+    rounds = Counter()
+    for record in development:
+        for key, value in (record.get("rounds") or {}).items() if isinstance(record.get("rounds"), dict) else ():
+            if key in ROUND_NAMES and isinstance(value, int):
+                rounds[ROUND_NAMES[key]] += value
+    questions = sum(count for record in found for name, count in (record.get("decisions") or {}).items()
+                    if name.startswith("ask.") and isinstance(count, int))
+    device = Counter((record.get("verdicts") or {}).get("device") for record in development)
+    device_ran = sum(count for verdict, count in device.items() if verdict in DEVICE_RAN)
+
+    weeks: dict[str, dict[str, Any]] = {}
+    for record in found:
+        week = weeks.setdefault(week_start(when(record)), {"runs": 0, "usd": defaultdict(float), "tokens": 0})
+        week["runs"] += 1
+        if _usd(record) is not None:
+            week["usd"][str(record.get("workflow"))] += _usd(record)
+            week["tokens"] += int(record["cost"].get("tokens") or 0)
+
+    return {
+        "generated_at": int(now),
+        "mode": "share" if share else "local",
+        "since_days": since_days,
+        "period": {"from": datetime.fromtimestamp(when(found[0])).date().isoformat() if found else None,
+                   "to": datetime.fromtimestamp(when(found[-1])).date().isoformat() if found else None},
+        "runs": len(found),
+        "apps": len({record.get("app") for record in found}),
+        "named": sum(1 for record in found if str(record.get("key")) in labels),
+        "workflows": workflows,
+        "cost": {
+            "measured": len(measured), "unmeasured": len(found) - len(measured),
+            "coverage": _round(len(measured) / len(found)) if found else None,
+            "usd": _round(total_usd), "mean_usd": _round(total_usd / len(measured)) if measured else None,
+            "median_usd": _round(percentile([_usd(record) for record in measured], 0.5)),
+            "orchestrator_usd": _round(orchestrator), "agents_usd": _round(sum(stage_usd.values()) - orchestrator),
+            "by_stage": {name: {"usd": _round(usd), "mean_usd": _round(usd / len(measured)),
+                                "tokens": stage_tokens[name]}
+                         for name, usd in sorted(stage_usd.items(), key=lambda pair: -pair[1])},
+            "by_model": {name: {"usd": _round(values["usd"]), "tokens": int(values["tokens"]),
+                                "stages": int(values["stages"])}
+                         for name, values in sorted(models.items(), key=lambda pair: -pair[1]["usd"])},
+            "top": top,
+        },
+        "tokens": {"total": total_tokens, "mean": int(total_tokens / len(measured)) if measured else None,
+                   "by_kind": {kind: kinds.get(kind, 0) for kind in TOKEN_KINDS}},
+        "time": {
+            "wall_minutes": {key: (_round(value / 60, 1) if isinstance(value, float) else value)
+                             for key, value in _spread(wall).items()},
+            "by_stage": {name: {key: (_round(value / 60, 1) if isinstance(value, float) else value)
+                                for key, value in _spread(values).items()}
+                         for name, values in sorted(stage_seconds.items(), key=lambda pair: -sum(pair[1]))},
+            "slept_hours": _round(sum(int(record.get("host_slept_seconds") or 0) for record in found) / 3600, 1),
+        },
+        "quality": {
+            "fix_rounds": dict(rounds), "questions": questions,
+            "drafts": sum(1 for record in development if record.get("draft") or record.get("outcome") == "draft"),
+            "device_runs": device_ran, "device_pass": device.get("pass", 0),
+            "device_pass_rate": _round(device.get("pass", 0) / device_ran) if device_ran else None,
+            "device_verdicts": {str(key): count for key, count in device.most_common() if key},
+        },
+        "weekly": [{"week": week, "runs": values["runs"], "tokens": values["tokens"],
+                    "usd": _round(sum(values["usd"].values())),
+                    "usd_by_workflow": {flow: _round(usd) for flow, usd in sorted(values["usd"].items())}}
+                   for week, values in sorted(weeks.items())],
+    }
+
+
+# ---------------------------------------------------------------- Markdown
+
+def _money(value: Any) -> str:
+    return "n/a" if value is None else f"US$ {value:,.2f}"
+
+
+def _share_text(value: Any) -> str:
+    return "n/a" if value is None else f"{value:.0%}"
+
+
+def _count(value: Any) -> str:
+    if value is None:
+        return "n/a"
+    for size, unit in ((1e9, "B"), (1e6, "M"), (1e3, "k")):
+        if abs(value) >= size:
+            return f"{value / size:.1f}{unit}"
+    return str(value)
+
+
+def _run_name(item: dict[str, Any]) -> str:
+    if item.get("ticket"):
+        return f"{item['ticket']} {item.get('title') or ''}".strip()
+    return f"run {item.get('key')}"
+
+
+def _table(head: list[str], rows: list[list[Any]]) -> str:
+    lines = ["| " + " | ".join(head) + " |", "|" + "|".join(" --- " for _ in head) + "|"]
+    lines += ["| " + " | ".join(str(cell).replace("|", "\\|") for cell in row) + " |" for row in rows]
+    return "\n".join(lines)
+
+
+def markdown(data: dict[str, Any]) -> str:
+    cost, period = data["cost"], data["period"]
+    parts = [
+        "# Android workflow dashboard",
+        f"{data['runs']} runs in {data['apps']} app(s), {period['from'] or '-'} to {period['to'] or '-'}"
+        f" (last {data['since_days'] or 'all'} days). Mode: {data['mode']}"
+        + (" (no ticket, app, branch or PR names)." if data["mode"] == "share" else " (names from the office index)."),
+        "## Runs",
+        _table(["Workflow", "Runs", "Success", "Outcomes", "Measured", "Total", "Median", "Mean"],
+               [[flow, item["runs"], _share_text(item["success_rate"]),
+                 ", ".join(f"{name} {count}" for name, count in item["outcomes"].items()),
+                 item["measured"], _money(item["usd"]), _money(item["median_usd"]), _money(item["mean_usd"])]
+                for flow, item in data["workflows"].items()]),
+        "## Cost",
+        f"{_money(cost['usd'])} over {cost['measured']} measured runs (coverage {_share_text(cost['coverage'])}, "
+        f"{cost['unmeasured']} without a cost). Orchestrator {_money(cost['orchestrator_usd'])}, "
+        f"agents {_money(cost['agents_usd'])}.",
+        _table(["Stage", "Total", "Per measured run", "Tokens"],
+               [[name, _money(item["usd"]), _money(item["mean_usd"]), _count(item["tokens"])]
+                for name, item in cost["by_stage"].items()]),
+        _table(["Model", "Total", "Tokens", "Stage runs"],
+               [[name, _money(item["usd"]), _count(item["tokens"]), item["stages"]]
+                for name, item in cost["by_model"].items()]),
+        "### Most expensive runs",
+        _table(["Run", "Workflow", "Outcome", "Day", "Cost"],
+               [[_run_name(item), item["workflow"], item["outcome"], item["day"], _money(item["usd"])]
+                for item in cost["top"]]),
+        "## Tokens",
+        f"{_count(data['tokens']['total'])} processed, {_count(data['tokens']['mean'])} per measured run.",
+        _table(["Kind", "Tokens"], [[kind, _count(value)] for kind, value in data["tokens"]["by_kind"].items()]),
+        "## Time",
+        f"End to end (host sleep removed, PR wait included): median {data['time']['wall_minutes']['median']} min, "
+        f"p90 {data['time']['wall_minutes']['p90']} min. Host slept {data['time']['slept_hours']} h in total.",
+        _table(["Stage", "Runs", "Median (min)", "p90 (min)"],
+               [[name, item["runs"], item["median"], item["p90"]] for name, item in data["time"]["by_stage"].items()]),
+        "## Quality",
+        _table(["Measure", "Value"], [
+            ["Fix rounds (gate / review / device)",
+             " / ".join(str(data["quality"]["fix_rounds"].get(name, 0)) for name in ("gate", "review", "device"))],
+            ["Questions to the developer", data["quality"]["questions"]],
+            ["Drafts", data["quality"]["drafts"]],
+            ["Device check passed", f"{data['quality']['device_pass']} of {data['quality']['device_runs']} "
+                                    f"({_share_text(data['quality']['device_pass_rate'])})"],
+        ]),
+        "## Weekly",
+        _table(["Week of", "Runs", "Cost", "Tokens"],
+               [[item["week"], item["runs"], _money(item["usd"]), _count(item["tokens"])] for item in data["weekly"]]),
+    ]
+    return "\n\n".join(parts) + "\n"
+
+
+# ---------------------------------------------------------------- HTML
+
+SERIES = {"development": 1, "review": 2, "triage": 3}
+STYLE = """
+:root{color-scheme:light;--surface:#ffffff;--surface-2:#f6f6f4;--text:#191919;--text-2:#666666;--grid:#e4e4e0;
+--s1:#257de0;--s2:#f47230;--s3:#00b894}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--surface:#191919;--surface-2:#222222;--text:#efefef;
+--text-2:#9c9c9c;--grid:#333333;--s1:#338ced;--s2:#e76624;--s3:#00a888}}
+*{box-sizing:border-box}body{margin:0;background:var(--surface);color:var(--text);
+font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+main{max-width:1080px;margin:0 auto;padding:28px 24px 48px}h1{font-size:22px;margin:0 0 4px}
+h2{font-size:16px;margin:32px 0 10px}.sub{color:var(--text-2);margin:0}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-top:20px}
+.tile{background:var(--surface-2);border-radius:8px;padding:12px 14px}.tile b{display:block;font-size:22px;
+font-variant-numeric:tabular-nums}.tile span{color:var(--text-2);font-size:12px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:24px}@media (max-width:820px){.grid{grid-template-columns:1fr}}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}th,td{text-align:left;padding:6px 8px;
+border-bottom:1px solid var(--grid)}th{color:var(--text-2);font-weight:500;font-size:12px}td.n,th.n{text-align:right}
+.legend{display:flex;gap:16px;color:var(--text-2);font-size:12px;margin:4px 0 8px}.legend i{display:inline-block;
+width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+svg text{fill:var(--text-2);font-size:11px}svg .val{fill:var(--text)}svg rect.bar:hover{opacity:.8}
+.c1{fill:var(--s1);background:var(--s1)}.c2{fill:var(--s2);background:var(--s2)}.c3{fill:var(--s3);background:var(--s3)}
+.note{color:var(--text-2);font-size:12px}
+"""
+
+
+def _esc(value: Any) -> str:
+    return html.escape("" if value is None else str(value))
+
+
+def _bar_path(x: float, y: float, width: float, height: float, radius: float = 4.0) -> str:
+    """A bar rounded only at its data end (the top), anchored square on the baseline."""
+    radius = min(radius, width / 2, height)
+    return (f"M{x:.1f},{y + height:.1f}V{y + radius:.1f}Q{x:.1f},{y:.1f} {x + radius:.1f},{y:.1f}"
+            f"H{x + width - radius:.1f}Q{x + width:.1f},{y:.1f} {x + width:.1f},{y + radius:.1f}V{y + height:.1f}Z")
+
+
+def nice_ceiling(value: float, ticks: int = 4) -> float:
+    """The smallest round step times `ticks` that holds the value, so the axis reads in round numbers."""
+    if value <= 0:
+        return float(ticks)
+    raw = value / ticks
+    power = 10 ** math.floor(math.log10(raw))
+    step = next(factor * power for factor in (1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 7.5, 10) if factor * power >= raw)
+    return step * ticks
+
+
+def weekly_svg(weekly: list[dict[str, Any]]) -> str:
+    if not weekly:
+        return '<p class="note">No runs in this period.</p>'
+    width, height, left, bottom, top = 520, 220, 52, 26, 10
+    peak = nice_ceiling(max((item["usd"] or 0) for item in weekly))
+    step = (width - left - 8) / len(weekly)
+    bar = max(6.0, min(36.0, step * 0.6))
+    plot = height - bottom - top
+    out = [f'<svg viewBox="0 0 {width} {height}" width="100%" role="img" aria-label="Cost per week, by workflow">']
+    for tick in range(5):
+        value = peak * tick / 4
+        y = top + plot - plot * tick / 4
+        out.append(f'<line x1="{left}" x2="{width}" y1="{y:.1f}" y2="{y:.1f}" stroke="var(--grid)"/>'
+                   f'<text x="{left - 6}" y="{y + 4:.1f}" text-anchor="end">${value:,.0f}</text>')
+    for position, item in enumerate(weekly):
+        x = left + step * position + (step - bar) / 2
+        base = top + plot
+        flows = [(flow, usd) for flow, usd in item["usd_by_workflow"].items() if usd]
+        for index, (flow, usd) in enumerate(flows):
+            size = plot * usd / peak
+            gap = 2 if index else 0
+            shape = _bar_path(x, base - size, bar, max(size - gap, 0.5)) if index == len(flows) - 1 else None
+            tip = f"{_esc(item['week'])} · {flow}: US$ {usd:,.2f}"
+            if shape:
+                out.append(f'<path class="bar c{SERIES.get(flow, 1)}" d="{shape}"><title>{tip}</title></path>')
+            else:
+                out.append(f'<rect class="bar c{SERIES.get(flow, 1)}" x="{x:.1f}" y="{base - size:.1f}" width="{bar:.1f}" '
+                           f'height="{max(size - gap, 0.5):.1f}"><title>{tip}</title></rect>')
+            base -= size
+        out.append(f'<rect x="{left + step * position:.1f}" y="{top}" width="{step:.1f}" height="{plot}" fill="transparent">'
+                   f'<title>Week of {_esc(item["week"])}: {item["runs"]} runs, US$ {item["usd"] or 0:,.2f}</title></rect>')
+        if len(weekly) <= 12 or position % math.ceil(len(weekly) / 12) == 0:
+            out.append(f'<text x="{x + bar / 2:.1f}" y="{height - 8}" text-anchor="middle">{_esc(item["week"][5:])}</text>')
+    out.append("</svg>")
+    return "".join(out)
+
+
+def stages_svg(by_stage: dict[str, dict[str, Any]]) -> str:
+    rows = [(name, item["mean_usd"] or 0.0) for name, item in by_stage.items()][:10]
+    if not rows:
+        return '<p class="note">No measured cost in this period.</p>'
+    width, row, label, right = 520, 24, 110, 70
+    peak = max(value for _, value in rows) or 1.0
+    out = [f'<svg viewBox="0 0 {width} {row * len(rows) + 4}" width="100%" role="img" '
+           f'aria-label="Mean cost per measured run, by stage">']
+    for index, (name, value) in enumerate(rows):
+        y = index * row + 4
+        size = max((width - label - right) * value / peak, 1.0)
+        out.append(f'<text x="{label - 8}" y="{y + 13}" text-anchor="end">{_esc(name)}</text>'
+                   f'<path class="bar c1" d="M{label},{y + 2}H{label + size - 4:.1f}Q{label + size:.1f},{y + 2} '
+                   f'{label + size:.1f},{y + 6}V{y + 14}Q{label + size:.1f},{y + 18} {label + size - 4:.1f},{y + 18}'
+                   f'H{label}Z"><title>{_esc(name)}: US$ {value:,.2f} per run</title></path>'
+                   f'<text class="val" x="{label + size + 6:.1f}" y="{y + 14}">${value:,.2f}</text>')
+    out.append("</svg>")
+    return "".join(out)
+
+
+def _html_table(head: list[str], rows: list[list[Any]], numeric: Iterable[int] = ()) -> str:
+    numeric = set(numeric)
+    cells = "".join(f'<th{" class=n" if index in numeric else ""}>{_esc(name)}</th>' for index, name in enumerate(head))
+    body = "".join("<tr>" + "".join(f'<td{" class=n" if index in numeric else ""}>{_esc(cell)}</td>'
+                                    for index, cell in enumerate(row)) + "</tr>" for row in rows)
+    return f"<table><thead><tr>{cells}</tr></thead><tbody>{body}</tbody></table>"
+
+
+def page(data: dict[str, Any]) -> str:
+    cost, quality, period = data["cost"], data["quality"], data["period"]
+    flows = [flow for flow in SERIES if any(flow in item["usd_by_workflow"] for item in data["weekly"])]
+    tiles = [
+        (data["runs"], "runs"),
+        (_money(cost["usd"]), f"total, {cost['measured']} measured runs"),
+        (_money(cost["median_usd"]), "median per measured run"),
+        (_share_text(cost["coverage"]), "runs with a measured cost"),
+        (_share_text(quality["device_pass_rate"]), "device checks passed"),
+        (f"{data['time']['wall_minutes']['median'] or 'n/a'} min", "median run, end to end"),
+    ]
+    top_rows = []
+    for item in cost["top"]:
+        name = _run_name(item)
+        top_rows.append([name if len(name) <= 80 else name[:77] + "…", item["workflow"], item["outcome"], item["day"],
+                         _money(item["usd"])])
+    mode = ("Share mode: no ticket, app, branch or PR names." if data["mode"] == "share"
+            else "Local mode: ticket names come from the office index on this machine.")
+    sections = [
+        f"<h1>Android workflow dashboard</h1><p class=sub>{data['runs']} runs in {data['apps']} app(s), "
+        f"{_esc(period['from'] or '-')} to {_esc(period['to'] or '-')} (last {_esc(data['since_days'] or 'all')} days). "
+        f"{_esc(mode)}</p>",
+        '<div class="tiles">' + "".join(f'<div class="tile"><b>{_esc(value)}</b><span>{_esc(text)}</span></div>'
+                                        for value, text in tiles) + "</div>",
+        '<div class="grid"><section><h2>Cost per week</h2><div class="legend">'
+        + "".join(f'<span><i class="c{SERIES[flow]}"></i>{flow}</span>' for flow in flows)
+        + "</div>" + weekly_svg(data["weekly"]) + "</section>"
+        "<section><h2>Mean cost per measured run, by stage</h2>" + stages_svg(cost["by_stage"])
+        + f'<p class="note">Orchestrator {_esc(_money(cost["orchestrator_usd"]))} · agents '
+          f'{_esc(_money(cost["agents_usd"]))}</p></section></div>',
+        "<h2>Runs</h2>" + _html_table(
+            ["Workflow", "Runs", "Success", "Outcomes", "Measured", "Total", "Median", "Mean"],
+            [[flow, item["runs"], _share_text(item["success_rate"]),
+              ", ".join(f"{name} {count}" for name, count in item["outcomes"].items()), item["measured"],
+              _money(item["usd"]), _money(item["median_usd"]), _money(item["mean_usd"])]
+             for flow, item in data["workflows"].items()], numeric=(1, 2, 4, 5, 6, 7)),
+        "<h2>Most expensive runs</h2>" + _html_table(["Run", "Workflow", "Outcome", "Day", "Cost"], top_rows,
+                                                      numeric=(4,)),
+        '<div class="grid"><section><h2>Cost by model</h2>' + _html_table(
+            ["Model", "Total", "Tokens", "Stage runs"],
+            [[name, _money(item["usd"]), _count(item["tokens"]), item["stages"]]
+             for name, item in cost["by_model"].items()], numeric=(1, 2, 3))
+        + "</section><section><h2>Tokens by kind</h2>" + _html_table(
+            ["Kind", "Tokens"], [[kind, _count(value)] for kind, value in data["tokens"]["by_kind"].items()],
+            numeric=(1,))
+        + f'<p class="note">{_esc(_count(data["tokens"]["total"]))} processed, '
+          f'{_esc(_count(data["tokens"]["mean"]))} per measured run.</p></section></div>',
+        '<div class="grid"><section><h2>Time per stage</h2>' + _html_table(
+            ["Stage", "Runs", "Median (min)", "p90 (min)"],
+            [[name, item["runs"], item["median"], item["p90"]] for name, item in data["time"]["by_stage"].items()],
+            numeric=(1, 2, 3))
+        + f'<p class="note">End to end, host sleep removed and PR wait included: median '
+          f'{_esc(data["time"]["wall_minutes"]["median"])} min, p90 {_esc(data["time"]["wall_minutes"]["p90"])} min.</p>'
+        + "</section><section><h2>Quality</h2>" + _html_table(["Measure", "Value"], [
+            ["Fix rounds: gate", quality["fix_rounds"].get("gate", 0)],
+            ["Fix rounds: review", quality["fix_rounds"].get("review", 0)],
+            ["Fix rounds: device", quality["fix_rounds"].get("device", 0)],
+            ["Questions to the developer", quality["questions"]],
+            ["Drafts", quality["drafts"]],
+            ["Device check passed", f"{quality['device_pass']} of {quality['device_runs']}"],
+        ], numeric=(1,)) + "</section></div>",
+        "<h2>Weekly</h2>" + _html_table(
+            ["Week of", "Runs", "Cost", "Tokens"],
+            [[item["week"], item["runs"], _money(item["usd"]), _count(item["tokens"])] for item in data["weekly"]],
+            numeric=(1, 2, 3)),
+    ]
+    return ("<!DOCTYPE html><html lang=en><head><meta charset=utf-8>"
+            "<meta name=viewport content='width=device-width,initial-scale=1'>"
+            f"<title>Android workflow dashboard</title><style>{STYLE}</style></head><body><main>"
+            + "".join(sections) + "</main></body></html>\n")
+
+
+# ---------------------------------------------------------------- command
+
+def build(store: Path | None = None, since_days: float | None = 30, workflow: str | None = None,
+          app: Path | None = None, share: bool = False, now: float | None = None,
+          index_path: Path | None = None) -> dict[str, Any]:
+    app_key = retro.app_hash(Path(app), retro.store_dir(store)) if app else None
+    found = select(store, since_days, workflow, app_key, now)
+    labels = {} if share else names(store, index_path)
+    return aggregate(found, labels, share=share, since_days=since_days, now=now)
+
+
+def render(data: dict[str, Any], fmt: str) -> str:
+    if fmt == "html":
+        return page(data)
+    if fmt == "md":
+        return markdown(data)
+    return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+
+
+def run(args: Any) -> tuple[dict[str, Any], int]:
+    fmt = getattr(args, "format", None) or "html"
+    if fmt not in FORMATS:
+        raise ValueError(f"--format must be one of {', '.join(FORMATS)}")
+    since = getattr(args, "since", 30)
+    data = build(getattr(args, "store", None), since or None, getattr(args, "workflow", None),
+                 getattr(args, "app", None), bool(getattr(args, "share", False)))
+    path = Path(args.out).expanduser() if getattr(args, "out", None) else \
+        out_dir() / f"dashboard{'-share' if data['mode'] == 'share' else ''}.{fmt}"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    temporary.write_text(render(data, fmt), encoding="utf-8")
+    os.replace(temporary, path)
+    if fmt == "html" and not getattr(args, "no_open", False):
+        import webbrowser
+
+        webbrowser.open(path.resolve().as_uri())
+    return {"dashboard": str(path), "format": fmt, "mode": data["mode"], "runs": data["runs"],
+            "named": data["named"], "usd": data["cost"]["usd"], "measured": data["cost"]["measured"],
+            "period": data["period"]}, 0
