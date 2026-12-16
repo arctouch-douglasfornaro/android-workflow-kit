@@ -462,10 +462,9 @@ Run it once at the start of the day, from Claude Code or Codex, in the app's che
 supervisor in the background (`CLI autopilot start`) and returns; the supervisor keeps going after the
 chat closes and, every two minutes:
 
-- follows your open PRs and the ones you reviewed itself, in plain Python (`autopilot.follow`): it merges
-  a ready PR, syncs one that is only behind and cleans up a merged or closed one by code, and opens a tab
-  only when an agent has work (review comments, a failing check, a conflict, replies to your review, new
-  commits on a PR you reviewed); that tab hands the PR back when it is done (`release`);
+- keeps every open PR of yours watched in its own session: the ticket session that opened it keeps
+  watching until it is merged or closed, and a PR with no live session gets a watch tab. The supervisor
+  only opens sessions (`autopilot.follow: supervisor` makes it follow PRs itself instead);
 - opens a review tab for each PR that asks for your review, at most `autopilot.max_reviews` (2) at once;
 - while fewer than `autopilot.max_in_progress` (3) tickets are being built, asks `/next-work` (headless)
   which tickets can start beside them (again every `autopilot.next_work_minutes`, 15, while a slot is free)

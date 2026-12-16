@@ -134,8 +134,8 @@ CLI review finish --target MAIN --pr N                                   (merged
      new review" means the round was quiet with nothing to resolve: say so in one line and keep watching.
    - Any other answer: as `orchestrator.md` → The loop says (and log each returned agent's `completed`).
 4. **Watch** (default; skipped with `--no-watch`): a loop that runs until the PR is merged or closed or
-   the developer says stop, a launched session included. When the autopilot runs on this machine it
-   follows the PR instead of you: `review wait` reads once and, with nothing to do, answers `handoff` →
+   the developer says stop, a launched session included. Only when the autopilot follows PRs itself
+   (`autopilot.follow: supervisor`, off by default) does it take the PR from you: `review wait` reads once and, with nothing to do, answers `handoff` →
    `CLI review release --target WT`, then end the turn with its `tell` line (a tab the autopilot or a
    listener launched closes; the autopilot opens a new one when replies or new commits arrive). While a
    question to the developer still waits in this session, use `review wait --stay` instead. `CLI review wait --target WT` (on Claude Code

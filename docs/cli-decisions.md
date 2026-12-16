@@ -917,5 +917,10 @@ on: a live tab, a ticket session, or run files changed after the supervisor's ow
 so its own writes never look like someone else's. At most 3 tabs open per pass, and the same PR gets a new
 tab at most every 10 minutes. `autopilot.follow: tabs` keeps the old behaviour.
 
+Later the same day the default went back to `tabs`: the developer wants the supervisor to only pick up work
+and open sessions, with each PR watched in its own session until it is merged or closed. A ticket tab that
+handed its PR over closed itself right after opening the PR (Terminal One showed it as failed), which read as
+the session quitting before its goal. `supervisor` stays as an opt-in.
+
 `review next --drive` runs `draft`, an allowed `post` and the device hand-back on `done` in the same call:
 each was a turn whose only content was running the command the answer named.

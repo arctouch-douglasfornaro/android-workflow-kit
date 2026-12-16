@@ -58,8 +58,8 @@ DEFAULTS: dict[str, Any] = {
     "next_work_mcp": {},          # MCP servers handed to the headless next-work (`.mcp.json` shape, `${VAR}`)
     "max_new_per_day": 8,         # new tickets launched per day (0: no limit)
     "keep_awake": True,           # macOS: `caffeinate -i` while the supervisor runs
-    "follow": "supervisor",       # supervisor: it follows open PRs itself and opens a tab only for work (follow.py);
-                                  # tabs: one agent tab per PR polling GitHub (the old way)
+    "follow": "tabs",             # tabs: every PR is watched in its own agent session; the supervisor only opens
+                                  # sessions. supervisor: it follows open PRs itself, a tab only for work (follow.py)
 }
 WATCH_RELAUNCH_SECONDS = 1800  # a watch tab that died is opened again at most every 30 min
 EARLY_EXIT_SECONDS = 600       # a ticket session gone this soon with no run counts as a failed launch
@@ -689,7 +689,7 @@ class Supervisor:
             self.next_work.poll(config)
         else:
             runs = work_inbox.ticket_runs(self.main)
-            following = str(config.get("follow") or "supervisor").lower() != "tabs"
+            following = str(config.get("follow") or "tabs").lower() == "supervisor"
             watch_step = (lambda: self.follow(config, runs)) if following else (
                 lambda: self.watches(state, runs) if config["watch_all_prs"] else {})
             for name, step in (("watches", watch_step),

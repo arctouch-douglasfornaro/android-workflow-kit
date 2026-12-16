@@ -2,7 +2,7 @@
 
 Before this, every PR we reviewed and every PR of ours kept an agent session alive only to run `review wait`
 or `pr wait` again and again: each poll was a model turn over the whole session, and a model that ended its
-turn ended the watch. With the autopilot running (`autopilot.follow: supervisor`, the default) the supervisor
+turn ended the watch. With `autopilot.follow: supervisor` (opt-in; the default `tabs` keeps each PR in its own session) the supervisor
 reads each followed PR once per pass, in plain Python, with the same code those waits use, and:
 
 - does by itself what that code already decides without judgment: nothing while it waits, `CLI pr merge`
@@ -14,7 +14,7 @@ reads each followed PR once per pass, in plain Python, with the same code those 
 
 A PR is followed only while no session works on it: a live tab, a ticket session, or one the developer
 started by hand (its run files changed after the supervisor's own last read). `autopilot.follow: tabs`
-keeps the old behaviour: a watch tab per PR, looping in the agent.
+(the default) keeps a watch session per PR: the supervisor only opens sessions.
 """
 
 from __future__ import annotations
@@ -56,8 +56,8 @@ def _write(path: Path, value: dict[str, Any]) -> None:
 def mode(main: Path) -> str:
     from android_workflow.autopilot import settings
 
-    value = str(settings(main).get("follow") or "supervisor").lower()
-    return value if value in {"supervisor", "tabs"} else "supervisor"
+    value = str(settings(main).get("follow") or "tabs").lower()
+    return value if value in {"supervisor", "tabs"} else "tabs"
 
 
 def active(target: Path) -> bool:

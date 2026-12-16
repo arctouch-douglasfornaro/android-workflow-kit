@@ -38,7 +38,8 @@ class FollowTest(unittest.TestCase):
         subprocess.run(["git", "init", "-q", "-b", "main", str(self.main)], check=True)
         subprocess.run(["git", "-C", str(self.main), "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-q",
                         "--allow-empty", "-m", "init"], check=True)
-        (self.main / ".ai" / "android-workflow.json").write_text(json.dumps({}))
+        # follow.py runs only with the opt-in `autopilot.follow: supervisor` (the default is `tabs`)
+        (self.main / ".ai" / "android-workflow.json").write_text(json.dumps({"autopilot": {"follow": "supervisor"}}))
         self.launched: list[tuple] = []
         self.finished: list[tuple] = []
 
@@ -302,6 +303,8 @@ class HandoffTest(FollowTest):
             self.assertTrue(follow.active(self.main))
             (self.main / ".ai" / "android-workflow.json").write_text(json.dumps({"autopilot": {"follow": "tabs"}}))
             self.assertFalse(follow.active(self.main))
+            (self.main / ".ai" / "android-workflow.json").write_text(json.dumps({}))
+            self.assertFalse(follow.active(self.main))  # the default: each PR keeps its own session
 
 
 class SupervisorFollowTest(FollowTest):

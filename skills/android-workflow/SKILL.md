@@ -310,7 +310,7 @@ CLI cleanup --target T [--all] [--pr N] [--base] [--dry-run]
     with the default `--timeout 540` and a 10-minute command timeout; `timed_out` → run it again.
     The loop never pauses for the developer: while an `ask_user` waits for an answer, `pr wait --stay`
     keeps running in the background, and every `pr reply` returns `then` with the next `pr wait`.
-    When the autopilot runs on this machine it follows the PR instead of this session: `pr wait` reads
+    Only when the autopilot follows PRs itself (`autopilot.follow: supervisor`, off by default) does it take the PR from this session: `pr wait` reads
     once and, with nothing to do, answers `handoff` → `CLI pr release --target TARGET`, then end the turn
     with its `tell` line (a launched tab closes; the autopilot merges, syncs a PR that is only behind and
     finishes a merged one by itself, and opens a watch tab for comments, failing checks or a conflict). The watch
