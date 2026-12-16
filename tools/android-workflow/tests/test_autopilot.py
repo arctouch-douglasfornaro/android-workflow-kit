@@ -399,7 +399,7 @@ class StartStopTest(AppTest):
 class PassTest(AppTest):
     def test_a_source_that_fails_never_stops_the_others_and_paused_launches_nothing(self) -> None:
         supervisor = autopilot.Supervisor(self.main, "claude")
-        with mock.patch.object(supervisor, "watches", side_effect=OSError("offline")), \
+        with mock.patch.object(supervisor, "follow", side_effect=OSError("offline")), \
                 mock.patch.object(supervisor, "reviews", return_value={"launched": []}) as reviews, \
                 mock.patch.object(supervisor, "tickets", return_value={"launched": []}) as tickets:
             result = supervisor.once()
@@ -410,6 +410,17 @@ class PassTest(AppTest):
             self.assertTrue(supervisor.once()["paused"])
             self.assertEqual(reviews.call_count, 1)
         self.assertIn("watches failed", autopilot.log_path(self.main).read_text())
+
+    def test_follow_tabs_keeps_one_watch_tab_per_pr(self) -> None:
+        self.configure({"autopilot": {"follow": "tabs"}})
+        supervisor = autopilot.Supervisor(self.main, "claude")
+        with mock.patch.object(supervisor, "watches", return_value={"launched": []}) as watches, \
+                mock.patch.object(supervisor, "follow") as follow, \
+                mock.patch.object(supervisor, "reviews", return_value={"launched": []}), \
+                mock.patch.object(supervisor, "tickets", return_value={"launched": []}):
+            supervisor.once()
+        watches.assert_called_once()
+        follow.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -18,8 +18,11 @@ description: >-
 the current workspace when it has `settings.gradle(.kts)`, else ask for the path (the only question).
 
 The supervisor does the work, not this session: it is plain Python running in the background, and each
-review, watch and ticket gets its own agent session in a new tab, exactly as when the developer starts it
-by hand. This session starts it, reports, and ends.
+review and ticket gets its own agent session in a new tab, exactly as when the developer starts it by hand.
+Open PRs (ours and the ones we reviewed) are followed by the supervisor itself (`autopilot.follow:
+supervisor`): it reads each one every pass, merges, syncs or finishes by code, and opens a tab only when an
+agent has work (replies, new commits, review comments, a failing check, a conflict); that tab hands the PR
+back when it is done. This session starts it, reports, and ends.
 
 ## Actions
 
@@ -55,7 +58,8 @@ supervisor. None of them closes a tab: running sessions finish on their own.
 
 `max_in_progress` (3): tickets being built at once; a ticket stops counting when its PR opens, so PRs
 waiting for review never block the next ticket. `max_reviews` (2): review sessions still reviewing.
-`watch_all_prs` (true): every open PR of the developer keeps a watch tab. `max_new_per_day` (8),
+`watch_all_prs` (true): every open PR of the developer is followed. `follow` (`supervisor`): the supervisor
+follows open PRs itself; `tabs` keeps one agent tab per PR polling GitHub (the old way). `max_new_per_day` (8),
 `poll_seconds` (120), `next_work_minutes` (15), `agent` (`auto`). Change one only when the developer asks:
 edit that key in the app's `.ai/android-workflow.json` and say so (the supervisor rereads it every pass).
 

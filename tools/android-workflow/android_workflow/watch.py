@@ -721,8 +721,22 @@ def over_max_hours(started_at: float | None, config: dict[str, Any], now: float)
     return bool(started_at) and hours > 0 and now - float(started_at) > hours * 3600
 
 
-def wait(target: Path, number: int | None = None, timeout: float = 540, interval: float = 60) -> dict[str, Any]:
-    """Poll until there is something to do (or `timeout`): every `interval`, slower while nothing changes."""
+def wait(target: Path, number: int | None = None, timeout: float = 540, interval: float = 60,
+         stay: bool = False) -> dict[str, Any]:
+    """Poll until there is something to do (or `timeout`): every `interval`, slower while nothing changes.
+    With the autopilot following PRs (`follow.active`) it reads once and, with nothing to do, answers
+    `handoff` (the session releases the PR to the supervisor); `stay` keeps polling."""
+    from android_workflow import follow
+
+    if not stay and follow.active(target):
+        try:
+            decision = status(target, number)
+        except GitHubUnreachable as error:
+            decision = {"action": "wait", "waiting_for": [str(error)]}
+        if decision["action"] != "wait":
+            return decision
+        return {**decision, "action": "handoff", "why": "the autopilot follows this PR: nothing to do now"}
+
     def step() -> tuple[bool, dict[str, Any], str]:
         result = status(target, number)
         return result["action"] != "wait", result, json.dumps(_waiting_kinds(result))
@@ -1435,6 +1449,9 @@ def next_step(decision: dict[str, Any], target: Path) -> str:
         return f"`{cli.format('merge')}`" if decision.get("auto_merge") else "tell the developer the PR is ready; stop"
     if action == "needs_user":
         return "tell the developer why; stop"
+    if action == "handoff":
+        return (f"`{cli.format('release')}` (the autopilot follows the PR from now on), then end the turn; "
+                f"only when a question to the developer still waits here: `{cli.format('wait')} --stay`")
     if action in {"merged", "closed"}:
         return ("log the PR Watcher completed, then `python3 ~/.ai/bin/android-workflow pr finish --target "
                 f"{target}` (removes this PR's worktree and ends this session; run it last); stop")
@@ -1450,7 +1467,7 @@ def dispatch(target: Path, args: Any) -> tuple[dict[str, Any], int]:
         return pr_body(target, args.section, args.file, args.pr), 0
     if args.action in {"status", "wait"}:
         result = status(target, args.pr) if args.action == "status" else wait(
-            target, args.pr, timeout=args.timeout, interval=args.interval)
+            target, args.pr, timeout=args.timeout, interval=args.interval, stay=bool(getattr(args, "stay", False)))
         return {**result, "then": next_step(result, target)}, 0
     if args.action == "reply":
         edit = bool(getattr(args, "edit", False))
@@ -1481,6 +1498,11 @@ def dispatch(target: Path, args: Any) -> tuple[dict[str, Any], int]:
         if result.get("status") not in {"launched", "dry_run", "ended"}:
             result["then"] = "keep watching in this session: " + next_step({"action": "wait"}, target)
         return result, 0
+    if args.action == "release":
+        from android_workflow import follow
+
+        number = args.pr or (load_watch(run_dir(target)).get("pr") or {}).get("number")
+        return follow.release(target, number, "WATCH"), 0
     if args.action == "finish":
         from android_workflow.paths import run_dir
         from android_workflow.review_inbox import finish

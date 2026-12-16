@@ -147,7 +147,7 @@ CLI update-spec --target T [--surfaces ui] [--acceptance "a|b"] [--question "q1|
 CLI log      --target T --stage <Role> --status started|completed --note "…" [--slice S2] [--file P]… [--tokens N] [--wait-seconds S] [--no-code "why"]
 CLI finish   --target T [--skip-device "r"] [--no-device [--developer-said "quote"]] [--draft "r"] [--accept-partial "what"] [--keep-device "why"]
 CLI deliver  --target T [--subject "ID: …"] [--keep-body] [--no-push|--no-pr]
-CLI pr wait|status|feedback|merge|sync|launch|finish --target T [--pr N] [--timeout S] [--continue]
+CLI pr wait|status|feedback|merge|sync|launch|finish|release --target T [--pr N] [--timeout S] [--continue] [--stay]
 CLI pr reply --target T --item ID (--body "…" | --skip "why" | --approved) [--edit]
 CLI pr body  --target T --section "<heading>" --file F.md       CLI pr ci --target T --check NAME --as ours|unrelated|rerun --reason "…"
 CLI pr base  --target T --set BRANCH       CLI pr rerequest --target T --reviewer LOGIN       CLI pr gh --target T -- <gh args>
@@ -308,8 +308,12 @@ CLI cleanup --target T [--all] [--pr N] [--base] [--dry-run]
     changes) and returns as soon as there is something to do. Run it in the background where the
     host allows (Claude Code: `run_in_background` with `--timeout 3300`), else in the foreground
     with the default `--timeout 540` and a 10-minute command timeout; `timed_out` → run it again.
-    The loop never pauses for the developer: while an `ask_user` waits for an answer, `pr wait` keeps
-    running in the background, and every `pr reply` returns `then` with the next `pr wait`. The watch
+    The loop never pauses for the developer: while an `ask_user` waits for an answer, `pr wait --stay`
+    keeps running in the background, and every `pr reply` returns `then` with the next `pr wait`.
+    When the autopilot runs on this machine it follows the PR instead of this session: `pr wait` reads
+    once and, with nothing to do, answers `handoff` → `CLI pr release --target TARGET`, then end the turn
+    with its `tell` line (a launched tab closes; the autopilot merges, syncs a PR that is only behind and
+    finishes a merged one by itself, and opens a watch tab for comments, failing checks or a conflict). The watch
     ends only on `merged`, `closed`, `needs_user` or the developer saying stop. Opening or readying the
     PR, a green CI, a reply posted or an `ask_user` sent never ends the turn: the next command is
     `pr wait`. Only when the developer leaves ("fica ouvindo", "keep watching", closing the session)

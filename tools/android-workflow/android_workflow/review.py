@@ -2920,11 +2920,19 @@ def _write_inbox(agent_dir: Path, pr: dict[str, Any], state: dict[str, Any]) -> 
     return items
 
 
-def wait(target: Path, timeout: float = 540, interval: float = 60) -> dict[str, Any]:
+def wait(target: Path, timeout: float = 540, interval: float = 60, stay: bool = False) -> dict[str, Any]:
     """After the post: return when the PR gets new commits, someone answers our review, or it closes.
     New commits come first: a reply such as "fixed in abc123" is judged on the new head. Same polling
-    and the same `watch.max_hours` limit as the watch of our own PRs (`watch.poll`)."""
+    and the same `watch.max_hours` limit as the watch of our own PRs (`watch.poll`).
+    With the autopilot following PRs (`follow.active`) it reads once and, with nothing to do, answers
+    `handoff`: the session releases the PR to the supervisor instead of polling. `stay` keeps polling
+    (a question to the developer still waits in this session)."""
+    from android_workflow import follow
     from android_workflow.watch import _remote, github_env, over_max_hours, poll, watch_config
+
+    handing = not stay and follow.active(target)
+    if handing:
+        timeout = 0
 
     agent_dir = agent_dir_for(target)
     context = _read(agent_dir / CONTEXT_FILE)
@@ -2965,7 +2973,11 @@ def wait(target: Path, timeout: float = 540, interval: float = 60) -> dict[str, 
     result, _ = poll(step, timeout, interval)
     if result.get("status") == "offline":
         # GitHub was unreachable on the last read (VPN, sleep, network): the watch goes on, never ends here.
-        return {"status": "timed_out", "offline": result.get("waiting_for"), "next": "CLI review wait --target TARGET"}
+        result = {"status": "timed_out", "offline": result.get("waiting_for"), "next": "CLI review wait --target TARGET"}
+    if handing and result.get("status") == "timed_out":
+        return {"status": "handoff", "why": "the autopilot follows this PR: nothing to do now",
+                "next": "CLI review release --target TARGET (unless a question to the developer still waits "
+                        "here: then CLI review wait --target TARGET --stay)"}
     return result
 
 
@@ -3255,6 +3267,49 @@ def status(target: Path, pr_ref: str) -> dict[str, Any]:
     return result
 
 
+DRIVE_STEPS = 8
+
+
+def drive(target: Path, answer: dict[str, Any], no_device: bool = False) -> dict[str, Any]:
+    """`review next --drive`: run the answers that need no judgment, then answer the first one that does.
+    `draft` composes it; `post` (only when `review.post_mode` lets it go out by itself) marks it shown and
+    posts it; `done` gives the device back. Everything else (a spawn, a question, a wait) is returned as
+    `next` would, with `drove` listing what ran, so the agent prints a posted draft and goes on."""
+    steps: list[dict[str, Any]] = []
+    for _ in range(DRIVE_STEPS):
+        kind = answer.get("next")
+        if kind == "draft":
+            drafted = draft(target)
+            steps.append({"step": "draft", "draft_id": drafted.get("draft_id"), "event": drafted.get("event")})
+        elif kind == "post" and answer.get("draft_id"):
+            draft_id = answer["draft_id"]
+            shown(target, draft_id)
+            posted = post(target, draft_id)
+            steps.append({"step": "post", "draft_id": draft_id, "status": posted.get("status"),
+                          "url": posted.get("url"), "event": posted.get("event")})
+            if posted.get("status") == "posted":
+                from android_workflow.retro import auto_capture
+
+                auto_capture(target, workflow="review")  # local, silent
+            if posted.get("status") not in {"posted", "already_posted"}:
+                return {**answer, "drove": steps, "post": posted}
+        elif kind == "done":
+            from android_workflow import emulator
+
+            try:
+                stopped = emulator.stop(target)
+                steps.append({"step": "device_back", "status": stopped.get("status")})
+            except Exception as error:  # noqa: BLE001 - giving the device back never blocks the watch
+                steps.append({"step": "device_back", "error": str(error)[:200]})
+            rest = {key: value for key, value in answer.items() if key != "also"}
+            return {**rest, "drove": steps, **({"show": f"RUN/{DRAFT_MD}"} if any(
+                step.get("step") == "post" for step in steps) else {})}
+        else:
+            return {**answer, "drove": steps} if steps else answer
+        answer = next_action(target, no_device=no_device)
+    return {**answer, "drove": steps}
+
+
 def dispatch(target: Path, args: Any) -> tuple[dict[str, Any], int]:
     action = args.review_action
     if action == "start":
@@ -3275,9 +3330,12 @@ def dispatch(target: Path, args: Any) -> tuple[dict[str, Any], int]:
             raise ValueError("--returned and --wait record; leave out --dry-run")
         if args.dry_run:
             return next_action(target, record=False, no_device=args.no_device), 0
-        return answer_after(target, lambda record: next_action(target, record=record, no_device=args.no_device),
-                            returned=returned, wait=args.timeout if args.wait else None,
-                            conductor=args.conductor), 0
+        answer = answer_after(target, lambda record: next_action(target, record=record, no_device=args.no_device),
+                              returned=returned, wait=args.timeout if args.wait else None,
+                              conductor=args.conductor)
+        if getattr(args, "drive", False):
+            answer = drive(target, answer, no_device=args.no_device)
+        return answer, 0
     if action == "ci":
         return ci(target), 0
     if action == "draft":
@@ -3302,7 +3360,11 @@ def dispatch(target: Path, args: Any) -> tuple[dict[str, Any], int]:
     if action == "ticket":
         return ticket(target, args.skip), 0
     if action == "wait":
-        return wait(target, timeout=args.timeout), 0
+        return wait(target, timeout=args.timeout, stay=bool(getattr(args, "stay", False))), 0
+    if action == "release":
+        from android_workflow import follow
+
+        return follow.release(target, _read(agent_dir_for(target) / CONTEXT_FILE).get("number"), "PR"), 0
     if action == "replies":
         return replies(target, drop=args.drop, set_text=args.set, keep_open=getattr(args, "keep_open", None)), 0
     if action == "status":

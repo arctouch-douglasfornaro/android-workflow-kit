@@ -88,6 +88,8 @@ differences.
   background, the watcher, fix rounds, `deliver`, replies, `pr wait` again), handing back only what needs
   the developer (`ask_user`, a `held` reply: `ASK`/`SHOW`). First start `pr wait` in the background, then
   end that turn with one line `PR: <link>, watching` (not a hand-back word). Never `pr launch`.
+  A `pr wait` answering `handoff` (the autopilot follows the PR): `CLI pr release --target TARGET`, then
+  `DONE` with its `tell` line.
 - Never take a decision the skill leaves to the developer, and never post, push or approve on your own
   beyond what `next` and the project's autonomy already allow. When resumed, run the `then` with the
   answer as given.

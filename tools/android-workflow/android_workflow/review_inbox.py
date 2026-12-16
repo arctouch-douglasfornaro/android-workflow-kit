@@ -669,7 +669,7 @@ def _measure(main: Path, target: Path, number: int, kind: str) -> dict[str, Any]
         return None
 
 
-def finish(target: Path, number: int, kind: str = "PR") -> dict[str, Any]:
+def finish(target: Path, number: int, kind: str = "PR", hand_session: bool = True) -> dict[str, Any]:
     """The PR is merged or closed: remove its worktree and stop the session launched for it.
 
     `kind` PR: a review session (`target` is the app's main checkout or the review worktree; its PID
@@ -688,7 +688,7 @@ def finish(target: Path, number: int, kind: str = "PR") -> dict[str, Any]:
                 else "GitHub did not answer: nothing removed, try again later"}
     pid = session_pid(home, number, kind)  # read before the cleanup deletes the PID file with the worktree
     launched = pid is not None
-    if pid is None:  # a session started by hand for this PR ends like a launched one
+    if pid is None and hand_session:  # a session started by hand for this PR ends like a launched one
         pid = agent_session([target, main])
     config = inbox_config(main)
     measured = _measure(main, target, number, kind)

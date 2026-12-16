@@ -904,3 +904,18 @@ is over". `done` now names `CLI review wait` as the next step until the PR is me
 says to run it in the foreground on such hosts. A draft the orchestrator corrected on its own was recorded as
 the developer's edit, so `post_mode: full` waited for an OK nobody had been asked for; `review edit --by agent`
 keeps the posting rules of an unedited draft, stays out of the usefulness record and cannot change the event.
+
+## The autopilot follows open PRs itself; agent tabs only do agent work
+
+A watch tab spent a model turn over its whole session on every `review wait` or `pr wait` (every 5 to 9
+minutes, for hours), and a model that ended its turn ended the watch. The decisions those waits feed were
+already code (`watch.status`, the review inbox): wait, merge when ready, sync when only behind, finish when
+merged or closed. `follow.py` runs them in the supervisor, one read per PR per pass, and opens a tab only
+when an agent has work. A session hands the PR back with `release` once there is nothing to do (a launched
+tab closes; a session the developer started stays open). The supervisor never follows a PR a session works
+on: a live tab, a ticket session, or run files changed after the supervisor's own last read (`MARK_FILE`),
+so its own writes never look like someone else's. At most 3 tabs open per pass, and the same PR gets a new
+tab at most every 10 minutes. `autopilot.follow: tabs` keeps the old behaviour.
+
+`review next --drive` runs `draft`, an allowed `post` and the device hand-back on `done` in the same call:
+each was a turn whose only content was running the command the answer named.

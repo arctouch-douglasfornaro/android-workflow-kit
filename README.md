@@ -68,7 +68,7 @@ The repository mirrors `~/.ai`, which is where every host reads it from.
 | `skills/android-bug-triage/` | Bug triage: reproduces a reported bug on the device, finds the cause and drafts the ticket, then hands the run to `/android-workflow`. |
 | `skills/investigate-first/` | Finding the cause of a bug or crash before editing: symptom, traced path, ranked hypotheses, cause with `file:line` or the blocker. |
 | `skills/create-ticket/` | Writes a ticket (title, description, acceptance criteria, tech detail) as text; filing it in a tracker is a separate step. |
-| `skills/android-autopilot/` | One command for the day: a background supervisor keeps your PRs watched, starts reviews and the next tickets (`/next-work`) in their own tabs, in the agent that started it. |
+| `skills/android-autopilot/` | One command for the day: a background supervisor follows your PRs (and the ones you reviewed) by code, starts reviews and the next tickets (`/next-work`) in their own tabs, in the agent that started it. |
 | `skills/next-work/` | Lists the next tickets to run with `/android-workflow` (from the developer's runs, PRs and branches, the host's task board, Linear, Jira and Slack) and which can run in parallel. Read-only; starts nothing. |
 | `skills/android/` | Universal Android skills (Compose, Compose performance, performance, navigation, edge-to-edge, screenshots, Android CLI, ktlint) and `catalog.json`, the topics each one covers. The workflow picks them per ticket. |
 | `tools/android-workflow/` | The Python package behind the `android-workflow` CLI, with its tests. |
@@ -462,7 +462,10 @@ Run it once at the start of the day, from Claude Code or Codex, in the app's che
 supervisor in the background (`CLI autopilot start`) and returns; the supervisor keeps going after the
 chat closes and, every two minutes:
 
-- opens a PR Watcher tab for each of your open PRs that has none (watches take no slot);
+- follows your open PRs and the ones you reviewed itself, in plain Python (`autopilot.follow`): it merges
+  a ready PR, syncs one that is only behind and cleans up a merged or closed one by code, and opens a tab
+  only when an agent has work (review comments, a failing check, a conflict, replies to your review, new
+  commits on a PR you reviewed); that tab hands the PR back when it is done (`release`);
 - opens a review tab for each PR that asks for your review, at most `autopilot.max_reviews` (2) at once;
 - while fewer than `autopilot.max_in_progress` (3) tickets are being built, asks `/next-work` (headless)
   which tickets can start beside them (again every `autopilot.next_work_minutes`, 15, while a slot is free)

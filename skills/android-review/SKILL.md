@@ -57,7 +57,7 @@ review text describes screens, never the user data on them.
 CLI review start  --target MAIN --pr N|BRANCH [--worktree PATH] [--no-media]  (worktree at the PR head, pr-context.json, media)
 CLI review status --target MAIN --pr N|BRANCH                            (were our comments addressed? no worktree)
 CLI setup         --target WT --source-repo MAIN                          (inherits the main checkout's profile)
-CLI review next   --target WT [--no-device] [--returned <Role> --note "…" [--tokens N]] (the one thing to do now)
+CLI review next   --target WT --drive [--no-device] [--returned <Role> --note "…" [--tokens N]] (the one thing to do now)
 CLI review ci     --target WT                                             (one read of the PR's checks, for the body)
 CLI review draft  --target WT                                             (RUN/review-draft.md + draft id)
 CLI review edit   --target WT [--drop C2]… [--set C3 "text"]… [--keep-open T1]… [--event COMMENT] [--body "…"] [--by agent]
@@ -66,7 +66,8 @@ CLI review post   --target WT --draft-id ID                               (after
 CLI review answer --target WT --question "q" --answer "a"
 CLI review device --target WT --require "why"                             (Reviewer: UI effect the rule missed)
 CLI review ticket --target WT --skip "why"                                (go on without the ticket)
-CLI review wait   --target WT [--timeout S]                               (after the post: new commits, replies, closed)
+CLI review wait   --target WT [--timeout S] [--stay]                      (after the post: new commits, replies, closed, handoff)
+CLI review release --target WT                                           (hand the PR to the autopilot; a launched tab closes)
 CLI review replies --target WT [--drop R2]… [--set R3 "text"]… [--keep-open R1]…  (RUN/review-replies.md + draft id)
 CLI review reply  --target WT --draft-id ID                               (posts the approved replies)
 CLI gate | prebuild | device … | emulator … | log …  --target WT         (as in android-workflow)
@@ -85,7 +86,10 @@ CLI review finish --target MAIN --pr N                                   (merged
    `~/.ai/skills/android-workflow/conductor.md` says; it runs steps 2 and 3 for you.
 2. `CLI setup --target WT --source-repo MAIN`: spawn each `spawn` entry as in android-workflow (blocking
    ones before `review next`, `feature_map` in the background; the map lives in MAIN).
-3. Loop on `CLI review next --target WT` and do the one thing it returns:
+3. Loop on `CLI review next --target WT --drive` and do the one thing it returns. `--drive` runs the
+   mechanical answers itself (it composes the draft, posts one the posting rules let go out by itself,
+   gives the device back on `done`) and lists them in `drove`: a `post` in `drove` → print
+   `RUN/review-draft.md` **as is** and say it was posted by itself. What it returns needs you:
    - `fetch_ticket`: read each of `keys` from its tracker in `sources` (`orchestrator.md` → Tickets; a
      linked Linear issue into the same file): summary, description, acceptance criteria, the last
      comments, the parent/epic or project and linked issues (key, type, summary). Write it as markdown
@@ -130,7 +134,11 @@ CLI review finish --target MAIN --pr N                                   (merged
      new review" means the round was quiet with nothing to resolve: say so in one line and keep watching.
    - Any other answer: as `orchestrator.md` → The loop says (and log each returned agent's `completed`).
 4. **Watch** (default; skipped with `--no-watch`): a loop that runs until the PR is merged or closed or
-   the developer says stop, a launched session included. `CLI review wait --target WT` (on Claude Code
+   the developer says stop, a launched session included. When the autopilot runs on this machine it
+   follows the PR instead of you: `review wait` reads once and, with nothing to do, answers `handoff` →
+   `CLI review release --target WT`, then end the turn with its `tell` line (a tab the autopilot or a
+   listener launched closes; the autopilot opens a new one when replies or new commits arrive). While a
+   question to the developer still waits in this session, use `review wait --stay` instead. `CLI review wait --target WT` (on Claude Code
    in the background with `--timeout 3300`; on Codex and any host that does not wake you when a
    background command ends, in the foreground with the default `--timeout 540`, called again right
    after it returns) and act on its `status`, then wait again. Never end the turn while the loop runs:

@@ -58,6 +58,8 @@ DEFAULTS: dict[str, Any] = {
     "next_work_mcp": {},          # MCP servers handed to the headless next-work (`.mcp.json` shape, `${VAR}`)
     "max_new_per_day": 8,         # new tickets launched per day (0: no limit)
     "keep_awake": True,           # macOS: `caffeinate -i` while the supervisor runs
+    "follow": "supervisor",       # supervisor: it follows open PRs itself and opens a tab only for work (follow.py);
+                                  # tabs: one agent tab per PR polling GitHub (the old way)
 }
 WATCH_RELAUNCH_SECONDS = 1800  # a watch tab that died is opened again at most every 30 min
 EARLY_EXIT_SECONDS = 600       # a ticket session gone this soon with no run counts as a failed launch
@@ -548,6 +550,32 @@ class Supervisor:
         return self.github["env"], self.github["repo"]
 
     # watches ---------------------------------------------------------------------------------------
+    def follow(self, config: dict[str, Any], runs: dict[str, dict[str, Any]]) -> dict[str, Any]:
+        """`follow: supervisor`: read every followed PR once (ours and the ones we reviewed) and open a tab
+        only for work an agent must do (follow.py)."""
+        from android_workflow import follow, pr_inbox, work_inbox
+
+        own: list[dict[str, Any]] = []
+        if config["watch_all_prs"]:
+            env, repo = self.env()
+            mine = pr_inbox.search(env, repo)
+            self.my_prs = [{"number": n, "title": pr.get("title"), "branch": pr.get("headRefName")}
+                           for n, pr in sorted(mine.items())]
+            rules = pr_inbox.config(self.main)
+            for number, pr in sorted(mine.items()):
+                if pr_inbox.skip_reason(pr, rules):
+                    continue
+                checkout = pr_inbox.checkout_for(self.main, pr["headRefName"])
+                own.append({"number": number, "checkout": str(checkout) if checkout else None})
+        building = {int(run["pr"]) for key, run in runs.items()
+                    if str(run.get("pr") or "").isdigit() and work_inbox.session_alive(self.main, key)}
+        report = follow.pass_once(self.main, self.agent, own, building)
+        for kind, items in report.items():
+            for number, item in items.items():
+                if item.get("action") not in {"wait", "session", "handed_over"}:
+                    log(self.main, f"follow {kind} PR #{number}: " + json.dumps(item, ensure_ascii=False)[:300])
+        return report
+
     def watches(self, state: dict[str, Any], runs: dict[str, dict[str, Any]]) -> dict[str, Any]:
         from android_workflow import pr_inbox, work_inbox
 
@@ -661,7 +689,10 @@ class Supervisor:
             self.next_work.poll(config)
         else:
             runs = work_inbox.ticket_runs(self.main)
-            for name, step in (("watches", lambda: self.watches(state, runs) if config["watch_all_prs"] else {}),
+            following = str(config.get("follow") or "supervisor").lower() != "tabs"
+            watch_step = (lambda: self.follow(config, runs)) if following else (
+                lambda: self.watches(state, runs) if config["watch_all_prs"] else {})
+            for name, step in (("watches", watch_step),
                                ("reviews", lambda: self.reviews(config)),
                                ("tickets", lambda: self.tickets(state, config, runs))):
                 try:
@@ -689,7 +720,9 @@ def run(target: Path, agent: str) -> dict[str, Any]:
 
     signal.signal(signal.SIGTERM, on_term)
     signal.signal(signal.SIGINT, on_term)
-    update_state(main, pid=os.getpid(), agent=agent, stop=False, running_since=time.time())
+    # `follow`: this supervisor follows open PRs itself (follow.py); an older one does not, so sessions keep
+    # their own watch until it is restarted.
+    update_state(main, pid=os.getpid(), agent=agent, stop=False, running_since=time.time(), capabilities=["follow"])
     supervisor = Supervisor(main, agent)
     log(main, f"supervisor running (pid {os.getpid()}, {agent})")
     while not stopping["now"] and not _read(state_path(main)).get("stop"):
