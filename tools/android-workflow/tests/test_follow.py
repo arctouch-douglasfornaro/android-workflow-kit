@@ -42,11 +42,11 @@ class FollowTest(unittest.TestCase):
         self.launched: list[tuple] = []
         self.finished: list[tuple] = []
 
-        def launch_review(main, ref, agent=None, dry_run=False):
+        def launch_review(main, ref, agent=None, dry_run=False, force=False):
             self.launched.append(("review", int(ref), agent))
             return {"status": "launched"}
 
-        def launch_watch(main, number, agent=None, dry_run=False):
+        def launch_watch(main, number, agent=None, dry_run=False, force=False):
             self.launched.append(("watch", number, agent))
             return {"status": "launched"}
 
@@ -242,11 +242,56 @@ class HandoffTest(FollowTest):
         self.assertTrue((checkout / ".ai" / "workflow" / "T-1" / follow.MARK_FILE).is_file())
         with mock.patch.object(follow, "active", return_value=True), \
                 mock.patch.object(follow, "_launched_pid", return_value=4242), \
+                mock.patch.object(follow, "developer_wrote", return_value=False), \
                 mock.patch.object(review_inbox, "stop_session") as stop:
             launched = follow.release(checkout, 11, "WATCH")
         stop.assert_called_once()
         self.assertEqual(stop.call_args.args[0], 4242)
         self.assertTrue(launched["session"]["stopped"])
+        for wrote in (True, None):  # the developer talked in it, or it cannot be told: never closed
+            with mock.patch.object(follow, "active", return_value=True), \
+                    mock.patch.object(follow, "_launched_pid", return_value=4243), \
+                    mock.patch.object(follow, "developer_wrote", return_value=wrote), \
+                    mock.patch.object(review_inbox, "stop_session") as stop:
+                kept = follow.release(checkout, 11, "WATCH")
+            stop.assert_not_called()
+            self.assertFalse(kept["session"]["stopped"])
+        mark = json.loads((checkout / ".ai" / "workflow" / "T-1" / follow.MARK_FILE).read_text())
+        self.assertEqual(mark["released_pid"], 4243)
+
+    def test_a_tab_left_open_after_release_is_followed_and_a_new_tab_starts_beside_it(self) -> None:
+        checkout = self.own_run(11)
+        follow.mark(checkout / ".ai" / "workflow" / "T-1", released_pid=os.getpid())
+        with mock.patch.object(watch, "status", return_value={"action": "respond", "items": [1], "ci": []}), \
+                mock.patch.object(follow, "developer_wrote", return_value=True), \
+                mock.patch.object(review_inbox, "stop_session") as stop, \
+                mock.patch.object(pr_inbox, "launch", return_value={"status": "launched"}) as launch:
+            report = follow.pass_once(self.main, "codex", [{"number": 11, "checkout": str(checkout)}], {11})
+        stop.assert_not_called()
+        self.assertEqual(report["own"][11]["launch"], "launched")
+        self.assertTrue(launch.call_args.kwargs["force"])
+        log = checkout / ".ai" / "workflow" / "T-1" / "stage-log.md"
+        log.write_text("the developer works in the open tab again\n")
+        later = time.time() + 10
+        os.utime(log, (later, later))
+        self.assertFalse(follow.released(checkout))
+        self.assertIsNotNone(follow.busy(self.main, checkout, 11, review=False))
+
+    def test_developer_wrote_reads_the_codex_transcript(self) -> None:
+        path = Path(self.tmp.name) / "rollout.jsonl"
+
+        def row(text):
+            return json.dumps({"payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]}})
+
+        path.write_text("\n".join([row("<environment_context>x</environment_context>"), row("# AGENTS.md instructions"),
+                                    row("Use the android-workflow skill: /android-workflow T-1 --watch --pr 11")]))
+        with mock.patch.object(review_inbox, "_comm", return_value="/usr/local/bin/codex"), \
+                mock.patch.object(follow, "_codex_transcripts", return_value=[path]):
+            self.assertFalse(follow.developer_wrote(1))
+            path.write_text(path.read_text() + "\n" + row("Responda o comentário e continue"))
+            self.assertTrue(follow.developer_wrote(1))
+        with mock.patch.object(review_inbox, "_comm", return_value="claude"):
+            self.assertIsNone(follow.developer_wrote(1))
 
     def test_active_needs_a_running_supervisor_and_follow_supervisor(self) -> None:
         with mock.patch.object(autopilot, "supervisor_pid", return_value=None):

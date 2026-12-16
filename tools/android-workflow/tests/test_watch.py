@@ -383,6 +383,28 @@ class ReplyTests(unittest.TestCase):
         call.assert_not_called()
         self.assertEqual(state["handled"]["IC3"]["reason"], "thanks only")
 
+    def test_a_persons_review_comment_is_answered_never_skipped(self) -> None:
+        with AndroidProject() as root:
+            finished_run(root)
+            self.inbox(root)
+            with self.assertRaises(ValueError) as raised:
+                watch.reply(root, "C1", skip="the author keeps it as is")
+            state = watch.load_watch(run_dir(root))
+        self.assertIn("answer it on its thread", str(raised.exception))
+        self.assertNotIn("C1", state["handled"])
+
+    def test_release_finds_the_pr_of_this_run_without_pr(self) -> None:
+        from android_workflow import follow
+
+        with AndroidProject() as root:
+            finished_run(root)
+            self.inbox(root)
+            args = mock.Mock(action="release", pr=None)
+            with mock.patch.object(follow, "release", return_value={"status": "kept"}) as release:
+                result, code = watch.dispatch(root, args)
+        self.assertEqual((result["status"], code), ("kept", 0))
+        self.assertEqual(release.call_args.args[2], "WATCH")
+
     def test_a_check_is_rerun_once_and_only_on_github_actions(self) -> None:
         with AndroidProject() as root:
             finished_run(root)

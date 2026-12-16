@@ -334,7 +334,9 @@ CLI cleanup --target T [--all] [--pr N] [--base] [--dry-run]
       watcher's `recommendation`) → one question per prompt, in the developer's language, the
       recommendation as the default choice, never merged with a permission prompt or a host problem,
       while the changes go on in parallel; the answer becomes a change, or a reply through
-      `CLI pr reply`. Never ask "should I apply these comments?" or "may I reply?": the watch is the
+      `CLI pr reply --body` on the reviewer's thread (also when the decision is to change nothing:
+      say what was decided and why; a person's comment is never skipped). The same applies when the
+      developer settles a reviewer's point in conversation: post that reply before anything else. Never ask "should I apply these comments?" or "may I reply?": the watch is the
       author's request to answer reviewers.
       `changes` → a fix round on the same Implementer (IDs `PR-1`…, `RUN/pr-feedback.json`), then the
       gate and a delta Reviewer in parallel (`CLI next`, same limits), then Device `after` only when a

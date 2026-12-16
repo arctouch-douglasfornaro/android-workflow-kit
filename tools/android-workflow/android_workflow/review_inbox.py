@@ -495,13 +495,15 @@ def open_command(script: Path, config: dict[str, Any]) -> list[str]:
     raise ValueError(f"unknown review.inbox.terminal: {kind!r} (auto, terminal, iterm or command)")
 
 
-def launch(target: Path, pr_ref: str, dry_run: bool = False, agent: str | None = None) -> dict[str, Any]:
-    """Start `/android-review N` in its own session in a new terminal tab, unless one already runs."""
+def launch(target: Path, pr_ref: str, dry_run: bool = False, agent: str | None = None,
+           force: bool = False) -> dict[str, Any]:
+    """Start `/android-review N` in its own session in a new terminal tab, unless one already runs
+    (`force`: the one still open handed the PR over, follow.py)."""
     from android_workflow.review import parse_pr
 
     target = target.resolve()
     number = parse_pr(pr_ref)
-    if session_alive(target, number):
+    if session_alive(target, number) and not force:
         return {"status": "running", "pr": number, "next": "nothing: that session already reviews this PR"}
     config = inbox_config(target, agent)
     script = write_script(target, number, config)

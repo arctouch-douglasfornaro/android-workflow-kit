@@ -238,8 +238,10 @@ def inbox(main: Path, wait: bool = False, timeout: float = 540, interval: float 
     return {"status": status, "repo": repo, **result, "commands": commands, "next": nxt}
 
 
-def launch(main: Path, number: int, dry_run: bool = False, agent: str | None = None) -> dict[str, Any]:
-    """Start `/android-workflow <ID> --watch --pr N` for one of the developer's PRs in its branch's checkout."""
+def launch(main: Path, number: int, dry_run: bool = False, agent: str | None = None,
+           force: bool = False) -> dict[str, Any]:
+    """Start `/android-workflow <ID> --watch --pr N` for one of the developer's PRs in its branch's checkout.
+    `force`: the session still open on it handed the PR over (follow.py), so a new tab starts anyway."""
     from android_workflow.review_inbox import open_watch
     from android_workflow.watch import _graphql, _remote, github_env
 
@@ -257,7 +259,7 @@ def launch(main: Path, number: int, dry_run: bool = False, agent: str | None = N
     if pr.get("isCrossRepository"):
         raise ValueError(f"PR #{number} comes from a fork: its branch cannot be checked out here")
     checkout = checkout_for(main, pr["headRefName"])
-    busy = watched(main, checkout, number)
+    busy = None if force else watched(main, checkout, number)
     if busy:
         return {"status": "running", "pr": number, "checkout": str(checkout), "next": f"nothing: {busy}"}
     created: dict[str, Any] = {}

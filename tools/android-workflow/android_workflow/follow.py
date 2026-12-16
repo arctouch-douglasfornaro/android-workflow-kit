@@ -83,9 +83,81 @@ def _runs(checkout: Path) -> list[Path]:
     return [run for run in root.iterdir() if run.is_dir() and not run.name.startswith("_")]
 
 
-def mark(run: Path) -> None:
-    """Record that the supervisor (or a session handing over) touched this run last."""
-    _write(run / MARK_FILE, {"at": round(time.time(), 3)})
+def mark(run: Path, released_pid: int | None = None) -> None:
+    """Record that the supervisor (or a session handing over) touched this run last. `released_pid`: the
+    session that handed the PR over and stays open; it no longer counts as working on the PR."""
+    value = _read(run / MARK_FILE)
+    value["at"] = round(time.time(), 3)
+    if released_pid:
+        value["released_pid"] = released_pid
+    _write(run / MARK_FILE, value)
+
+
+def released(checkout: Path) -> bool:
+    """A session handed this PR over and nothing touched the run since: the supervisor follows it even
+    though that session is still open."""
+    return any(_read(run / MARK_FILE).get("released_pid") for run in _runs(checkout)) and not touched_since_mark(checkout)
+
+
+def _alive(pid: int) -> bool:
+    import os
+
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def released_tabs(checkout: Path) -> list[int]:
+    return [pid for run in _runs(checkout) for pid in [_read(run / MARK_FILE).get("released_pid")]
+            if isinstance(pid, int) and _alive(pid)]
+
+
+# --- did the developer write in a session? --------------------------------------------------------
+
+CODEX_NOISE = ("<", "# AGENTS.md", "The following is the Codex agent history")
+
+
+def _codex_transcripts(pid: int) -> list[Path]:
+    shown = subprocess.run(["lsof", "-p", str(pid), "-Fn"], text=True, capture_output=True, check=False).stdout
+    return [Path(line[1:]) for line in shown.splitlines()
+            if line.startswith("n/") and "/.codex/sessions/" in line and line.endswith(".jsonl")]
+
+
+def developer_wrote(pid: int) -> bool | None:
+    """Whether the developer typed in this agent session after its launch prompt: True, False, or None
+    when it cannot be told (a Claude Code session, a transcript not found). Only Codex keeps its
+    transcript open, so only there is the answer False possible."""
+    from android_workflow.review_inbox import _comm
+
+    if Path(_comm(pid)).name != "codex":
+        return None
+    files = _codex_transcripts(pid)
+    if not files:
+        return None
+    for path in files:
+        prompts = 0
+        try:
+            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            return None
+        for line in lines:
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            payload = row.get("payload") or {}
+            if payload.get("type") != "message" or payload.get("role") != "user":
+                continue
+            text = " ".join(str(part.get("text") or "") for part in payload.get("content") or [] if isinstance(part, dict)).strip()
+            if text and not text.startswith(CODEX_NOISE):
+                prompts += 1
+        if prompts > 1:  # the launch prompt, then the developer
+            return True
+    return False
 
 
 def touched_since_mark(checkout: Path) -> bool:
@@ -103,10 +175,27 @@ def busy(main: Path, checkout: Path, number: int, review: bool) -> str | None:
     """Why a session works on this PR (it is not the supervisor's to follow now), or None."""
     from android_workflow.cleanup import in_use
 
+    if released(checkout):
+        return None  # its session handed the PR over and has not touched it since
     reason = in_use(main, checkout, {"review": review, "number": number})
     if reason and reason.startswith("its run changed") and not touched_since_mark(checkout):
         return None  # only the supervisor's own reads (or a release) touched it
     return reason
+
+
+def make_room(checkout: Path) -> bool:
+    """Before a new tab for this PR: close a session that handed it over when the developer never wrote in
+    it. True when one the developer did write in (or that cannot be told about) stays open, so the new
+    tab starts beside it."""
+    from android_workflow.review_inbox import stop_session
+
+    kept = False
+    for pid in released_tabs(checkout):
+        if developer_wrote(pid) is False:
+            stop_session(pid, 0)
+        else:
+            kept = True
+    return kept
 
 
 # --- the state of each followed PR ----------------------------------------------------------------
@@ -168,7 +257,7 @@ def follow_review(main: Path, number: int, worktree: Path, run: Path, agent: str
     if status in {"new_commits", "replies"}:
         if not _may_launch(entry, now, budget):
             return {"action": status, "launch": "later"}
-        launched = review_inbox.launch(main, str(number), agent=agent)
+        launched = review_inbox.launch(main, str(number), agent=agent, force=make_room(worktree))
         entry["launched_at"] = now
         return {"action": status, "launch": launched.get("status"), "error": launched.get("error")}
     if status in {"merged", "closed"}:
@@ -190,7 +279,7 @@ def follow_own(main: Path, number: int, checkout: Path, agent: str, entry: dict[
     def tab(action: str, **extra: Any) -> dict[str, Any]:
         if not _may_launch(entry, now, budget):
             return {"action": action, "launch": "later", **extra}
-        launched = pr_inbox.launch(main, number, agent=agent)
+        launched = pr_inbox.launch(main, number, agent=agent, force=make_room(checkout))
         entry["launched_at"] = now
         return {"action": action, "launch": launched.get("status"), "error": launched.get("error"), **extra}
 
@@ -267,7 +356,7 @@ def pass_once(main: Path, agent: str, own: list[dict[str, Any]], building: set[i
     for item in own:
         number, checkout = int(item["number"]), item.get("checkout")
         entry = _entry(state, "WATCH", number)
-        if number in building:
+        if number in building and not (checkout and released(Path(checkout))):
             report["own"][number] = {"action": "session", "why": "its ticket session runs"}
             continue
         if checkout is None:
@@ -332,8 +421,15 @@ def release(target: Path, number: int | None, kind: str) -> dict[str, Any]:
         mark(run)
     label = f"PR #{number}" if number else "this PR"
     pid = _launched_pid([main, target])
-    if pid is None:
-        return {"status": "released", "session": {"stopped": False},
+    wrote = developer_wrote(pid) if pid else None
+    if pid is None or wrote is not False:
+        # Started by hand, or the developer talked in it, or that cannot be told: never closed under them.
+        if pid:
+            for run in _runs(target):
+                mark(run, released_pid=pid)
+        why = ("you wrote in this session" if wrote else "a session started by hand" if pid is None
+               else "it cannot tell whether you wrote here")
+        return {"status": "released", "session": {"stopped": False, "why": why},
                 "tell": f"The autopilot follows {label} from now on; this session stays open for you.",
                 "next": "end the turn with the tell line; run nothing else"}
     delay = float(inbox_config(main)["close_delay"])

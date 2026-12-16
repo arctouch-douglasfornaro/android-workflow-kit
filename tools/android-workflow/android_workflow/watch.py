@@ -806,6 +806,9 @@ def reply(target: Path, item_id: str, body: str | None = None, skip: str | None 
         held.pop(item_id, None)
     if edit:
         return _edit_reply(target, agent_dir, watch, item_id, item, body or "")
+    if skip is not None and item.get("kind") == "thread" and not item.get("bot") and not item.get("own"):
+        raise ValueError(f"{item_id} is {item.get('author')}'s review comment: answer it on its thread "
+                         "(`--body`), never skip it, even when the answer is that nothing changes and why")
     if skip is not None:
         watch["handled"][item_id] = {"how": "skipped", "reason": skip, "at": round(time.time(), 3)}
         _write(agent_dir / WATCH_FILE, watch)
@@ -1501,7 +1504,9 @@ def dispatch(target: Path, args: Any) -> tuple[dict[str, Any], int]:
     if args.action == "release":
         from android_workflow import follow
 
-        number = args.pr or (load_watch(run_dir(target)).get("pr") or {}).get("number")
+        from android_workflow.paths import run_dir as run_of
+
+        number = args.pr or (load_watch(run_of(target)).get("pr") or {}).get("number")
         return follow.release(target, number, "WATCH"), 0
     if args.action == "finish":
         from android_workflow.paths import run_dir

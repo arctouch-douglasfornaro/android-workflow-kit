@@ -59,7 +59,9 @@ then decide one of:
   in the developer's language. Post nothing for it. "Agree?" or "Propose: …" about a code change is a
   **change**.
 - **skip**: no answer needed (a thank-you, an emoji, a bot summary repeated inline):
-  `CLI pr reply --target TARGET --item <id> --skip "<why>"`.
+  `CLI pr reply --target TARGET --item <id> --skip "<why>"`. A person's review comment on a line
+  (`kind: thread`) is never skipped, even when nothing changes: it gets an answer saying what was
+  decided and why (the CLI refuses `--skip` for it).
 
 An item with `own: true` is the developer reviewing their own PR: a review comment like any other.
 
