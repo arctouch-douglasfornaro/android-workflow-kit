@@ -71,12 +71,12 @@ class HostTest(AppTest):
 
     def test_an_agent_command_for_the_other_agent_is_ignored_and_a_map_is_per_agent(self) -> None:
         self.configure({"review": {"inbox": {"agent_command": "claude -n 'android review' {prompt}"}}})
-        self.assertIn("exec codex 'Use the android-review skill",
+        self.assertIn("exec codex 'review PR-3: Use the android-review skill",
                       review_inbox.write_script(self.main, 3, review_inbox.inbox_config(self.main, "codex")).read_text())
         self.assertIn("exec claude -n 'android review' '/android-review 3",
                       review_inbox.write_script(self.main, 3, review_inbox.inbox_config(self.main, "claude")).read_text())
         self.configure({"review": {"inbox": {"agent_command": {"codex": "codex --profile x {prompt}"}}}})
-        self.assertIn("exec codex --profile x 'Use",
+        self.assertIn("exec codex --profile x 'review PR-3: Use",
                       review_inbox.write_script(self.main, 3, review_inbox.inbox_config(self.main, "codex")).read_text())
 
     def test_a_tab_names_its_host_and_drops_the_launching_sessions_markers(self) -> None:

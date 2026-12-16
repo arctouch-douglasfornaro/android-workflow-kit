@@ -175,8 +175,9 @@ class AgentAndFinishTest(unittest.TestCase):
     def test_codex_gets_its_own_command_and_a_prompt_naming_the_skill(self) -> None:
         self.configure(agent="codex")
         text = inbox.write_script(self.target, 42, inbox.inbox_config(self.target)).read_text()
-        self.assertIn("exec codex 'Use the android-review skill: /android-review 42 --target", text)
-        self.assertNotIn("claude", text)
+        # Codex has no name flag: the prompt opens with the session's name, which Codex makes its title.
+        self.assertIn("exec codex 'review PR-42: Use the android-review skill: /android-review 42 --target", text)
+        self.assertNotIn("claude", next(line for line in text.splitlines() if line.startswith("exec ")))
 
     def test_an_explicit_agent_command_still_wins(self) -> None:
         self.configure(agent_command="my-agent {prompt}")

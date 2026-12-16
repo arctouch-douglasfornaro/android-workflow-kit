@@ -400,9 +400,15 @@ def _shell() -> str:
 def agent_command(target: Path, number: int, config: dict[str, Any], name: str | None = None,
                   prompt: str | None = None) -> str:
     template = command_template(config)
+    name = name or f"review PR-{number}"
+    prompt = prompt or agent_prompt(config, "review", pr=number, target=target)
+    if config.get("agent") == "codex" and "{name}" not in template:
+        # Codex has no name flag and titles its session from the first words of the prompt: they carry the
+        # name, so its tab reads "workflow ABC-1: …" as Claude's `-n` does.
+        prompt = f"{name}: {prompt}"
     return template.format(
-        name=shlex.quote(name or f"review PR-{number}"),
-        prompt=shlex.quote(prompt or agent_prompt(config, "review", pr=number, target=target)),
+        name=shlex.quote(name),
+        prompt=shlex.quote(prompt),
         pr=number, target=shlex.quote(str(target)),
     )
 
