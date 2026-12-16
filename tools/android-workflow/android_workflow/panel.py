@@ -446,8 +446,11 @@ def _merge_acceptance(first: list[Any], second: list[Any]) -> list[Any]:
 
 def merge_files(agent_dir: Path, panel: dict[str, Any]) -> dict[str, Any] | None:
     """Fold `review.second.json` into `review.json` (the first review is kept as `review.first.json`).
-    None while either file is missing or unreadable; the merged review otherwise."""
+    None while either file is missing or unreadable, or while `CLI review second` is still running (its
+    Reviewer writes the file before the CLI checks it and stamps `reviewed_by`); the merged review otherwise."""
     first_path, second_path = agent_dir / "review.json", agent_dir / SECOND_FILE
+    if _read(agent_dir / REQUEST_FILE).get("status") in {"requested", "running"}:
+        return None
     try:
         first = json.loads(first_path.read_text(encoding="utf-8"))
         second = json.loads(second_path.read_text(encoding="utf-8"))

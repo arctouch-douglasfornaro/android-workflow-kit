@@ -222,9 +222,13 @@ class SecondEngineTests(unittest.TestCase):
             panel.remote(self.target, self.run, self.entry(), host="claude")
         calls = []
 
+        (self.run / "review.json").write_text(json.dumps({"status": "approved", "blocking": []}))
+
         def writes(command, **kwargs):
             calls.append((command, kwargs))
             (self.run / panel.SECOND_FILE).write_text(json.dumps({"status": "approved", "blocking": []}))
+            # A `next` while the provider is still running must not merge the unchecked, unstamped review.
+            self.assertIsNone(panel.merge_files(self.run, {"size": 2}))
             return subprocess.CompletedProcess(command, 0, "", "")
 
         done = panel.run_second(self.target, self.run, runner=writes)
@@ -236,8 +240,9 @@ class SecondEngineTests(unittest.TestCase):
         self.assertNotIn("CLAUDECODE", kwargs["env"])
         self.assertEqual(read_json(self.run / panel.SECOND_FILE)["reviewed_by"],
                          {"engine": "codex", "model": "gpt-6.2-sol"})
-        merged = panel.merge({"status": "approved"}, read_json(self.run / panel.SECOND_FILE), {"size": 2})
+        merged = panel.merge_files(self.run, {"size": 2})
         self.assertEqual(merged["panel"]["second_by"]["engine"], "codex")
+        (self.run / "review.json").unlink()
         self.assertIn("second on codex gpt-6.2-sol", panel.summary(merged))
 
         def nothing(command, **kwargs):
