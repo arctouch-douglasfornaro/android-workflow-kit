@@ -5091,6 +5091,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                                help="edit / replies: a thread id (T1 / R1) to leave open instead of resolving (repeatable)")
     review_parser.add_argument("--event", help="edit: APPROVE | COMMENT | REQUEST_CHANGES")
     review_parser.add_argument("--body", help="edit: the review body")
+    review_parser.add_argument("--by", choices=("developer", "agent"), default="developer",
+                               help="edit: agent = the orchestrator's own correction, posted under the same rules as an unedited draft")
     review_parser.add_argument("--draft-id", dest="draft_id", help="shown / post / reply: the draft id the developer saw / approved")
     review_parser.add_argument("--question", help="answer: the Planner's question")
     review_parser.add_argument("--answer", help="answer: the developer's answer")

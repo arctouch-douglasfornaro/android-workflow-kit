@@ -895,3 +895,12 @@ memory. Only the counts reach the record: commands, paths and errors stay in the
 CLI digests again at a round's `completed`, keyed by the round's start, so an agent that skips the step
 still leaves its counts and one that runs it is not counted twice. Thresholds (`friction.THRESHOLDS`)
 keep a single slip out of the report.
+
+## The review watch is the run's loop, and the agent's own draft edits do not hold the post
+
+Codex does not wake an agent when a background command ends, so a review session that ended its turn after
+`done` stopped watching for good, and `done`'s old line "the watch ends with this session" read as "the run
+is over". `done` now names `CLI review wait` as the next step until the PR is merged or closed, and the skill
+says to run it in the foreground on such hosts. A draft the orchestrator corrected on its own was recorded as
+the developer's edit, so `post_mode: full` waited for an OK nobody had been asked for; `review edit --by agent`
+keeps the posting rules of an unedited draft, stays out of the usefulness record and cannot change the event.

@@ -1256,12 +1256,14 @@ def threads_to_resolve(context: dict[str, Any], review: dict[str, Any]) -> list[
 def _done(state: dict[str, Any], context: dict[str, Any], why: str) -> dict[str, Any]:
     return _answer("done", why, posted=(state.get("posted") or [None])[-1],
                    also=["CLI emulator --target TARGET --stop"],
-                   then=f"CLI review wait --target TARGET (new commits → CLI review start --target "
-                        f"{state.get('main')} --pr {context['number']}; replies → aw-pr-watcher mode review, "
-                        f"then CLI review replies)",
-                   tell=f"The watch ends with this session. Later: /android-review {context['number']} again "
-                        f"(a delta round on new commits) or CLI review status --target {state.get('main') or 'MAIN'} "
-                        f"--pr {context['number']} to see whether our comments were addressed.")
+                   then=f"CLI review wait --target TARGET now, and again after every answer until it says merged "
+                        f"or closed: the review is not over while the PR is open (new commits → CLI review start "
+                        f"--target {state.get('main')} --pr {context['number']}; replies → aw-pr-watcher mode "
+                        f"review, then CLI review replies). Never end the turn in between unless --no-watch.",
+                   tell=f"Watching PR #{context['number']} until it is merged or closed; only stopping this session "
+                        f"ends the watch (then /android-review {context['number']} again picks it up, or CLI review "
+                        f"status --target {state.get('main') or 'MAIN'} --pr {context['number']} says whether our "
+                        f"comments were addressed).")
 
 
 def next_action(target: Path, record: bool = True, no_device: bool = False) -> dict[str, Any]:
@@ -2411,13 +2413,18 @@ def _save_draft(agent_dir: Path, value: dict[str, Any]) -> dict[str, Any]:
 
 def edit(target: Path, drop: list[str] | None = None, event: str | None = None,
          set_text: list[list[str]] | None = None, body: str | None = None,
-         keep_open: list[str] | None = None, replay: bool = False) -> dict[str, Any]:
+         keep_open: list[str] | None = None, replay: bool = False, by_agent: bool = False) -> dict[str, Any]:
     """The developer's changes to the draft. They are also recorded by what they point at (finding, thread),
-    so a redraft of the same head carries the comment and thread changes over; `replay` is that redraft."""
+    so a redraft of the same head carries the comment and thread changes over; `replay` is that redraft.
+    `by_agent`: the orchestrator's own correction (a comment a check disproved), nobody asked for it. It
+    keeps the posting rules of an unedited draft and stays out of the usefulness record; it never changes
+    the event."""
     agent_dir = agent_dir_for(target)
     value = _read(agent_dir / DRAFT_FILE)
     if not value:
         raise ValueError("no draft yet: run `CLI review draft` first")
+    if by_agent and event:
+        raise ValueError("--by agent never changes the event: ask the developer, or fix the review and redraft")
     if value.get("quiet") and (event or body is not None):
         # "Post a review anyway" on a round that had nothing new: compose the full review first.
         draft(target, allow_quiet=False)
@@ -2465,6 +2472,13 @@ def edit(target: Path, drop: list[str] | None = None, event: str | None = None,
     if body is not None:
         value["body"] = body
         value.pop("headline", None)
+    if by_agent:
+        value["agent_edits"] = int(value.get("agent_edits") or 0) + 1
+        saved = _save_draft(agent_dir, value)
+        return {"status": "edited", "draft_id": saved["id"], "event": saved["event"], "by": "agent",
+                "inline": len(saved["comments"]), "resolve": len(saved.get("resolve") or []),
+                "show": str(agent_dir / DRAFT_MD),
+                "next": "CLI review next --target TARGET: it says whether this draft posts by itself or waits"}
     value["edited"] = True
     value["edits"] = _record_edits(before, wanted, set_text or [], keep, event, body is not None)
     if replay:
@@ -3270,7 +3284,7 @@ def dispatch(target: Path, args: Any) -> tuple[dict[str, Any], int]:
         return draft(target), 0
     if action == "edit":
         return edit(target, drop=args.drop, event=args.event, set_text=args.set, body=args.body,
-                    keep_open=getattr(args, "keep_open", None)), 0
+                    keep_open=getattr(args, "keep_open", None), by_agent=getattr(args, "by", None) == "agent"), 0
     if action == "shown":
         result = shown(target, args.draft_id)
         return result, 0 if result["status"] == "shown" else 1

@@ -60,7 +60,7 @@ CLI setup         --target WT --source-repo MAIN                          (inher
 CLI review next   --target WT [--no-device] [--returned <Role> --note "…" [--tokens N]] (the one thing to do now)
 CLI review ci     --target WT                                             (one read of the PR's checks, for the body)
 CLI review draft  --target WT                                             (RUN/review-draft.md + draft id)
-CLI review edit   --target WT [--drop C2]… [--set C3 "text"]… [--keep-open T1]… [--event COMMENT] [--body "…"]
+CLI review edit   --target WT [--drop C2]… [--set C3 "text"]… [--keep-open T1]… [--event COMMENT] [--body "…"] [--by agent]
 CLI review shown  --target WT --draft-id ID                               (the developer saw this draft)
 CLI review post   --target WT --draft-id ID                               (after the developer's OK, or when `next` returns `post`)
 CLI review answer --target WT --question "q" --answer "a"
@@ -115,18 +115,27 @@ CLI review finish --target MAIN --pr N                                   (merged
      one printed some other way), so an edit is never posted unseen. `refused: head_moved` →
      `CLI review start` again (delta round). Never post on silence, on a standing preference, or with
      another draft id.
+   - Your own correction, nobody asked for it (a check or the device disproved a comment, a line
+     points at the wrong place): `CLI review edit … --by agent` (never `--event`), then `CLI review
+     next`. The draft keeps the posting rules of an unedited one, so it still posts by itself when they
+     allow. A plain `edit` is the developer's change and always waits for their OK.
    - `ask_user` with `show` on a **quiet** draft (`Event: none`: we already approved an earlier head and
      the delta raised nothing new): print it as is and ask: resolve the listed threads without a new
      review, keep one open (`--keep-open T1`), post a review anyway (`CLI review edit --event APPROVE`
      composes the full review, show it again), or stop. Only on an explicit OK → `CLI review post
      --draft-id <id>` (it resolves the threads and posts no review).
-   - `done`: run `also` (gives the device back), then follow the PR (step 4) unless `--no-watch`. A
-     `done` whose `why` says "no new review" means the round was quiet with nothing to resolve: say so
-     in one line and keep watching. Tell the developer its `tell` line: the watch ends with this
-     session; later, `/android-review N` again or `CLI review status` answers what happened.
+   - `done`: run `also` (gives the device back), tell the developer its `tell` line in one message and
+     go straight into step 4 in the same turn unless `--no-watch`. `done` is not the end of the run: the
+     run ends when the PR is merged or closed or the developer says stop. A `done` whose `why` says "no
+     new review" means the round was quiet with nothing to resolve: say so in one line and keep watching.
    - Any other answer: as `orchestrator.md` → The loop says (and log each returned agent's `completed`).
-4. **Watch** (default; skipped with `--no-watch`): `CLI review wait --target WT` (background, `--timeout 3300` on Claude Code)
-   and act on its `status`, then wait again:
+4. **Watch** (default; skipped with `--no-watch`): a loop that runs until the PR is merged or closed or
+   the developer says stop, a launched session included. `CLI review wait --target WT` (on Claude Code
+   in the background with `--timeout 3300`; on Codex and any host that does not wake you when a
+   background command ends, in the foreground with the default `--timeout 540`, called again right
+   after it returns) and act on its `status`, then wait again. Never end the turn while the loop runs:
+   on those hosts an ended turn is an ended watch. The only answers that end your turn are an
+   `ask_user` for the developer, and after it, their answer resumes the loop.
    - `new_commits` → step 1 again for a delta round (it re-reviews the new commits only and checks
      whether our earlier threads were addressed). Replies pending (`replies_pending`) come back on the
      next `wait`, judged on the new head.
@@ -209,7 +218,8 @@ In `RUN`: `pr-context.json` (with `copies`), `ticket/<KEY>.md`, `copy-diff/*.dif
 
 ## Done
 
-The review is posted (or the developer said stop). Leave a retro note first when the kit got in the way (`orchestrator.md`, `--stage review`). Show: PR URL, event, inline comment count, the
+The PR is merged or closed (the watch said so), or the developer said stop; a posted review alone is
+not the end, the watch goes on. Leave a retro note first when the kit got in the way (`orchestrator.md`, `--stage review`). Show: PR URL, event, inline comment count, the
 posted review URL, `RUN/review-draft.md`, and the absolute `media/before` / `media/after` paths
 when the device ran. The worktree stays while the PR is open.
 When the watch says the PR is over, run `CLI review finish --target MAIN --pr N` last: it removes the

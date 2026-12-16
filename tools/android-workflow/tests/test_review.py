@@ -1066,7 +1066,7 @@ class AutoPostTests(unittest.TestCase):
         (agent_dir / review.CI_FILE).write_text(json.dumps({"status": ci, "passed": 1, "failed": ["build"], "at": 1}))
         drafted = review.draft(worktree)
         return {"draft": read_json(agent_dir / review.DRAFT_FILE), "next": review.next_action(worktree),
-                "drafted": drafted}
+                "drafted": drafted, "worktree": worktree}
 
     def test_an_approval_with_every_check_done_is_posted(self) -> None:
         with Project({REPO: "package com.example\n\nclass ProfileRepository\n"}) as project:
@@ -1137,6 +1137,25 @@ class AutoPostTests(unittest.TestCase):
             out = self.drafted(project, secret, config={"post_mode": "full"})
         self.assertIn("possible security issue: the developer decides", out["draft"]["gaps"])
         self.assertEqual(out["next"]["next"], "ask_user")
+
+    def test_the_agents_own_correction_keeps_the_draft_posting_by_itself(self) -> None:
+        blocking = {"status": "changes_requested", "blocking": [
+            {"id": "B1", "file": REPO, "line": 3, "problem": "crashes on null", "fix": "guard"}]}
+        with Project({REPO: "package com.example\n\nclass ProfileRepository\n"}) as project:
+            out = self.drafted(project, blocking, config={"post_mode": "full"})
+            worktree = out["worktree"]
+            run = review.agent_dir_for(worktree)
+            edited = review.edit(worktree, body="One blocker, rechecked on the device.", by_agent=True)
+            self.assertEqual((edited["status"], edited["by"]), ("edited", "agent"))
+            self.assertNotIn("edited", read_json(run / review.DRAFT_FILE))
+            decisions = run / "review-decisions.jsonl"
+            logged = decisions.read_text(encoding="utf-8") if decisions.exists() else ""
+            self.assertNotIn('"edit":', logged)
+            self.assertEqual(review.next_action(worktree)["next"], "post")
+            with self.assertRaises(ValueError):
+                review.edit(worktree, event="APPROVE", by_agent=True)
+            review.edit(worktree, body="The developer's words.")
+            self.assertEqual(review.next_action(worktree)["next"], "ask_user")
 
     def test_post_mode_manual_asks_and_auto_post_false_still_means_manual(self) -> None:
         clean = {"status": "approved", "blocking": [], "acceptance": [{"id": "AC1", "status": "met"}]}
@@ -1822,8 +1841,11 @@ class StatusTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 review.resolve_pr({}, "org/app", "gone-branch")
 
-    def test_done_says_the_watch_ends_with_the_session(self) -> None:
+    def test_done_keeps_watching_until_the_pr_is_merged_or_closed(self) -> None:
         done = review._done({"main": "/app", "posted": []}, {"number": 7}, "posted")
+        self.assertTrue(done["then"].startswith("CLI review wait --target TARGET now"))
+        self.assertIn("until it says merged or closed", done["then"])
+        self.assertIn("Watching PR #7 until it is merged or closed", done["tell"])
         self.assertIn("/android-review 7", done["tell"])
         self.assertIn("CLI review status --target /app --pr 7", done["tell"])
 
