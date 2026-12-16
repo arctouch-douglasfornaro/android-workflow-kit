@@ -1491,6 +1491,7 @@ def _decide(target: Path, record: bool, no_device: bool) -> dict[str, Any]:
                                    f"resolve the {count} addressed thread(s) without asking",
                            command=f"CLI review post --target TARGET --draft-id {draft['id']}",
                            show=f"RUN/{DRAFT_MD}", draft_id=draft["id"], then="CLI review next --target TARGET")
+        _mark_asked(agent_dir, draft, record)
         return _answer("ask_user", "already approved and the new commits raise nothing new: only our addressed "
                                    "threads are left to resolve; nothing is resolved before the OK",
                        question=f"Already approved on {str(draft.get('approved_head'))[:7]}; the new commits raise "
@@ -1513,6 +1514,7 @@ def _decide(target: Path, record: bool, no_device: bool) -> dict[str, Any]:
                                "asking; print the draft, then post it",
                        command=f"CLI review post --target TARGET --draft-id {draft['id']}",
                        show=f"RUN/{DRAFT_MD}", draft_id=draft["id"], then="CLI review next --target TARGET")
+    _mark_asked(agent_dir, draft, record)
     return _answer("ask_user", "show the draft and wait for the developer's OK; nothing is posted before it"
                    + (": not checked: " + "; ".join(gaps) if gaps else ""),
                    question=f"Post this review? ({draft['event']}, {len(draft.get('comments') or [])} inline comment(s)"
@@ -1525,6 +1527,14 @@ def _decide(target: Path, record: bool, no_device: bool) -> dict[str, Any]:
                             "edit → CLI review edit --target TARGET [--drop C2] [--event COMMENT] "
                             "[--set C3 \"text\"] [--body \"…\"], then show it again",
                             "stop → post nothing"])
+
+
+def _mark_asked(agent_dir: Path, draft: dict[str, Any], record: bool) -> None:
+    """`next` asks the developer about this draft: from now on an edit without `--by agent` is theirs.
+    Not part of the draft id, so the id the developer sees stays the one an OK posts."""
+    if record and not draft.get("asked"):
+        draft["asked"] = True
+        _write(agent_dir / DRAFT_FILE, draft)
 
 
 def render_decision(target: Path, agent_dir: Path) -> dict[str, Any]:
@@ -2104,13 +2114,15 @@ def draft(target: Path, allow_quiet: bool = True) -> dict[str, Any]:
                      and inputs_changed(previous, agent_dir) else None)
     # The developer already edited a draft of this head: the redraft waits for their OK too.
     touched = bool(previous.get("head") == context["head"] and (previous.get("edited") or previous.get("touched")))
+    # A question about this head stays open across a redraft (an edit after it is still the developer's).
+    asked = bool(previous.get("head") == context["head"] and previous.get("asked"))
     quiet = quiet_round(agent_dir, context, state) if allow_quiet else None
     if quiet:
         # Already approved and nothing new: no review, only our addressed threads resolved after the OK.
         resolve = threads_to_resolve(context, _review_json(agent_dir))
         result = _save_draft(agent_dir, {
             "schema_version": 1, "pr": context["number"], "url": context.get("url"), "head": context["head"],
-            "event": None, "quiet": True, "approved_head": quiet.get("head"), "approved_url": quiet.get("url"),
+            "event": None, "quiet": True, **({"asked": True} if asked else {}), "approved_head": quiet.get("head"), "approved_url": quiet.get("url"),
             "reasons": [f"already approved on {str(quiet.get('head'))[:7]}; the new commits raise nothing new"],
             "body": "", "comments": [], "resolve": resolve, "overflow": 0,
             "max_inline_comments": config["max_inline_comments"], "inputs": draft_inputs(agent_dir)})
@@ -2279,6 +2291,7 @@ def draft(target: Path, allow_quiet: bool = True) -> dict[str, Any]:
                                      "headline": first, "counts": counts, "gaps": gaps,
                                      "acceptance": acceptance,
                                      **({"touched": True} if touched else {}),
+                                     **({"asked": True} if asked else {}),
                                      "comments": comments, "resolve": resolve, "overflow": len(overflow),
                                      "thread_replies": thread_replies,
                                      **({"footer": footer} if footer else {}),
@@ -2423,6 +2436,15 @@ def edit(target: Path, drop: list[str] | None = None, event: str | None = None,
     value = _read(agent_dir / DRAFT_FILE)
     if not value:
         raise ValueError("no draft yet: run `CLI review draft` first")
+    counted_as_agent = False
+    if not by_agent and not replay and not value.get("asked"):
+        # Nobody asked the developer about this draft, so they cannot have answered with an edit: it is the
+        # orchestrator's own. Counting it as theirs would stop a post_mode that posts by itself.
+        if event:
+            raise ValueError("no question about this draft is open, so this edit is not the developer's and "
+                             "the event is theirs to choose: fix the review and redraft (review.max_event caps "
+                             "the event for a repository)")
+        by_agent = counted_as_agent = True
     if by_agent and event:
         raise ValueError("--by agent never changes the event: ask the developer, or fix the review and redraft")
     if value.get("quiet") and (event or body is not None):
@@ -2476,6 +2498,8 @@ def edit(target: Path, drop: list[str] | None = None, event: str | None = None,
         value["agent_edits"] = int(value.get("agent_edits") or 0) + 1
         saved = _save_draft(agent_dir, value)
         return {"status": "edited", "draft_id": saved["id"], "event": saved["event"], "by": "agent",
+                **({"why_agent": "no question about this draft was open: counted as the agent's edit"}
+                   if counted_as_agent else {}),
                 "inline": len(saved["comments"]), "resolve": len(saved.get("resolve") or []),
                 "show": str(agent_dir / DRAFT_MD),
                 "next": "CLI review next --target TARGET: it says whether this draft posts by itself or waits"}

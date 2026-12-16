@@ -905,6 +905,13 @@ says to run it in the foreground on such hosts. A draft the orchestrator correct
 the developer's edit, so `post_mode: full` waited for an OK nobody had been asked for; `review edit --by agent`
 keeps the posting rules of an unedited draft, stays out of the usefulness record and cannot change the event.
 
+`--by agent` still depended on the orchestrator remembering the flag: a Codex session rewrote the body and
+event without it and `full` asked again. Who made an edit is now decided by the CLI: `next` marks a draft
+`asked` when it answers `ask_user` for it (kept over a redraft of the same head, outside the draft id), and
+only an edit after that counts as the developer's. Without an open question an edit is the agent's, and one
+that changes the event is refused, since the event is the developer's call (`review.max_event` caps it for a
+repository whose policy forbids an agent's APPROVE).
+
 ## The autopilot follows open PRs itself; agent tabs only do agent work
 
 A watch tab spent a model turn over its whole session on every `review wait` or `pr wait` (every 5 to 9

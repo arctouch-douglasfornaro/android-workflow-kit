@@ -75,6 +75,15 @@ def fake_pr(head: str, body: str = "Loads the profile once.\n\n- [x] Tests added
     return pr
 
 
+
+def ask_developer(worktree: Path) -> None:
+    """The developer was asked about the current draft (as `next` answering ask_user records), so an edit
+    without --by agent is theirs."""
+    run = review.agent_dir_for(worktree)
+    value = read_json(run / review.DRAFT_FILE)
+    value["asked"] = True
+    (run / review.DRAFT_FILE).write_text(json.dumps(value))
+
 class Project:
     def __init__(self, files: dict[str, str]) -> None:
         self.files = files
@@ -345,6 +354,7 @@ class FlowTests(unittest.TestCase):
             ask = review.next_action(worktree)
             self.assertEqual((ask["next"], ask["draft_id"]), ("ask_user", drafted["draft_id"]))
 
+            ask_developer(worktree)
             edited = review.edit(worktree, drop=["C2"], set_text=[["C3", "nit: shorter"]])
             self.assertNotEqual(edited["draft_id"], drafted["draft_id"])
             with mock.patch.object(review, "fetch_pr", return_value=fake_pr(project.head)), \
@@ -387,6 +397,7 @@ class FlowTests(unittest.TestCase):
             agent_dir = review.agent_dir_for(worktree)
             review.draft(worktree)
             ids = {c["finding"]: c["id"] for c in read_json(agent_dir / review.DRAFT_FILE)["comments"]}
+            ask_developer(worktree)
             edited = review.edit(worktree, drop=[ids["C1"]], set_text=[[ids["C2"], "nit: rename load()"]], body="Mine.")
             self.assertEqual(review.next_action(worktree)["next"], "ask_user")  # shown
             # The Reviewer adds a concern after the developer saw the draft.
@@ -517,6 +528,7 @@ class FlowTests(unittest.TestCase):
                 gh.return_value = subprocess.CompletedProcess([], 0, json.dumps({"id": 1, "html_url": "u"}), "")
                 review.post(worktree, drafted["draft_id"])
                 comment = json.loads(gh.call_args.kwargs["stdin"])["comments"][0]
+            ask_developer(worktree)
             edited = review.edit(worktree, set_text=[["C1", "nit: merge them"]])
             value = read_json(review.agent_dir_for(worktree) / review.DRAFT_FILE)
         self.assertEqual((comment["start_line"], comment["line"], comment["start_side"]), (4, 5, "RIGHT"))
@@ -653,6 +665,7 @@ class FlowTests(unittest.TestCase):
             value = read_json(agent_dir / review.DRAFT_FILE)
             self.assertEqual([(t["id"], t["thread"]) for t in value["resolve"]], [("T1", "T_a")])
             self.assertIn("Threads to resolve after posting (1)", (agent_dir / review.DRAFT_MD).read_text())
+            ask_developer(worktree)
             kept = review.edit(worktree, keep_open=["T1"])
             self.assertNotEqual(kept["draft_id"], drafted["draft_id"])  # the OK covers what gets resolved
             self.assertEqual(kept["resolve"], 0)
@@ -778,6 +791,7 @@ class QuietRoundTests(unittest.TestCase):
             context["our_threads"] = [{"id": "T_a", "path": REPO, "line": 3, "resolved": False}]
             (agent_dir / review.CONTEXT_FILE).write_text(json.dumps(context))
             review.draft(worktree)
+            ask_developer(worktree)
             edited = review.edit(worktree, event="APPROVE")
             value = read_json(agent_dir / review.DRAFT_FILE)
         self.assertEqual(edited["event"], "APPROVE")
@@ -803,9 +817,11 @@ class DraftEditTests(unittest.TestCase):
             drafted = review.draft(worktree)
             self.assertEqual(drafted["event"], "COMMENT")
             self.assertTrue(read_json(agent_dir / review.DRAFT_FILE)["body"].startswith("A few points to look at."))
+            ask_developer(worktree)
             review.edit(worktree, event="APPROVE", set_text=[["C1", "shorter"]])
             value = read_json(agent_dir / review.DRAFT_FILE)
             self.assertTrue(value["body"].startswith("Looks good to me. 1 point(s) worth a look below"))
+            ask_developer(worktree)
             review.edit(worktree, body="Approving, thanks!")
             edits = [json.loads(line)["edit"] for line in (agent_dir / "review-decisions.jsonl").read_text().splitlines()
                      if "edit" in json.loads(line)]
@@ -1036,6 +1052,7 @@ class DeviceTests(unittest.TestCase):
             self.assertEqual(review.next_action(worktree)["next"], "post")  # every check done
             (agent_dir / review.CI_FILE).write_text(json.dumps({"status": "passed", "passed": 1, "at": 2}))
             self.assertEqual(review.next_action(worktree)["next"], "post")
+            ask_developer(worktree)
             review.edit(worktree, body="Edited.")  # the developer is in the loop: asked again
             self.assertEqual(review.next_action(worktree)["next"], "ask_user")
             (agent_dir / "device-report.md").write_text("# Status\n\nPASS\n")
@@ -1154,8 +1171,30 @@ class AutoPostTests(unittest.TestCase):
             self.assertEqual(review.next_action(worktree)["next"], "post")
             with self.assertRaises(ValueError):
                 review.edit(worktree, event="APPROVE", by_agent=True)
-            review.edit(worktree, body="The developer's words.")
+            # Nobody asked the developer, so an edit without --by agent is still the agent's own.
+            unasked = review.edit(worktree, body="Reworded by the orchestrator.")
+            self.assertEqual((unasked["by"], review.next_action(worktree)["next"]), ("agent", "post"))
+            self.assertNotIn("edited", read_json(run / review.DRAFT_FILE))
+            with self.assertRaisesRegex(ValueError, "no question about this draft is open"):
+                review.edit(worktree, event="COMMENT")
+
+    def test_an_edit_is_the_developers_only_after_next_asked_about_the_draft(self) -> None:
+        blocking = {"status": "changes_requested", "blocking": [
+            {"id": "B1", "file": REPO, "line": 3, "problem": "crashes on null", "fix": "guard"}]}
+        with Project({REPO: "package com.example\n\nclass ProfileRepository\n"}) as project:
+            out = self.drafted(project, blocking)  # default mode: a REQUEST_CHANGES asks
+            worktree = out["worktree"]
+            run = review.agent_dir_for(worktree)
+            self.assertEqual(out["next"]["next"], "ask_user")
+            asked = read_json(run / review.DRAFT_FILE)
+            self.assertTrue(asked["asked"])
+            self.assertEqual(asked["id"], out["next"]["draft_id"])  # the id the developer saw is kept
+            edited = review.edit(worktree, event="COMMENT", body="The developer's words.")
+            self.assertNotEqual(edited.get("by"), "agent")
+            self.assertTrue(read_json(run / review.DRAFT_FILE)["edited"])
             self.assertEqual(review.next_action(worktree)["next"], "ask_user")
+            review.draft(worktree)  # a redraft of the same head keeps the question open
+            self.assertTrue(read_json(run / review.DRAFT_FILE)["asked"])
 
     def test_post_mode_manual_asks_and_auto_post_false_still_means_manual(self) -> None:
         clean = {"status": "approved", "blocking": [], "acceptance": [{"id": "AC1", "status": "met"}]}
