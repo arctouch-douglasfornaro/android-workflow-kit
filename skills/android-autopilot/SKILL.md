@@ -45,7 +45,9 @@ back when it is done. This session starts it, reports, and ends.
 
 `CLI autopilot status --target MAIN`, then at most eight lines: running or not (and the agent), tickets
 in progress (`in_progress`, with `status`), what waits for the developer (`waiting_for_you`: name the
-tab, `work <ID>`), reviews running, PR watch tabs, the next tickets (`next_work.tickets`; an `error`
+tab, `work <ID>`), reviews running, the PRs being followed (`following`: number, ours or reviewed, and
+`action`, where `wait` means nothing to do yet; the supervisor follows them without a tab, so an empty
+`watch_tabs` never means no PR is watched) and any PR watch tabs, the next tickets (`next_work.tickets`; an `error`
 there in one line), and `errors` or `tickets_paused` when present. The log is `log`.
 
 ### pause / resume / stop

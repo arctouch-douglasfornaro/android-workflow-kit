@@ -395,6 +395,17 @@ class StartStopTest(AppTest):
         self.assertFalse(result["running"])
         self.assertEqual(result["limits"]["max_in_progress"], 3)
 
+    def test_status_lists_the_prs_the_supervisor_follows_without_a_tab(self) -> None:
+        autopilot.update_state(self.main, last_pass={"at": 1.0, "watches": {
+            "own": {"7": {"action": "wait"}, "8": {"action": "ready", "tell": "PR #8 is ready to merge"}},
+            "reviews": {"9": {"action": "replies", "launch": "launched"}}}})
+        result = autopilot.status(self.main)
+        self.assertEqual(result["watch_tabs"], [])
+        self.assertEqual(result["following"], [
+            {"pr": 7, "side": "own", "action": "wait"},
+            {"pr": 8, "side": "own", "action": "ready", "tell": "PR #8 is ready to merge"},
+            {"pr": 9, "side": "reviews", "action": "replies", "launch": "launched"}])
+
 
 class PassTest(AppTest):
     def test_a_source_that_fails_never_stops_the_others_and_paused_launches_nothing(self) -> None:

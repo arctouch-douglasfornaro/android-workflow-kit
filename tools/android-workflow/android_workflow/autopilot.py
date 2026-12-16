@@ -774,13 +774,19 @@ def status(target: Path) -> dict[str, Any]:
             watches.append(int(number))
     answer = _read(cache_dir(main) / NEXT_WORK_FILE)
     last = state.get("last_pass") or {}
+    # `follow: supervisor` follows open PRs without a tab: what the last pass decided for each one.
+    followed = last.get("watches") if isinstance(last.get("watches"), dict) else {}
+    following = [{"pr": int(number), "side": side, **{key: item[key] for key in ("action", "launch", "why", "tell")
+                                                       if item.get(key)}}
+                 for side in ("own", "reviews") for number, item in sorted((followed.get(side) or {}).items())
+                 if str(number).isdigit() and isinstance(item, dict)]
     pid = supervisor_pid(main)
     return {
         "running": bool(pid), "pid": pid, "agent": state.get("agent"),
         "paused": bool(state.get("paused")), "tickets_paused": (state.get("tickets_paused") or {}).get("why"),
         "limits": {key: config[key] for key in ("max_in_progress", "max_reviews", "max_new_per_day")},
         "in_progress": building, "waiting_for_you": waiting,
-        "reviewing": [r for r in reviews if not r["watching"]], "watch_tabs": watches,
+        "reviewing": [r for r in reviews if not r["watching"]], "watch_tabs": watches, "following": following,
         "next_work": {"tickets": [i.get("key") for i in answer.get("tickets") or [] if isinstance(i, dict)],
                       "at": answer.get("at"), "error": answer.get("error"), "sources": answer.get("sources")},
         "launched_today": launched_today(main),
