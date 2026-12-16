@@ -191,6 +191,7 @@ Every key of `.ai/android-workflow.json` (all may be left out; Setup writes the 
 | `review.inbox.max_parallel` | `5` | `review inbox`: sessions still reviewing at once; a session that only watches its PR does not count |
 | `review.inbox.terminal` | `auto` (iTerm when it runs there, else Terminal.app) | `review launch`, `pr launch`: `terminal`, `iterm`, or `command`; a worktree with no config of its own uses the main checkout's |
 | `review.inbox.command` | none | `review launch`, `pr launch`: with `terminal: command`, a shell command with `{script}` that opens a tab running it |
+| `review.inbox.board_tasks` | `true` | `review inbox`, `review launch`, `pr inbox`, `pr launch`: `false` disables task board entries for these listeners and their PR sessions. A `false` in the main checkout also applies to its worktrees. |
 | `review.inbox.agent` | unset (the agent running the command, else `claude`) | `review launch`, `pr launch`, `work launch`: `claude` or `codex`; `--agent` and a launched tab's ANDROID_WORKFLOW_HOST win |
 | `review.inbox.agent_command` | `claude -n {name} {prompt}` | `review launch`, `pr launch`, `work launch`: the agent session started in the tab (`{name}`, `{prompt}`, `{pr}`, `{target}`). A string that starts with the other agent (`claude …` while the tab runs Codex) is ignored for that agent; `{"claude": "…", "codex": "…"}` sets one per agent |
 

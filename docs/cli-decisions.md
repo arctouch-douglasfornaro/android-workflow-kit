@@ -936,3 +936,10 @@ what the records hold, so a report can leave the machine without a name in it. T
 inline SVG and no script or CDN, so it opens from disk and can be attached as is. Stage times are the
 stages' wall clock (a stage the host slept through still counts it); only the end-to-end time removes
 `host_slept_seconds`, because the record does not say which stage the sleep fell in.
+
+## PR listeners can run without a task board
+
+Terminal One can create a task from the PR number in a launched session's name. A project with
+`review.inbox.board_tasks: false` uses plain names for review and watch tabs and tells both the
+listeners and their agents to leave the board alone. The main checkout's opt-out also applies to
+worktrees that carry their own copy of the settings.

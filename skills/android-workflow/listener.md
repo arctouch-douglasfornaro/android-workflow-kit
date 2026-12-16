@@ -16,7 +16,7 @@ on that branch, its worktree, or a new `wt-<branch>` worktree the CLI creates), 
    its `status`, then wait again:
    - `new`: run every `commands` entry (`CLI pr launch --target TARGET --pr N`) and relay its `tell` line;
      `failed` or an error → relay it with the script path the developer can run. With a task board
-     on the host, one task per PR ("Watch PR #N: <title>").
+     on the host and `board_tasks: true` in the inbox response, create one task per PR ("Watch PR #N: <title>").
    - `skipped`: one line per PR with its `why` (a fork; a draft when `watch.inbox.drafts` is false).
    - `idle` / `timed_out` / `offline`: wait again silently.
    Never `--once` again in the loop: a tab the developer closed stays closed until they start the

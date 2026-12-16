@@ -46,6 +46,7 @@ DEFAULT_INBOX = {
     "max_parallel": 5,               # sessions still reviewing (a session that only watches does not count)
     "terminal": "auto",              # auto | terminal | iterm | command
     "command": None,                 # terminal "command": a shell command with {script}, e.g. "open -a MyTerm {script}"
+    "board_tasks": True,              # false: use PR-free session names and tell agents to leave the board alone
     "agent": None,                   # claude | codex: the agent the tab runs; unset: the agent running this command
     "agent_command": None,           # overrides the agent's command, e.g. "claude -n {name} {prompt}"; a string
                                      # naming another known agent is ignored, a {"claude": …, "codex": …} map is per agent
@@ -155,16 +156,28 @@ def _write(path: Path, value: dict[str, Any]) -> None:
     tmp.replace(path)
 
 
-def inbox_config(target: Path, agent: str | None = None) -> dict[str, Any]:
-    """`review.inbox` of TARGET, or of its main checkout when TARGET has no config: a PR's worktree is
-    created bare (the config is local-only), and its watch tab must open where the developer set it.
-    `agent` (claude | codex) wins over every other source of the agent (`resolve_agent`)."""
+def _inbox_overrides(path: Path) -> dict[str, Any]:
+    review = _read(path).get("review")
+    overrides = review.get("inbox") if isinstance(review, dict) else None
+    return overrides if isinstance(overrides, dict) else {}
+
+
+def inbox_settings(target: Path) -> dict[str, Any]:
+    """Read the checkout's inbox settings and honor the main checkout's board opt-out."""
     path = target / ".ai" / "android-workflow.json"
+    main_path = script_home(target) / ".ai" / "android-workflow.json"
     if not path.is_file():
-        path = script_home(target) / ".ai" / "android-workflow.json"
-    review = _read(path).get("review") or {}
-    overrides = review.get("inbox") if isinstance(review.get("inbox"), dict) else {}
+        path = main_path
+    overrides = _inbox_overrides(path)
     config = {**DEFAULT_INBOX, **{key: value for key, value in overrides.items() if key in DEFAULT_INBOX}}
+    if path != main_path and _inbox_overrides(main_path).get("board_tasks") is False:
+        config["board_tasks"] = False
+    return config
+
+
+def inbox_config(target: Path, agent: str | None = None) -> dict[str, Any]:
+    """Resolve the inbox settings, with an explicit `agent` taking precedence over other sources."""
+    config = inbox_settings(target)
     try:
         config["max_parallel"] = max(1, int(config["max_parallel"]))
     except (TypeError, ValueError):
@@ -360,6 +373,7 @@ def inbox(target: Path, wait: bool = False, timeout: float = 540, interval: floa
     target = target.resolve()
     _, repo = _remote(target)
     config = inbox_config(target)
+    board_tasks = config["board_tasks"] is not False
     resolved: dict[str, dict[str, str]] = {}
 
     def step() -> tuple[bool, dict[str, Any], str]:
@@ -375,7 +389,8 @@ def inbox(target: Path, wait: bool = False, timeout: float = 540, interval: floa
         _, result, _ = step()
         timed_out = False
     if result.get("status") == "offline":
-        return {"status": "offline", "repo": repo, "error": (result.get("waiting_for") or [""])[0],
+        return {"status": "offline", "repo": repo, "board_tasks": board_tasks,
+                "error": (result.get("waiting_for") or [""])[0],
                 "next": "GitHub is unreachable (network, not a login problem): CLI review inbox --wait again"}
     commands = [f"CLI review launch --target {target} --pr {item['pr']}" for item in result["launch"]]
     status = "new" if result["launch"] else "skipped" if result["skipped"] else "timed_out" if timed_out else "idle"
@@ -386,7 +401,7 @@ def inbox(target: Path, wait: bool = False, timeout: float = 540, interval: floa
                "then CLI review inbox --wait again")
     else:
         nxt = "CLI review inbox --wait again"
-    return {"status": status, "repo": repo, **result, "commands": commands, "next": nxt}
+    return {"status": status, "repo": repo, "board_tasks": board_tasks, **result, "commands": commands, "next": nxt}
 
 
 # --- launching one session -----------------------------------------------------------------------
@@ -397,11 +412,17 @@ def _shell() -> str:
     return shell if shell and Path(shell).is_file() else "/bin/zsh" if Path("/bin/zsh").is_file() else "/bin/bash"
 
 
-def agent_command(target: Path, number: int, config: dict[str, Any], name: str | None = None,
-                  prompt: str | None = None) -> str:
+def pr_session_name(kind: str, number: int | str, config: dict[str, Any]) -> str:
+    return kind if config.get("board_tasks") is False else f"{kind} PR-{number}"
+
+
+def agent_command(target: Path, number: int | str, config: dict[str, Any], name: str | None = None,
+                  prompt: str | None = None, *, kind: str = "PR") -> str:
     template = command_template(config)
-    name = name or f"review PR-{number}"
+    name = name or pr_session_name("review", number, config)
     prompt = prompt or agent_prompt(config, "review", pr=number, target=target)
+    if kind in {"PR", "WATCH"} and config.get("board_tasks") is False:
+        prompt += " Use an ordinary session. Do not create or update Terminal One board tasks for this project."
     if config.get("agent") == "codex" and "{name}" not in template:
         # Codex has no name flag and titles its session from the first words of the prompt: they carry the
         # name, so its tab reads "workflow ABC-1: …" as Claude's `-n` does.
@@ -448,7 +469,7 @@ def write_script(target: Path, number: int | str, config: dict[str, Any], kind: 
             *_env_lines(target),
             *_host_lines(config),
             f"echo $$ > {shlex.quote(str(pid_file(target, number, kind)))}",
-            f"exec {agent_command(target, number, config, name, prompt)}",
+            f"exec {agent_command(target, number, config, name, prompt, kind=kind)}",
             "",
         ]),
         encoding="utf-8",
@@ -524,7 +545,7 @@ def launch(target: Path, pr_ref: str, dry_run: bool = False, agent: str | None =
     _write(path, state)
     return {"status": "launched", "pr": number, "agent": config["agent"], "terminal": terminal_kind(config),
             "script": str(script),
-            "tell": f"PR #{number}: review started in a new tab (session \"review PR-{number}\"); "
+            "tell": f"PR #{number}: review started in a new tab (session \"{pr_session_name('review', number, config)}\"); "
                     "it stops at the draft for your OK"}
 
 
@@ -558,7 +579,8 @@ def open_watch(target: Path, number: int, ticket: str, title: str | None = None,
         prompt = agent_prompt(config, "watch_new", ticket=ticket, pr=number, title=f'"{clean}"')
     else:
         prompt = agent_prompt(config, "watch", ticket=ticket, pr=number)
-    script = write_script(target, number, config, kind="WATCH", name=f"watch PR-{number}", prompt=prompt)
+    name = pr_session_name("watch", number, config)
+    script = write_script(target, number, config, kind="WATCH", name=name, prompt=prompt)
     command = open_command(script, config)
     if dry_run:
         return {"status": "dry_run", "pr": number, "agent": config["agent"], "script": str(script), "command": command,
@@ -569,7 +591,7 @@ def open_watch(target: Path, number: int, ticket: str, title: str | None = None,
                 "error": (opened.stderr or opened.stdout).strip()[-400:],
                 "next": f"tell the developer; they can run {_shell()} -l {script} in a terminal"}
     return {"status": "launched", "pr": number, "agent": config["agent"], "script": str(script),
-            "tell": f"PR #{number}: the PR Watcher keeps running in its own tab (session \"watch PR-{number}\")"}
+            "tell": f"PR #{number}: the PR Watcher keeps running in its own tab (session \"{name}\")"}
 
 
 def inbox_once(target: Path) -> dict[str, Any]:

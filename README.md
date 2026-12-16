@@ -354,7 +354,8 @@ task per PR to it.
 - The listener stops when you close its session or say stop. Tabs it launched keep running.
 
 The `review.inbox.*` keys in `.ai/android-workflow.json` change what counts and how tabs open
-(`terminal`, `iterm`, or your own `command`); see the
+(`terminal`, `iterm`, or your own `command`). Set `review.inbox.board_tasks` to `false` in the main
+checkout to open review and PR Watcher sessions without task board entries. See the
 [CLI reference](tools/android-workflow/README.md).
 
 ### Were my comments addressed?

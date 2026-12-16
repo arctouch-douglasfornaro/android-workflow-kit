@@ -209,11 +209,13 @@ def scan(main: Path, prs: dict[int, dict[str, Any]], settings: dict[str, Any], f
 
 def inbox(main: Path, wait: bool = False, timeout: float = 540, interval: float = 60,
           first: bool = False) -> dict[str, Any]:
+    from android_workflow.review_inbox import inbox_settings
     from android_workflow.watch import _remote, github_env, poll
 
     main = main.resolve()
     _, repo = _remote(main)
     settings = config(main)
+    board_tasks = inbox_settings(main)["board_tasks"] is not False
     resolved: dict[str, dict[str, str]] = {}
 
     def step() -> tuple[bool, dict[str, Any], str]:
@@ -228,14 +230,15 @@ def inbox(main: Path, wait: bool = False, timeout: float = 540, interval: float 
         _, result, _ = step()
         timed_out = False
     if result.get("status") == "offline":
-        return {"status": "offline", "repo": repo, "error": (result.get("waiting_for") or [""])[0],
+        return {"status": "offline", "repo": repo, "board_tasks": board_tasks,
+                "error": (result.get("waiting_for") or [""])[0],
                 "next": "GitHub is unreachable (network, not a login problem): CLI pr inbox --wait again"}
     commands = [f"CLI pr launch --target {main} --pr {item['pr']}" for item in result["launch"]]
     status = "new" if commands else "skipped" if result["skipped"] else "timed_out" if timed_out else "idle"
     nxt = ("run each launch command, tell the developer one line per PR, then CLI pr inbox --wait again" if commands
            else "tell the developer which PRs are not watched and why, then CLI pr inbox --wait again"
            if result["skipped"] else "CLI pr inbox --wait again")
-    return {"status": status, "repo": repo, **result, "commands": commands, "next": nxt}
+    return {"status": status, "repo": repo, "board_tasks": board_tasks, **result, "commands": commands, "next": nxt}
 
 
 def launch(main: Path, number: int, dry_run: bool = False, agent: str | None = None,
@@ -300,7 +303,8 @@ def inbox_once(main: Path) -> dict[str, Any]:
              for entry in launched]
     lines += [f"PR #{item['pr']}: already watched ({item['why']})" for item in found.get("running") or []]
     lines += [f"PR #{item['pr']} not watched: {item['why']}" for item in found.get("skipped") or []]
-    return {"status": found.get("status"), "repo": found.get("repo"), "launched": launched,
+    return {"status": found.get("status"), "repo": found.get("repo"), "board_tasks": found.get("board_tasks", True),
+            "launched": launched,
             "running": found.get("running"), "skipped": found.get("skipped"),
             "summary": lines or ["you have no open PR in this repository right now"],
             "next": f"tell the developer the `summary` lines, then keep listening: CLI pr inbox --target {main} "

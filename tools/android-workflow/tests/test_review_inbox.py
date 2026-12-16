@@ -105,6 +105,17 @@ class InboxTest(unittest.TestCase):
         self.assertEqual([r for r, _ in inbox.queries("o/r", team)], ["review_requested", "team_review_requested"])
         self.assertTrue(all("repo:o/r" in q and "-author:@me" in q for _, q in inbox.queries("o/r", team)))
 
+    def test_the_review_listener_reports_the_board_opt_out(self) -> None:
+        config = self.target / ".ai" / "android-workflow.json"
+        config.parent.mkdir()
+        config.write_text(json.dumps({"review": {"inbox": {"board_tasks": False}}}))
+        with (mock.patch("android_workflow.watch._remote", return_value=("github.com", "o/r")),
+              mock.patch("android_workflow.watch.github_env", return_value={}),
+              mock.patch.object(inbox, "search", return_value={1: pr(1)})):
+            result = inbox.inbox(self.target)
+        self.assertEqual(result["status"], "new")
+        self.assertIs(result["board_tasks"], False)
+
 
 class LaunchTest(unittest.TestCase):
     def setUp(self) -> None:
@@ -115,8 +126,27 @@ class LaunchTest(unittest.TestCase):
     def tearDown(self) -> None:
         self.tmp.cleanup()
 
+    def test_project_board_opt_out_applies_to_reviews_and_worktree_watchers(self) -> None:
+        main = self.target
+        worktree = main.parent / "worktree"
+        for checkout in (main, worktree):
+            config_dir = checkout / ".ai"
+            config_dir.mkdir(parents=True)
+            (config_dir / "android-workflow.json").write_text(json.dumps({
+                "review": {"inbox": {"board_tasks": checkout == worktree, "command": "true {script}"}},
+            }))
+        with mock.patch.object(inbox, "script_home", return_value=main):
+            review = inbox.launch(main, "42", dry_run=True, agent="codex")
+            watch = inbox.open_watch(worktree, 42, "ABC-1", dry_run=True, agent="claude")
+        review_script = Path(review["script"]).read_text()
+        watch_script = Path(watch["script"]).read_text()
+        self.assertIn("exec codex 'review: Use the android-review skill: /android-review 42", review_script)
+        self.assertIn("exec claude -n watch '/android-workflow ABC-1 --watch --pr 42", watch_script)
+        for script in (review_script, watch_script):
+            self.assertIn("Do not create or update Terminal One board tasks", script)
+
     def test_the_script_records_its_pid_and_execs_the_review(self) -> None:
-        script = inbox.write_script(self.target, 42, inbox.inbox_config(self.target))
+        script = inbox.write_script(self.target, 42, inbox.inbox_config(self.target, "claude"))
         text = script.read_text()
         self.assertIn(f"cd {shlex.quote(str(self.target))}", text)
         self.assertIn("PR-42.pid", text)
@@ -181,7 +211,7 @@ class AgentAndFinishTest(unittest.TestCase):
 
     def test_an_explicit_agent_command_still_wins(self) -> None:
         self.configure(agent_command="my-agent {prompt}")
-        text = inbox.write_script(self.target, 5, inbox.inbox_config(self.target)).read_text()
+        text = inbox.write_script(self.target, 5, inbox.inbox_config(self.target, "claude")).read_text()
         self.assertIn("exec my-agent '/android-review 5 --target", text)
 
     def test_an_unknown_agent_is_refused(self) -> None:

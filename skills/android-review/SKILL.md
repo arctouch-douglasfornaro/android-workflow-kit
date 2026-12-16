@@ -177,8 +177,9 @@ nothing before the developer's OK in that tab. Say which applies in the first ch
 2. Loop: `CLI review inbox --target MAIN --wait` (background, `--timeout 3300` on Claude Code) and act
    on its `status`, then wait again:
    - `new`: run every `commands` entry (`CLI review launch --target MAIN --pr N`) and tell the developer
-     its `tell` line, one per PR. If the host has a task board, create one task per PR
-     ("Review PR #N: <title>"). `failed` → relay `error` and the script path the developer can run.
+     its `tell` line, one per PR. If the host has a task board and the inbox reports `board_tasks: true`,
+     create one task per PR ("Review PR #N: <title>"). `failed` → relay `error` and the script path the
+     developer can run.
    - `skipped`: one line per PR with its `why` (draft, fork, bot, untrusted author). Never launch it;
      the developer starts it with `/android-review N` if they want.
    - `queued` entries wait for a free slot (`review.inbox.max_parallel`, 5 by default); say so once.
@@ -187,8 +188,8 @@ nothing before the developer's OK in that tab. Say which applies in the first ch
    Every listener is this loop, a scheduled or unattended run included (its prompt says so, e.g.
    a scheduled "Android review inbox"), and so is every later `/android-review` in the same
    session: a pass that finds nothing never ends the listener, so a PR that asks for the developer's
-   review later is still picked up. Never `--once`. On a board, keep one listener task in progress
-   while listening (never one task per poll).
+   review later is still picked up. Never `--once`. With a board and `board_tasks: true`, keep one
+   listener task in progress while listening (never one task per poll).
 3. The listener ends only with this session or when the developer says stop. A launched session keeps
    running on its own; a re-request after our review launches a new session only when the old one has
    ended (a live session follows its PR with `review wait`).

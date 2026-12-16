@@ -64,6 +64,21 @@ class ScanTest(unittest.TestCase):
         self.launched(1)
         self.assertEqual(self.scan(pr(1))["launch"], [])
 
+    def test_the_watch_listener_reports_the_board_opt_out_on_both_passes(self) -> None:
+        config = self.main / ".ai" / "android-workflow.json"
+        config.parent.mkdir()
+        config.write_text(json.dumps({"review": {"inbox": {"board_tasks": False}}}))
+        with (mock.patch("android_workflow.watch._remote", return_value=("github.com", "o/r")),
+              mock.patch("android_workflow.watch.github_env", return_value={}),
+              mock.patch.object(pr_inbox, "search", return_value={1: pr(1)}),
+              mock.patch.object(pr_inbox, "launch", return_value={"status": "launched"})):
+            first = pr_inbox.inbox_once(self.main)
+            later = pr_inbox.inbox(self.main)
+        self.assertEqual(first["launched"][0]["status"], "launched")
+        self.assertEqual(later["status"], "new")
+        self.assertIs(first["board_tasks"], False)
+        self.assertIs(later["board_tasks"], False)
+
     def test_the_first_pass_relaunches_a_pr_whose_watch_ended(self) -> None:
         self.scan(pr(1))
         self.launched(1)
@@ -178,12 +193,12 @@ class OpenWatchTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_a_pr_with_no_run_gets_its_title_in_the_prompt(self) -> None:
-        found = review_inbox.open_watch(self.target, 4, "ABC-4", title='Fix "the" crash', dry_run=True)
+        found = review_inbox.open_watch(self.target, 4, "ABC-4", title='Fix "the" crash', dry_run=True, agent="claude")
         self.assertEqual(found["prompt"], "/android-workflow ABC-4 \"Fix 'the' crash\" --watch --pr 4")
         script = Path(found["script"]).read_text()
         self.assertIn("WATCH-4.pid", script)
         self.assertIn(shlex.quote(found["prompt"]), script)
-        plain = review_inbox.open_watch(self.target, 4, "ABC-4", dry_run=True)
+        plain = review_inbox.open_watch(self.target, 4, "ABC-4", dry_run=True, agent="claude")
         self.assertEqual(plain["prompt"], "/android-workflow ABC-4 --watch --pr 4")
 
     def test_a_worktree_watch_script_lives_in_the_main_checkout(self) -> None:
