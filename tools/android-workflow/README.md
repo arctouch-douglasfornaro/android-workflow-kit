@@ -100,7 +100,7 @@ sets their default for every app, a project's `.ai/android-workflow.json` wins o
 
 | Key | careful | balanced (default) | autonomous | What it decides |
 |---|---|---|---|---|
-| `questions` | ask | ask | default | A Planner question that names its default (`(default: Star)`): ask, or take it; the PR lists what was assumed. A question with no default always asks |
+| `questions` | ask | ask | default | A Planner question that names its default (`(default: Star)`): ask, or take it; the PR lists what was assumed. With `default`, `update-spec --question` refuses a question that names none, so an autonomous run never stops on one |
 | `partial_device` | ask | auto | auto | A PARTIAL device check: ask, or decide by code (every AC proved: PR ready with what the device did not verify; an AC nothing proved: draft) |
 | `critical` | ask | ask | draft | The same on a critical change (risk high, payments, sign-in, `critical_words`): ask, or a draft PR naming what is open |
 | `infra` | ask | ask | draft | The gate cannot run (Gradle failed twice, disk full) or no device boots: ask, or a draft PR saying so |

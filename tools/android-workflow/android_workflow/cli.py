@@ -3081,6 +3081,7 @@ def update_spec(target: Path, args: argparse.Namespace) -> dict[str, Any]:
     spec["planner_updated"] = True  # a later `start` of this ticket keeps these decisions
     asked = [item.strip() for item in (getattr(args, "question", None) or "").split("|") if item.strip()]
     if asked:
+        require_question_defaults(target, asked)
         known = spec.setdefault("business_questions", [])
         known.extend(normalize_question(text, len(known) + index) for index, text in enumerate(asked, 1))
         spec["replan"] = True  # the plan waits on the answers: the Planner runs again once they are in
@@ -3092,6 +3093,22 @@ def update_spec(target: Path, args: argparse.Namespace) -> dict[str, Any]:
     if asked:
         pause_for_planner(target, spec)
     return {**spec, "evidence_warnings": evidence_warnings} if evidence_warnings else spec
+
+
+def require_question_defaults(target: Path, asked: list[str]) -> None:
+    """`autonomy.questions = default`: a Planner question with no `(default: …)` would stop an autonomous
+    run until the developer came back (a past run waited hours on one), so it is refused and the Planner
+    names the default it would take."""
+    from android_workflow import autonomy
+
+    if autonomy.get(target, "questions") != "default":
+        return
+    missing = [text for text in asked if not autonomy.take_default(text)]
+    if missing:
+        raise ValueError(
+            "autonomy questions=default: every question ends with the default you would take, as "
+            "`<question> (default: <answer>)`, and the run takes it without stopping; missing in: "
+            + " | ".join(missing))
 
 
 def pause_for_planner(target: Path, spec: dict[str, Any]) -> None:

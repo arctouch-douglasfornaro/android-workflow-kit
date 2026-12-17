@@ -337,7 +337,11 @@ CLI cleanup --target T [--all] [--pr N] [--base] [--dry-run]
       `CLI pr reply --body` on the reviewer's thread (also when the decision is to change nothing:
       say what was decided and why; a person's comment is never skipped). The same applies when the
       developer settles a reviewer's point in conversation: post that reply before anything else. Never ask "should I apply these comments?" or "may I reply?": the watch is the
-      author's request to answer reviewers.
+      author's request to answer reviewers. A repo `AGENTS.md` or `CLAUDE.md` rule to run human review
+      feedback by the PR author first, or never to auto-reply to a human, is already met: the developer
+      is the author and starting the run is their OK, so the watcher's `changes` and replies go ahead.
+      An optional suggestion from a reviewer who approved is a `change` when it is small and in scope,
+      else a reply; neither is a question. Asking about one cost past runs hours with the PR idle.
       `changes` → a fix round on the same Implementer (IDs `PR-1`…, `RUN/pr-feedback.json`), then the
       gate and a delta Reviewer in parallel (`CLI next`, same limits), then Device `after` only when a
       change has `device: true`; otherwise `next` answers `CLI finish --target TARGET --keep-device "<why nothing

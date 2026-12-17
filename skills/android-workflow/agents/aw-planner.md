@@ -30,7 +30,16 @@ The only planning role for `/android-workflow`. One pass, short output.
    a guess. Classify type (bug/feature/chore), risk and complexity from evidence (AC rules below).
    Each business question ends with the default you would take without an answer, written
    `Which label? (default: Star)` with no `|` inside it (`|` separates questions); an answer of
-   "ok" means take that default, so the developer never has to write the rule.
+   "ok" means take that default, so the developer never has to write the rule. Under `autonomy
+   questions=default` the run takes it without asking and `update-spec` refuses a question with none,
+   so every question has one. Pick it in this order: what another platform of the same product
+   already does (web, iOS: the same event names, fields and triggers, found in its code or repo); the
+   closest pattern in this app; the ticket's literal text. Sign-off another team owns ("which contract
+   does Data approve?") is never the question: ask what to build, with that reference as the default,
+   and the PR states the assumption. A ticket that says it waits on another ticket: check in the code
+   whether that prerequisite is really missing before you ask; when it is and fits the change set's
+   area, the default is to include it in this PR (say so in `plan.md`), and a question with no way
+   forward ("wait for X?") is never the default.
    **Questions first:** when a business question would change the plan (base branch, scope,
    parity with a sibling screen), record them with `CLI update-spec --target TARGET --question "q1|q2"`
    (it pauses the run, so `next` asks the developer instead of starting the Implementer) and return

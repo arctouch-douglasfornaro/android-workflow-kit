@@ -47,7 +47,8 @@ then decide one of:
   from `ticket-spec.json`, `plan.md` or the design. Never claim something you have not checked. Post it
   now: `CLI pr reply --target TARGET --item <id> --body "<answer>"`.
 - **ask_user**: only for one of these `reason`s, never because you are unsure which of two code shapes
-  is nicer:
+  is nicer, a suggestion is optional, or it trades against an optional check such as coverage (decide:
+  a **change**, or an **answer** with the evidence):
   - `product`: a product, copy or UX behaviour that the ticket, its AC and the design all leave open,
     or a reviewer proposing a different product behaviour than the AC define (that is a product call,
     the AC are cited in your recommendation);

@@ -783,20 +783,32 @@ class RunTests(unittest.TestCase):
         self.assertIn("--draft", answer["command"])
         self.assertIn("no device became ready", answer["command"])
 
-    def test_questions_default_takes_the_named_default_and_asks_the_rest(self) -> None:
+    def test_questions_default_takes_every_named_default_and_refuses_a_question_without_one(self) -> None:
         self.start("--risk", "medium", title="Make the profile title bigger")
         self.autonomy(questions="default")
         self.assertEqual(self.next()["agent"], "aw-planner")
+        errors = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(errors):
+            code = main(["update-spec", "--target", str(self.target), "--acceptance", "a", "--surfaces", "domain",
+                         "--question", "Which label? (default: Star)|Which set?"])
+        self.assertNotEqual(code, 0)
+        self.assertIn("missing in: Which set?", errors.getvalue())
+        self.assertNotEqual(read_json(self.rundir / "run-state.json").get("status"), "paused")
         cli("update-spec", "--target", self.target, "--acceptance", "a", "--surfaces", "domain",
-            "--question", "Which label? (default: Star)|Which set?")
+            "--question", "Which label? (default: Star)|Which set? (default: 415)")
+        cli("log", "--target", self.target, "--stage", "Planner", "--status", "completed", "--note", "questions", "--tokens", "1")
+        answer = self.next()
+        self.assertEqual((answer["agent"], [item["answer"] for item in answer["answers"]]), ("aw-planner", ["Star", "415"]))
+        state = read_json(self.rundir / "run-state.json")
+        self.assertEqual([item["answer"] for item in state["assumed"]], ["Star", "415"])
+
+    def test_questions_ask_still_accepts_a_question_without_a_default(self) -> None:
+        self.start("--risk", "medium", title="Make the profile title bigger")
+        self.assertEqual(self.next()["agent"], "aw-planner")
+        cli("update-spec", "--target", self.target, "--acceptance", "a", "--surfaces", "domain", "--question", "Which set?")
         cli("log", "--target", self.target, "--stage", "Planner", "--status", "completed", "--note", "questions", "--tokens", "1")
         answer = self.next()
         self.assertEqual((answer["next"], answer["question"]["question"]), ("ask_user", "Which set?"))
-        state = read_json(self.rundir / "run-state.json")
-        self.assertEqual([item["answer"] for item in state["assumed"]], ["Star"])
-        cli("resume", "--target", self.target, "--question-id", answer["question"]["id"], "--answer", "415")
-        answer = self.next()
-        self.assertEqual((answer["agent"], [item["answer"] for item in answer["answers"]]), ("aw-planner", ["Star", "415"]))
 
     def test_open_pr_ask_waits_for_the_developers_approval(self) -> None:
         self.visual_run()
