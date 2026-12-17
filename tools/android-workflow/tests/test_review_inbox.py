@@ -179,10 +179,27 @@ class LaunchTest(unittest.TestCase):
         script = Path("/tmp/x y.sh")
         with mock.patch.object(inbox.sys, "platform", "darwin"), mock.patch.dict(os.environ, {"TERM_PROGRAM": "iTerm.app"}):
             self.assertIn("iTerm", " ".join(inbox.open_command(script, dict(inbox.DEFAULT_INBOX))))
-        with mock.patch.object(inbox.sys, "platform", "darwin"), mock.patch.dict(os.environ, {"TERM_PROGRAM": "TerminalOne"}):
+        with mock.patch.object(inbox.sys, "platform", "darwin"), mock.patch.dict(os.environ, {"TERM_PROGRAM": "Other", "__CFBundleIdentifier": ""}):
             self.assertIn('"Terminal"', " ".join(inbox.open_command(script, dict(inbox.DEFAULT_INBOX))))
         with self.assertRaises(ValueError):
             inbox.open_command(script, {**inbox.DEFAULT_INBOX, "terminal": "command", "command": "open"})
+
+    def test_auto_opens_the_tab_in_the_host_app_when_it_runs_shell_scripts(self) -> None:
+        import plistlib
+
+        script = Path("/tmp/x y.sh")
+        app = self.target / "Host.app"
+        (app / "Contents").mkdir(parents=True)
+        info = app / "Contents" / "Info.plist"
+        shown = subprocess.CompletedProcess([], 0, stdout=f'"LSBundlePath"="{app}"\n', stderr="")
+        with mock.patch.object(inbox.sys, "platform", "darwin"), \
+                mock.patch.dict(os.environ, {"TERM_PROGRAM": "Host", "__CFBundleIdentifier": "dev.example.host"}), \
+                mock.patch.object(inbox.subprocess, "run", return_value=shown):
+            info.write_bytes(plistlib.dumps({"CFBundleDocumentTypes": [{"CFBundleTypeRole": "Shell"}]}))
+            self.assertEqual(inbox.open_command(script, dict(inbox.DEFAULT_INBOX)),
+                             ["open", "-g", "-b", "dev.example.host", str(script)])
+            info.write_bytes(plistlib.dumps({"CFBundleDocumentTypes": [{"CFBundleTypeRole": "Editor"}]}))
+            self.assertIn('"Terminal"', " ".join(inbox.open_command(script, dict(inbox.DEFAULT_INBOX))))
 
 
 if __name__ == "__main__":

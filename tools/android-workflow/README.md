@@ -189,7 +189,7 @@ Every key of `.ai/android-workflow.json` (all may be left out; Setup writes the 
 | `review.inbox.post_mode` | unset (`review.post_mode`) | the same choice for the sessions `review inbox` launched |
 | `review.inbox.auto_post` | `true` | `review inbox`: a session the inbox launched may post a clean APPROVE/COMMENT by itself; `false`: it always waits for the OK in its tab |
 | `review.inbox.max_parallel` | `5` | `review inbox`: sessions still reviewing at once; a session that only watches its PR does not count |
-| `review.inbox.terminal` | `auto` (iTerm when it runs there, else Terminal.app) | `review launch`, `pr launch`: `terminal`, `iterm`, or `command`; a worktree with no config of its own uses the main checkout's |
+| `review.inbox.terminal` | `auto` (iTerm when it runs there; else the macOS app the command runs in when that app opens shell scripts, such as a terminal app; else Terminal.app) | `review launch`, `pr launch`, autopilot: `terminal`, `iterm`, `app` (that host app) or `command`; a worktree with no config of its own uses the main checkout's |
 | `review.inbox.command` | none | `review launch`, `pr launch`: with `terminal: command`, a shell command with `{script}` that opens a tab running it |
 | `review.inbox.board_tasks` | `true` | `review inbox`, `review launch`, `pr inbox`, `pr launch`: `false` disables task board entries for these listeners and their PR sessions. A `false` in the main checkout also applies to its worktrees. |
 | `review.inbox.agent` | unset (the agent running the command, else `claude`) | `review launch`, `pr launch`, `work launch`: `claude` or `codex`; `--agent` and a launched tab's ANDROID_WORKFLOW_HOST win |

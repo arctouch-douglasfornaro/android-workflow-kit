@@ -44,7 +44,7 @@ DEFAULT_INBOX = {
     "author_associations": ["OWNER", "MEMBER", "COLLABORATOR"],
     "skip_authors": ["dependabot", "renovate", "github-actions"],
     "max_parallel": 5,               # sessions still reviewing (a session that only watches does not count)
-    "terminal": "auto",              # auto | terminal | iterm | command
+    "terminal": "auto",              # auto | terminal | iterm | app | command
     "command": None,                 # terminal "command": a shell command with {script}, e.g. "open -a MyTerm {script}"
     "board_tasks": True,              # false: use PR-free session names and tell agents to leave the board alone
     "agent": None,                   # claude | codex: the agent the tab runs; unset: the agent running this command
@@ -482,6 +482,28 @@ def _applescript_string(text: str) -> str:
     return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+def host_app() -> str | None:
+    """The bundle id of the macOS app this command runs in, when that app opens shell scripts as tabs (it
+    declares a document type with role Shell), so a new session opens beside this one; else None."""
+    bundle = os.environ.get("__CFBundleIdentifier") or ""
+    if not bundle or bundle in {"com.apple.Terminal", "com.googlecode.iterm2"}:
+        return None
+    try:
+        shown = subprocess.run(["lsappinfo", "info", "-only", "bundlepath", "-app", bundle], text=True,
+                               capture_output=True, check=False, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    path = shown.split("=", 1)[1].strip().strip('"') if "=" in shown else ""
+    try:
+        import plistlib
+        with open(Path(path) / "Contents" / "Info.plist", "rb") as handle:
+            types = plistlib.load(handle).get("CFBundleDocumentTypes") or []
+    except (OSError, ValueError):
+        return None
+    shell = any(str(item.get("CFBundleTypeRole")) == "Shell" for item in types if isinstance(item, dict))
+    return bundle if shell else None
+
+
 def terminal_kind(config: dict[str, Any]) -> str:
     kind = str(config.get("terminal") or "auto").lower()
     if kind != "auto":
@@ -490,7 +512,9 @@ def terminal_kind(config: dict[str, Any]) -> str:
         return "command"
     if sys.platform != "darwin":
         raise ValueError("no terminal to open on this OS: set review.inbox.command (a shell command with {script})")
-    return "iterm" if os.environ.get("TERM_PROGRAM") == "iTerm.app" else "terminal"
+    if os.environ.get("TERM_PROGRAM") == "iTerm.app":
+        return "iterm"
+    return "app" if host_app() else "terminal"
 
 
 def open_command(script: Path, config: dict[str, Any]) -> list[str]:
@@ -508,12 +532,14 @@ def open_command(script: Path, config: dict[str, Any]) -> list[str]:
                 "-e", f"tell current window to create tab with default profile command {command}",
                 "-e", "end if",
                 "-e", "end tell"]
+    if kind == "app":
+        return ["open", "-g", "-b", str(host_app()), str(script)]
     if kind == "command":
         template = str(config.get("command") or "")
         if "{script}" not in template:
             raise ValueError("review.inbox.command must contain {script}")
         return [_shell(), "-lc", template.format(script=shlex.quote(str(script)))]
-    raise ValueError(f"unknown review.inbox.terminal: {kind!r} (auto, terminal, iterm or command)")
+    raise ValueError(f"unknown review.inbox.terminal: {kind!r} (auto, terminal, iterm, app or command)")
 
 
 def launch(target: Path, pr_ref: str, dry_run: bool = False, agent: str | None = None,

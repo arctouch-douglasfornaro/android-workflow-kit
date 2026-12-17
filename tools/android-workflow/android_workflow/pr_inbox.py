@@ -116,6 +116,7 @@ def add_worktree(main: Path, branch: str) -> tuple[Path, dict[str, Any]]:
     path = worktree_path(main, branch)
     if path.exists():
         raise ValueError(f"{path} exists and is not a worktree of {branch}: move it, or check out {branch} there")
+    _git(main, "worktree", "prune")  # a deleted worktree of this branch still holds it until pruned
     fetched = _git(main, "fetch", "origin", branch)
     if fetched.returncode != 0:
         raise ValueError(f"git fetch origin {branch} failed: {fetched.stderr.strip()[-300:]}")

@@ -127,6 +127,16 @@ class CheckoutTest(unittest.TestCase):
         self.assertEqual(git(path, "rev-parse", "--abbrev-ref", "@{u}"), "origin/dev/ABC-7-thing")
         self.assertIn("bootstrap", report)
 
+    def test_a_deleted_worktree_is_no_checkout_and_is_added_again(self) -> None:
+        import shutil
+
+        path, _ = pr_inbox.add_worktree(self.main, "dev/ABC-7-thing")
+        shutil.rmtree(path)  # git still lists it (prunable) and still holds its branch
+        self.assertIsNone(pr_inbox.checkout_for(self.main, "dev/ABC-7-thing"))
+        again, _ = pr_inbox.add_worktree(self.main, "dev/ABC-7-thing")
+        self.assertEqual(again, path)
+        self.assertTrue((again / "a.txt").is_file())
+
     def test_the_main_checkout_on_that_branch_is_used_as_is(self) -> None:
         git(self.main, "checkout", "-b", "dev/ABC-8")
         self.assertEqual(pr_inbox.checkout_for(self.main, "dev/ABC-8"), self.main.resolve())

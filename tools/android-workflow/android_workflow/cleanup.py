@@ -58,7 +58,8 @@ def worktrees(main: Path) -> list[dict[str, Any]]:
             current["branch"] = line[len("branch "):].removeprefix("refs/heads/")
         elif line.startswith("HEAD "):
             current["head"] = line[len("HEAD "):]
-    return [item for item in found if item.get("path") and item["path"] != main.resolve()]
+    # A worktree whose folder was deleted is still listed (prunable): it is no checkout to use.
+    return [item for item in found if item.get("path") and item["path"] != main.resolve() and item["path"].is_dir()]
 
 
 def _is_base_checkout(path: Path) -> bool:
