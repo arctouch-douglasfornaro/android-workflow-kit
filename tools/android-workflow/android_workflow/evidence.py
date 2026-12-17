@@ -101,11 +101,12 @@ def relative_to_run(target: Path, path: Path) -> str:
 
 
 def try_android_capture(destination: Path) -> bool:
-    binary = shutil.which("android")
-    if not binary:
+    from android_workflow import android_cli
+
+    if not android_cli.has("screen", "capture"):
         return False
     result = subprocess.run(
-        [binary, "screen", "capture", f"--output={destination}"],
+        [android_cli.info()["path"], "screen", "capture", f"--output={destination}"],
         capture_output=True,
         check=False,
         timeout=30,

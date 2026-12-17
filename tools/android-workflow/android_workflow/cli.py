@@ -5179,6 +5179,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     render_parser.add_argument("--module", help="probe: the Gradle module, e.g. :features:profile")
     render_parser.add_argument("--mode", choices=("auto", "device", "render"), help="prefer: how visible AC are proved")
     render_parser.add_argument("--skip", help="design: go on without the Figma design, and why")
+    android_cli_parser = subparsers.add_parser(
+        "android-cli", help="what the official Android CLI on this machine offers (version, commands), cached")
+    android_cli_parser.add_argument("--refresh", action="store_true", help="probe again even if the cache matches")
+    android_cli_parser.set_defaults(target=None)
     perf_parser = subparsers.add_parser("perf", help="performance ticket checks: Compose stability of the change vs its base")
     perf_parser.add_argument("action", choices=("stability", "report"))
     perf_parser.add_argument("--target", required=True, type=Path)
@@ -5229,6 +5233,10 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
         from android_workflow.retro import dispatch as dispatch_retro
 
         return dispatch_retro(args)
+    if args.command == "android-cli":  # the machine's CLI, never an app
+        from android_workflow import android_cli
+
+        return android_cli.info(refresh=args.refresh), 0
     target = args.target.resolve()
     toolkit = lambda folder: (folder / "tools" / "android-workflow" / "android_workflow" / "cli.py").is_file()
     if (target / ".ai").resolve() == KIT_ROOT.resolve() or target == KIT_ROOT.resolve() or toolkit(target / ".ai") or toolkit(target):

@@ -211,7 +211,9 @@ def signals(target: Path) -> dict[str, Any]:
             break
     if "T7" in (spec.get("route") or []):
         add("device", "the run has a Device stage")
-        if shutil.which("android"):
+        from android_workflow import android_cli
+
+        if android_cli.info()["installed"]:
             add("android-cli", "the Android CLI is installed")
     words = set(re.findall(r"[a-z][a-z0-9]{3,}", " ".join([text, " ".join(paths)]).lower()))
     words |= set(re.findall(r"[a-z][a-z0-9]{3,}", re.sub(r"([a-z])([A-Z])", r"\1 \2", code).lower())) if code else set()

@@ -16,12 +16,13 @@ Sources: [Android CLI](https://developer.android.com/tools/agents/android-cli), 
 ## Presence
 
 ```bash
-command -v android
+CLI android-cli          # installed, version, and each command with its subcommands (cached per binary)
 ```
 
-Missing: continue with `./gradlew`, `adb`, Maestro. Do **not** fail the run. Do **not** curl-install the CLI unless the human asked.
+`installed: false`: continue with `./gradlew`, `adb`, Maestro. Do **not** fail the run. Do **not** install the CLI unless the human asked.
+A command or subcommand missing from `commands` does not exist in this version: do not call it.
 
-If present, `android --help` / `android <cmd> -h` wins over memory. Commands below match the public CLI doc; do not invent flags.
+Flags come from the [command reference](https://developer.android.com/tools/agents/android-cli/commands/llms.txt), not from memory. On 1.1 `android <cmd> <sub> -h` prints the top-level help instead of the subcommand's; `android <cmd> --help` works.
 
 ## Prefer the CLI for
 
@@ -29,9 +30,11 @@ If present, `android --help` / `android <cmd> -h` wins over memory. Commands bel
 |---|---|
 | Search / fetch Android Knowledge Base | `android docs search '…'` then `android docs fetch kb://…` |
 | Screenshot | `android screen capture --output=<file>` |
-| UI tree | `android layout [--pretty] [--output=…]` |
+| UI tree | `android layout --pretty [--flat] [--full] [--output=…]` (`--full` adds hidden and non-interactive nodes) |
 | Emulator | `android emulator list` / `start` / `stop` |
 | List official skills | `android skills list` |
+
+Being measured against the workflow's own tools (do not swap them in a run yet): `android preview render <:module> --fqn=<Preview FQN> [--component-tree]` (it **compiles the module with Gradle**; no device or IDE), `android profiler systemtrace start\|stop` (Perfetto), `android profiler leakcanary`, `android install --use-delta-install`.
 
 Use Knowledge Base fetch when the ticket depends on a **current** Jetpack API (Navigation 3, AGP 9, insets). Do not paste stale API from training data.
 
@@ -46,5 +49,5 @@ Google's skills are **task playbooks** (migrate to Nav3, AGP 9, XML→Compose, R
 ## Do not
 
 - `android create` inside an existing app repo.
-- Treat `android run --apks=…` as a build — it does not compile; use the profile's Gradle install task.
+- Use `android run`, `android build` or `android install <reference>` instead of the profile's Gradle tasks: the gate and the Device build with the variant and flags the profile recorded.
 - Replace Maestro UI driving with `android screen resolve` coordinate taps. Coordinates are last resort (`device-driving` fallback).

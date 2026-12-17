@@ -955,3 +955,12 @@ Terminal One can create a task from the PR number in a launched session's name. 
 `review.inbox.board_tasks: false` uses plain names for review and watch tabs and tells both the
 listeners and their agents to leave the board alone. The main checkout's opt-out also applies to
 worktrees that carry their own copy of the settings.
+
+## The Android CLI is probed once per binary
+
+`CLI android-cli` reads what the installed `android` offers from its own `--help` and caches it per
+binary path, size and mtime, so a stage asks `has("preview", "render")` instead of `which android`.
+The CLI ships often and gains commands between versions: a capability check keeps an older install from
+being called for a command it lacks. The probe stops at two levels because on 1.1 a subcommand's `-h`
+prints the root help; a command whose help repeats the root command list is recorded with no subcommands.
+It reads no login state: commands that need `android auth login` (`signals`, `device remote`) are not used.
