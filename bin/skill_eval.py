@@ -598,10 +598,10 @@ def run_agent(run_id: str, host: str = "codex", model: str | None = None, effort
     session = re.search(r"session id: ([0-9a-f-]{36})", done.stderr or "")
     if answers and asks(reply, Path(run["workdir"])) and session:
         # eval-playbook step 3: a question gets the case's answer once, as a developer would give it.
-        answered = answer_questions(Path(run["workdir"]), str(answers))
-        run["answered"] = answered
-        done = codex(["codex", "exec", "resume", *flags, session.group(1),
-                      f"The developer answered ({answers}); the answers are recorded. Continue."])
+        workdir = Path(run["workdir"])
+        said = answer_prompt(workdir, str(answers))
+        run["answered"] = ["driver"] if driver_question(workdir) else answer_questions(workdir, str(answers))
+        done = codex(["codex", "exec", "resume", *flags, session.group(1), said])
     run.update({"host": host, "agent_model": model, "agent_effort": effort,
                 "agent_seconds": round((dt.datetime.now() - started).total_seconds())})
     save_run(run)
@@ -655,11 +655,18 @@ def _run_claude_agent(run_id: str, model: str | None = None, effort: str | None 
     answer = claude(base + ["--", run["prompt"]])
     reply = str(answer.get("result") or "")
     answers = (cases().get(run["case"]) or {}).get("answers")
-    if answers and asks(reply, Path(run["workdir"])) and answer.get("session_id"):
-        # eval-playbook step 3: a question gets the case's answer once, as a developer would give it.
-        run["answered"] = answer_questions(Path(run["workdir"]), str(answers))
-        answer = claude(base + ["--resume", str(answer["session_id"]), "--",
-                                f"The developer answered ({answers}); the answers are recorded. Continue."])
+    for _ in range(MAX_ANSWERS):
+        if not (answers and asks(reply, Path(run["workdir"])) and answer.get("session_id")):
+            break
+        # eval-playbook step 3: a question gets the case's answer, as a developer would give it. A driver's
+        # question is relayed by the session itself (`CLI run --answer`), as with a real developer.
+        workdir = Path(run["workdir"])
+        said = answer_prompt(workdir, str(answers))
+        if driver_question(workdir):
+            run.setdefault("answered", []).append("driver")
+        else:
+            run.setdefault("answered", []).extend(answer_questions(workdir, str(answers)))
+        answer = claude(base + ["--resume", str(answer["session_id"]), "--", said])
         reply = str(answer.get("result") or "")
     Path(run["return_file"]).write_text(reply, encoding="utf-8")
     run.update({"host": "claude", "runner": "headless", "agent_model": model, "agent_effort": effort,
@@ -671,10 +678,22 @@ def _run_claude_agent(run_id: str, model: str | None = None, effort: str | None 
             "cost_usd": round(usage.get("cost_usd", 0), 2), "return_file": run["return_file"]}
 
 
+def driver_question(workdir: Path) -> bool:
+    """The run's driver (`CLI run`) waits on the developer: the session relays the answer with `CLI run --answer`."""
+    return any(workdir.glob(".ai/workflow/*/driver/question.json"))
+
+
+def answer_prompt(workdir: Path, answers: str) -> str:
+    """What the developer says when the session stopped on a question."""
+    if driver_question(workdir):
+        return f"The developer answers: {answers}"
+    return f"The developer answered ({answers}); the answers are recorded. Continue."
+
+
 def asks(reply: str, workdir: Path) -> bool:
     """The agent stopped on a business question: it says NEEDS_INPUT, or the run has one open (a session
-    relaying a conductor's `ASK` words the question its own way)."""
-    if "NEEDS_INPUT" in reply[:200]:
+    relaying a conductor's `ASK` words the question its own way), or the run's driver waits on an answer."""
+    if "NEEDS_INPUT" in reply[:200] or driver_question(workdir):
         return True
     return any(question.get("answer") is None
                for spec_path in workdir.glob(".ai/workflow/*/ticket-spec.json")
@@ -704,6 +723,7 @@ def _judge_call(command: list[str], cwd: str | None) -> subprocess.CompletedProc
 
 
 JUDGE_TIMEOUT_SECONDS = 900
+MAX_ANSWERS = 3  # questions a case's developer answers in one run (a Planner question, then an approval)
 JUDGE_ATTEMPTS = 2  # a judge with no JSON answer is asked once more before `judge` fails
 
 

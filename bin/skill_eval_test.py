@@ -199,7 +199,8 @@ class SkillEvalTests(unittest.TestCase):
         reviewer = picked("skills/android-workflow/agents/aw-reviewer.md")
         self.assertEqual(sorted(reviewer["run"]), sorted(c for c, case in skill_eval.cases().items() if case["agent"] == "aw-reviewer"))
         orchestrator = picked("skills/android-workflow/orchestrator.md")
-        self.assertEqual(sorted(orchestrator["run"]), ["review-e2e", "workflow-e2e", "workflow-e2e-fix-round"])
+        self.assertEqual(sorted(orchestrator["run"]), ["review-e2e", "workflow-e2e", "workflow-e2e-fix-round",
+                                                     "workflow-e2e-question"])
         device = picked("skills/device-driving/SKILL.md")
         self.assertTrue(device["run"])
         self.assertTrue(all(skill_eval.cases()[c]["agent"] in ("aw-device", "android-review", "android-workflow-improve")
@@ -258,6 +259,17 @@ class SkillEvalTests(unittest.TestCase):
         spec.write_text(json.dumps({"business_questions": [{"id": "q1", "answer": "no"}]}))
         self.assertFalse(skill_eval.asks("Done: PR body written", workdir))
         self.assertTrue(skill_eval.asks("STATUS: NEEDS_INPUT", workdir))
+
+    def test_a_driver_question_is_relayed_by_the_session_not_answered_behind_it(self):
+        workdir = Path(self.tmp.name) / "ws"
+        question = workdir / ".ai/workflow/N-1/driver/question.json"
+        question.parent.mkdir(parents=True)
+        self.assertFalse(skill_eval.asks("Done", workdir))
+        question.write_text(json.dumps({"id": "q1", "question": "Open the PR?"}))
+        self.assertTrue(skill_eval.asks("The run asks: Open the PR?", workdir))
+        self.assertEqual(skill_eval.answer_prompt(workdir, "open it"), "The developer answers: open it")
+        question.unlink()
+        self.assertIn("the answers are recorded", skill_eval.answer_prompt(workdir, "no"))
 
     def test_run_goes_from_prepare_to_record_and_one_failure_does_not_stop_the_batch(self):
         def fake_agent(run_id, host="claude", model=None, effort=None):
