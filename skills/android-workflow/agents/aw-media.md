@@ -48,10 +48,16 @@ No device: draw the changed composables on the JVM and judge them. Inputs: `ac` 
    progress = Progress(5, 20))`, never a ViewModel, DI or a `private` function), optional `dark`,
    `font_scale`, `width_dp`, `qualifiers` (`+ldrtl`, `+sw600dp`). One state per AC state that matters
    (empty, full, error, long text, dark), nothing else.
+   With `previews: true` a `content` state without `steps` or `qualifiers` is drawn in layoutlib (seconds,
+   with `semantics` like a `preview` state); Robolectric draws the rest. Layoutlib can draw a custom
+   font's weight as regular: for an AC or a design check about font weight or typography, add
+   `"engine": "robolectric"` to that state, and never judge weight from a layoutlib frame (`engine:
+   layoutlib` in the report).
    With `previews: true`, a state may instead be `{"name", "ac", "preview": "<FQN of an existing
    @Preview>"}` (`com.example.ProfileHeaderKt.ProfileHeaderPreview`; no `content`, `steps` or look
-   options: the @Preview sets them). Prefer it when the diff adds or changes a @Preview that shows the AC
-   state: it renders in seconds, a multipreview gives one frame per variant (`<state>-dark`,
+   options: the @Preview sets them; a `private` @Preview works too, the CLI finds it by FQN). Prefer it
+   over `content` when the diff adds or changes a @Preview that shows the AC state (the author's own state,
+   no Kotlin to write): it renders in seconds, a multipreview gives one frame per variant (`<state>-dark`,
    `<state>-light`), and each frame carries `semantics` (text, testTag, role, bounds) to check texts
    and tags against the AC before you look at the image. A @Preview that needs Hilt or a ViewModel fails
    (`GeneratedComponent` error): use `content` for that state.

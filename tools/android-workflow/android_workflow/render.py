@@ -1,11 +1,16 @@
 """JVM renders of Compose UI: a cheaper proof than the device for what a screen shows, and for what one
 screen does under taps and typing (`interaction`); never for navigation, the system or time.
 
-A state is either `content` (a composable call drawn in a generated Robolectric test) or `preview` (the
-FQN of an existing @Preview, drawn by the Android CLI's `preview render` in layoutlib, with its component
-tree: texts, test tags, roles and bounds an AC can be checked against). Measured on one module of a real
-app at the same machine load, a warm preview render took 4-15 s against 50-80 s for the Robolectric run;
-a @Preview that needs Hilt fails in layoutlib and is reported failed, never blank.
+A state is either `content` (a composable call) or `preview` (the FQN of an existing @Preview). Both draw
+in layoutlib through the Android CLI's `preview render` when it is installed: a `preview` as is, a static
+`content` state as a generated @Preview added to the module's debug sources by an init script for that
+one invocation. Each frame carries its component tree (texts, test tags, roles, bounds). Robolectric
+draws what layoutlib cannot: `interaction` steps, `qualifiers`, a state that asks for `engine:
+robolectric`, and every state in a module where a generated @Preview does not build. Measured on one
+module of a real app, run back to back: the same three static states took 9-18 s in layoutlib against
+24-78 s in Robolectric, and the module's next debug compile 3-5 s. Layoutlib drew a bold span of a
+custom font as regular where Robolectric drew it bold, so typography is Robolectric's to prove; a
+@Preview that needs Hilt fails in layoutlib and is reported failed, never blank.
 
 A render draws a composable with Android's real graphics stack inside the unit-test JVM (Robolectric
 `GraphicsMode.NATIVE` + `captureToImage`), with no emulator. The test is generated under `RUN/render/`
@@ -167,6 +172,8 @@ def validate_request(target: Path, request: dict[str, Any]) -> list[str]:
             errors.append(f"state {name or index}: font_scale between 0.5 and 3")
         if not isinstance(state.get("ac", []), list):
             errors.append(f"state {name or index}: ac is a list of AC ids")
+        if state.get("engine") not in (None, "robolectric"):
+            errors.append(f"state {name or index}: engine is \"robolectric\" or absent")
         errors += [f"state {name or index}: {problem}" for problem in _step_errors(state.get("steps"))]
     declarations = request.get("declarations")
     if declarations is not None:
@@ -465,13 +472,21 @@ def _execute(target: Path, agent_dir: Path, module: str, request: dict[str, Any]
     Robolectric test. One report, the captures in the request's order."""
     previews = [state for state in request["states"] if state.get("preview") is not None]
     composed = [state for state in request["states"] if state.get("preview") is None]
+    static = [state for state in composed if _drawable_as_preview(target, module, state)]
     out = agent_dir / OUT_DIR
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
     shutil.rmtree(agent_dir / WORK_DIR, ignore_errors=True)
     reports = []
+    if static:
+        drawn = _execute_generated(target, agent_dir, module, request, static, timeout)
+        if drawn is None:  # the module cannot build a generated @Preview: Robolectric draws them, as before
+            static = []
+        else:
+            reports.append(drawn)
+    composed = [state for state in composed if state not in static]
     if composed:
-        reports.append(_execute_tests(target, agent_dir, module, {**request, "states": composed}, timeout))
+        reports.insert(0, _execute_tests(target, agent_dir, module, {**request, "states": composed}, timeout))
     if previews:
         reports.append(_execute_previews(target, agent_dir, module, previews, timeout))
     if len(reports) == 1:
@@ -488,6 +503,121 @@ def _execute(target: Path, agent_dir: Path, module: str, request: dict[str, Any]
         if values:
             report[key] = "\n".join(values) if key != "scrubbed" else sum(int(v) for v in values)
     return report
+
+
+# --- static states drawn as a generated @Preview ------------------------------------------------------
+
+GENERATED_CLASS = "ZzAwPreview"          # aw.render.ZzAwPreviewKt.ZzAwState<n>
+GENERATED_DIR = "generated"              # RUN/render/generated/: source and init script, never in the repo
+
+
+def _drawable_as_preview(target: Path, module: str, state: dict[str, Any]) -> bool:
+    """A `content` state with no steps and no qualifiers draws as a generated @Preview when the Android CLI
+    renders previews and the module has not failed to build one before (`render.modules.<m>.preview`)."""
+    from android_workflow import android_cli
+
+    if state.get("steps") or state.get("qualifiers") or state.get("engine") == "robolectric" \
+            or not android_cli.has("preview", "render"):
+        return False
+    record = (config(target)["modules"].get(module) or {}).get("preview")
+    return not (isinstance(record, dict) and record.get("ok") is False)
+
+
+def generated_source(target: Path, request: dict[str, Any], states: list[dict[str, Any]]) -> str:
+    """One `@Preview` per static state, with the look the state asks for: `dark` (night mode and the theme
+    wrap with `$DARK`), `font_scale`, `width_dp`. Same content, imports, theme and declarations as the
+    Robolectric test."""
+    settings = config(target)
+    theme = settings.get("theme") if isinstance(settings.get("theme"), dict) else {}
+    imports = ["android.content.res.Configuration", "androidx.compose.runtime.Composable",
+               "androidx.compose.ui.tooling.preview.Preview"]
+    imports += [str(item) for item in theme.get("imports") or [] if IMPORT.match(str(item))]
+    imports += [str(item) for item in request.get("imports") or []]
+    lines = [f"package {PACKAGE}", ""] + [f"import {item}" for item in dict.fromkeys(imports)]
+    lines += ["", "// Generated by android-workflow `CLI render`; lives under RUN/render/, never in the repository."]
+    wrap = str(theme.get("wrap") or "")
+    for index, state in enumerate(states, start=1):
+        dark = bool(state.get("dark"))
+        content = str(state["content"]).strip()
+        body = wrap.replace("$DARK", "true" if dark else "false").replace("$CONTENT", content) if wrap else content
+        args = [f"name = {_kotlin_string(str(state['name']))}", "showBackground = true"]
+        if float(state.get("font_scale", 1)) != 1:
+            args.append(f"fontScale = {float(state['font_scale'])}f")
+        if state.get("width_dp"):
+            args.append(f"widthDp = {int(state['width_dp'])}")
+        if dark:
+            args.append("uiMode = Configuration.UI_MODE_NIGHT_YES or Configuration.UI_MODE_TYPE_NORMAL")
+        lines += ["", f"@Preview({', '.join(args)})", "@Composable", f"fun ZzAwState{index}() {{", f"    {body}", "}"]
+    declarations = str(request.get("declarations") or "").strip()
+    if declarations:
+        lines += ["", "// Fakes and sample data the states use (written by the Render analyst).", declarations]
+    return "\n".join(lines) + "\n"
+
+
+def generated_init_script(module: str, source_dir: Path) -> str:
+    """Adds RUN/render/generated/src to `module`'s debug sources for this Gradle invocation only."""
+    return (
+        "// Generated by android-workflow `CLI render`: one invocation, one module, nothing in the repository.\n"
+        f"def awRenderDir = new File({json.dumps(str(source_dir))})\n"
+        "allprojects { p ->\n"
+        f"    if (p.path == {json.dumps(module)}) {{\n"
+        "        ['com.android.library', 'com.android.application'].each { id ->\n"
+        "            p.plugins.withId(id) {\n"
+        "                p.android.sourceSets.debug.java.srcDir(awRenderDir)\n"
+        "                try { p.android.sourceSets.debug.kotlin.srcDir(awRenderDir) } catch (Throwable ignored) {}\n"
+        "            }\n"
+        "        }\n"
+        "    }\n"
+        "}\n"
+    )
+
+
+def _execute_generated(target: Path, agent_dir: Path, module: str, request: dict[str, Any],
+                       states: list[dict[str, Any]], timeout: float) -> dict[str, Any] | None:
+    """Static states as generated @Preview functions drawn by `android preview render` (layoutlib): seconds
+    instead of a Robolectric run. None when the module cannot build them at all (no preview tooling on its
+    classpath, a build error): recorded once, and Robolectric draws those states from then on. A state
+    whose own content fails stays a failed capture, as in Robolectric."""
+    work = agent_dir / WORK_DIR / GENERATED_DIR
+    shutil.rmtree(work, ignore_errors=True)
+    package_dir = work / "src" / Path(*PACKAGE.split("."))
+    package_dir.mkdir(parents=True)
+    (package_dir / f"{GENERATED_CLASS}.kt").write_text(generated_source(target, request, states), encoding="utf-8")
+    script = work / "init.gradle"
+    script.write_text(generated_init_script(module, work / "src"), encoding="utf-8")
+    wanted = [{**state, "preview": f"{PACKAGE}.{GENERATED_CLASS}Kt.ZzAwState{index}", "_generated": True}
+              for index, state in enumerate(states, start=1)]
+    report = _execute_previews(target, agent_dir, module, wanted, timeout,
+                               build_args=["--init-script", str(script)], work_name=GENERATED_DIR + "-out")
+    built = any(c["status"] == "rendered" for c in report["captures"]) or report["status"] == "side_effect"
+    if not built and report["status"] != "timeout":
+        try:
+            log = (agent_dir / WORK_DIR / (GENERATED_DIR + "-out") / "preview.log").read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            log = str(report.get("log_tail") or "")
+        if re.search(r"Unresolved reference:? '?(Preview|tooling)\b", log):
+            # No preview tooling in this module: never try again here.
+            _record_preview(target, module, {"ok": False, "at": int(time.time()), "error": "no ui-tooling-preview"})
+            return None
+        if f"{GENERATED_CLASS}.kt" not in log:
+            return None  # the module itself did not build this way: Robolectric decides, nothing recorded
+        # Otherwise the request's own Kotlin failed to compile: the agent fixes it, as with Robolectric.
+        for capture in report["captures"]:
+            capture["error"] = "the state's Kotlin did not compile: read log_tail and fix the request"
+        report["log_tail"] = "\n".join(line for line in log.splitlines() if f"{GENERATED_CLASS}.kt" in line or line.startswith("e:"))[-2500:] \
+            or report.get("log_tail")
+    if built:
+        _record_preview(target, module, {"ok": True, "seconds": report["seconds"], "at": int(time.time())})
+    for capture in report["captures"]:
+        capture.pop("preview", None)
+        capture["engine"] = "layoutlib"
+    return report
+
+
+def _record_preview(target: Path, module: str, result: dict[str, Any]) -> None:
+    current = config(target)["modules"].get(module)
+    if isinstance(current, dict):
+        _record_probe(target, module, {**current, "preview": result})
 
 
 def _preview_frame(state: dict[str, Any], result: dict[str, Any], variants: int) -> str:
@@ -528,13 +658,13 @@ def tree_summary(path: Path) -> list[dict[str, Any]]:
 
 
 def _execute_previews(target: Path, agent_dir: Path, module: str, states: list[dict[str, Any]],
-                      timeout: float) -> dict[str, Any]:
+                      timeout: float, build_args: list[str] | None = None, work_name: str = PREVIEW_DIR) -> dict[str, Any]:
     """`android preview render <module> --fqn … --component-tree -f json`: it compiles the module with
     Gradle and draws each @Preview in layoutlib, no device. `--daemon` keeps the renderer warm for the next
     round. Each image is copied to `RUN/media/render/<frame>.png`, its tree beside it (`.tree.json`)."""
     from android_workflow import android_cli
 
-    work = agent_dir / WORK_DIR / PREVIEW_DIR
+    work = agent_dir / WORK_DIR / work_name
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)
     out = agent_dir / OUT_DIR
@@ -542,7 +672,7 @@ def _execute_previews(target: Path, agent_dir: Path, module: str, states: list[d
     binary = android_cli.info()["path"] or "android"
     fqns = list(dict.fromkeys(str(state["preview"]) for state in states))
     command = [binary, "preview", "render", module, *[f"--fqn={fqn}" for fqn in fqns], "--component-tree",
-               "--daemon", "-f", "json", "-o", str(work)]
+               "--daemon", "-f", "json", "-o", str(work)] + (["--", *build_args] if build_args else [])
     before = _porcelain(target)
     started = time.monotonic()
     code: int | None
@@ -961,8 +1091,10 @@ def device_report(report: dict[str, Any], review: dict[str, Any]) -> str:
 def _engines(report: dict[str, Any]) -> str:
     captures = report.get("captures") or []
     names = []
-    if any(c.get("preview") is None for c in captures):
+    if any(c.get("preview") is None and c.get("engine") != "layoutlib" for c in captures):
         names.append("Robolectric native graphics")
+    if any(c.get("engine") == "layoutlib" for c in captures):
+        names.append("layoutlib through `android preview render`")
     if any(c.get("preview") is not None for c in captures):
         names.append("the existing @Preview functions through `android preview render`")
     return " and ".join(names) or "Robolectric native graphics"

@@ -975,3 +975,15 @@ text or a tag is checked without reading the image. It stays a state kind inside
 render probe, not a replacement: a @Preview only shows the states its author wrote, interaction steps need
 the Compose test rule, and layoutlib cannot build a Hilt graph (the CLI writes a blank 68-byte image and an
 ERROR issue, which the report turns into a failed capture).
+
+## Static render states draw in layoutlib, Robolectric keeps what it alone does right
+
+A static `content` state becomes a generated @Preview, added to the module's debug sources by an init
+script for one `android preview render` call, as the Robolectric test is added to the test sources. Run
+back to back on one real module, three static states took 9-18 s against 24-78 s in Robolectric, and the
+module's next debug compile 3-5 s more (the generated file leaves the source set). The images differed in
+two ways: layoutlib drew dark mode on a dark background where the Robolectric capture had none, and it drew
+a bold span of the app's custom font as regular where Robolectric drew it bold. So Robolectric stays for
+interaction steps, qualifiers, any state that says `engine: robolectric` (typography), and modules where a
+generated @Preview does not build (no preview tooling: recorded once, never retried). A compile error in
+the agent's own content is the agent's to fix, not a reason to switch engines.

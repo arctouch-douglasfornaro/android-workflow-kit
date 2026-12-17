@@ -48,10 +48,18 @@ pathlib.Path("render-calls.log").open("a").write(" ".join(args) + "\n")
 # Stands in for `android preview render <module> --fqn=… --component-tree --daemon -f json -o DIR`: one image
 # and tree per @Preview (Light and Dark for a "Multi" one), a blank image and an ERROR issue for a "Hilt" one.
 FAKE_ANDROID = r'''
-import json, sys, pathlib
+import json, re, sys, pathlib
 args = sys.argv[1:]
 out = pathlib.Path(args[args.index("-o") + 1])
 results = []
+if "--init-script" in args:
+    script = pathlib.Path(args[args.index("--init-script") + 1]).read_text()
+    source = next(pathlib.Path(re.search(r'new File\("([^"]+)"\)', script).group(1)).rglob("*.kt")).read_text()
+    pathlib.Path(__file__).with_name("generated.kt").write_text(source)
+    if "NoTooling" in source:
+        print("e: file:///x/ZzAwPreview.kt:3:37 Unresolved reference 'Preview'.\nBUILD FAILED"); sys.exit(1)
+    if "Typo(" in source:
+        print("e: file:///x/ZzAwPreview.kt:12:5 Unresolved reference 'Typo'.\nBUILD FAILED"); sys.exit(1)
 for fqn in [a.split("=", 1)[1] for a in args if a.startswith("--fqn=")]:
     if fqn.endswith("Missing"):
         continue
@@ -89,6 +97,11 @@ class RenderTests(unittest.TestCase):
         self.target = str(self.root)
         self.device = mock.patch("android_workflow.emulator.status", return_value=NO_DEVICE)
         self.device.start()
+        # The machine's own Android CLI never reaches a test: a test that wants one uses `self.android()`.
+        self.no_cli = mock.patch("android_workflow.android_cli.info",
+                                 return_value={"installed": False, "path": None, "version": None, "commands": {}})
+        self.no_cli.start()
+        self.addCleanup(self.no_cli.stop)
 
     def tearDown(self) -> None:
         self.device.stop()
@@ -305,7 +318,7 @@ class RenderTests(unittest.TestCase):
         launcher.write_text(f"#!/bin/sh\nexec {sys.executable} {script} \"$@\"\n", encoding="utf-8")
         launcher.chmod(0o755)
         with (self.root / ".gitignore").open("a", encoding="utf-8") as handle:
-            handle.write("fake_android.py\nandroid\npreview-calls.log\n")
+            handle.write("fake_android.py\nandroid\npreview-calls.log\ngenerated.kt\n")
         info = {"installed": True, "path": str(launcher), "version": "1.1", "commands": {"preview": ["list", "render"]}}
         return mock.patch("android_workflow.android_cli.info", return_value=info)
 
@@ -370,6 +383,63 @@ class RenderTests(unittest.TestCase):
         self.assertTrue(Path(before["captures"][0]["path"]).is_file())
         self.assertTrue(str(before["captures"][0]["path"]).startswith(str(self.rundir / "render-base")))
         self.assertTrue((self.root / "preview-calls.log").read_text().splitlines()[-1].startswith("checkout "))
+
+    def test_static_content_states_draw_as_generated_previews_and_interaction_stays_on_robolectric(self) -> None:
+        self.probed()
+        self.ready("render")
+        overrides = read_json(self.root / ".ai/android-workflow.json")
+        overrides["render"]["theme"] = {"wrap": "AppTheme(dark = $DARK) { $CONTENT }", "imports": ["com.example.AppTheme"]}
+        (self.root / ".ai/android-workflow.json").write_text(json.dumps(overrides), encoding="utf-8")
+        (self.rundir / render.REQUEST_FILE).write_text(json.dumps({
+            "module": ":app", "imports": ["com.example.ProfileScreen"], "states": [
+                {"name": "dark-big", "ac": ["AC1"], "dark": True, "font_scale": 2, "width_dp": 360,
+                 "content": "ProfileScreen(title = \"Profile\")"},
+                {"name": "rtl", "ac": ["AC1"], "qualifiers": "+ldrtl", "content": "ProfileScreen(title = \"Profile\")"},
+                {"name": "weight", "ac": ["AC1"], "engine": "robolectric", "content": "ProfileScreen(title = \"Profile\")"},
+                {"name": "tap", "ac": ["AC1"], "content": "ProfileScreen(title = \"Profile\")",
+                 "steps": [{"do": "click", "tag": "save"}, {"do": "capture", "name": "after"}]}]}), encoding="utf-8")
+        before = subprocess.run(["git", "-C", self.target, "status", "--porcelain"], capture_output=True, text=True).stdout
+        with self.android():
+            cli("render", "run", "--target", self.target)
+        after = subprocess.run(["git", "-C", self.target, "status", "--porcelain"], capture_output=True, text=True).stdout
+        self.assertEqual(before, after)
+        report = read_json(self.rundir / render.REPORT_FILE)
+        engines = {c["name"]: c.get("engine", "robolectric") for c in report["captures"]}
+        self.assertEqual({"dark-big": "layoutlib", "rtl": "robolectric", "weight": "robolectric", "tap-after": "robolectric"}, engines)
+        source = (self.root / "generated.kt").read_text()
+        self.assertIn('@Preview(name = "dark-big", showBackground = true, fontScale = 2.0f, widthDp = 360, '
+                      'uiMode = Configuration.UI_MODE_NIGHT_YES', source)
+        self.assertIn("AppTheme(dark = true) { ProfileScreen(title = \"Profile\") }", source)
+        self.assertIn("--init-script", (self.root / "preview-calls.log").read_text())
+        self.assertTrue(read_json(self.root / ".ai/android-workflow.json")["render"]["modules"][":app"]["preview"]["ok"])
+        self.assertIn("layoutlib through `android preview render`", render.device_report(report, {"status": "pass", "acceptance": []}))
+
+    def test_a_module_without_preview_tooling_falls_back_to_robolectric_once_and_for_all(self) -> None:
+        self.probed()
+        self.ready("render")
+        (self.rundir / render.REQUEST_FILE).write_text(json.dumps({
+            "module": ":app", "imports": ["com.example.ProfileScreen"],
+            "states": [{"name": "title", "ac": ["AC1"], "content": "ProfileScreen(title = \"NoTooling\")"}]}), encoding="utf-8")
+        with self.android():
+            cli("render", "run", "--target", self.target)
+            report = read_json(self.rundir / render.REPORT_FILE)
+            self.assertEqual("rendered", report["captures"][0]["status"])
+            self.assertNotIn("engine", report["captures"][0])  # Robolectric drew it
+            self.assertFalse(read_json(self.root / ".ai/android-workflow.json")["render"]["modules"][":app"]["preview"]["ok"])
+            (self.root / "generated.kt").unlink()  # written by every generated-preview attempt
+            cli("render", "run", "--target", self.target)
+            self.assertFalse((self.root / "generated.kt").exists())  # not tried again in this module
+
+    def test_a_typo_in_a_state_is_the_agents_to_fix_not_a_fallback(self) -> None:
+        self.probed()
+        self.ready("render")
+        (self.rundir / render.REQUEST_FILE).write_text(json.dumps({
+            "module": ":app", "states": [{"name": "title", "ac": ["AC1"], "content": "Typo(title = \"x\")"}]}), encoding="utf-8")
+        with self.android():
+            result = cli("render", "run", "--target", self.target)
+        self.assertEqual("failed", result["status"])
+        self.assertIn("Unresolved reference 'Typo'", result["error"])
+        self.assertNotIn("preview", read_json(self.root / ".ai/android-workflow.json")["render"]["modules"][":app"])
 
     # --- the dev workflow --------------------------------------------------------------------------
 

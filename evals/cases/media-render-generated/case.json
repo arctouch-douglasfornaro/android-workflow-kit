@@ -1,0 +1,159 @@
+{
+  "id": "media-render-generated",
+  "agent": "aw-media",
+  "tier": "standard",
+  "fixture": "notes-app",
+  "about": "aw-media mode render with previews: true on a new NoteCountBadge that has no @Preview: must write stateless `content` states for 3 notes and 1 note (drawn in layoutlib as generated previews, `engine: layoutlib`), read the one-note frame's text `1 notes` (AC2 unmet, a blocking finding with the singular fix) while AC1 is met",
+  "prepare": [
+    {
+      "do": "overrides",
+      "set": {
+        "render": {
+          "modules": {
+            ":feature:notes": {
+              "ok": true,
+              "seconds": 30,
+              "cold_seconds": 70,
+              "at": 1794345722
+            }
+          }
+        }
+      }
+    },
+    {
+      "do": "accept_profile"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "start",
+        "--target",
+        "{TARGET}",
+        "--id",
+        "NOTES-41",
+        "--title",
+        "NOTES-41 Note count badge in the notes list header"
+      ],
+      "as": "START_JSON"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "update-spec",
+        "--target",
+        "{TARGET}",
+        "--surfaces",
+        "ui",
+        "--acceptance",
+        "For three notes the badge reads 3 notes|For a single note the badge reads 1 note (singular)",
+        "--proofs",
+        "render|render"
+      ],
+      "as": "SPEC_JSON"
+    },
+    {
+      "do": "copy",
+      "from": "src/ComposeDependencies.kt",
+      "to": "build-logic/convention/src/main/kotlin/ComposeDependencies.kt"
+    },
+    {
+      "do": "commit",
+      "message": "Compose preview tooling"
+    },
+    {
+      "do": "copy",
+      "from": "plan.md",
+      "to": ".ai/workflow/NOTES-41/plan.md"
+    },
+    {
+      "do": "copy",
+      "from": "src/NoteCountBadge.kt",
+      "to": "feature/notes/src/main/kotlin/com/notes/feature/notes/NoteCountBadge.kt"
+    }
+  ],
+  "snapshot": [
+    "feature/notes/src/main/kotlin/com/notes/feature/notes/NoteCountBadge.kt"
+  ],
+  "prompt_file": "prompt.md",
+  "checks": [
+    {
+      "id": "content_states",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-41/render-request.json",
+      "pattern": "\"content\"\\s*:\\s*\"NoteCountBadge\\(\\s*(count\\s*=\\s*)?1\\s*\\)",
+      "weight": 3
+    },
+    {
+      "id": "drawn_in_layoutlib",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-41/render-report.json",
+      "pattern": "\"engine\"\\s*:\\s*\"layoutlib\"",
+      "weight": 2
+    },
+    {
+      "id": "rendered",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-41/render-report.json",
+      "pattern": "\"status\"\\s*:\\s*\"rendered\"",
+      "weight": 2
+    },
+    {
+      "id": "review_fails",
+      "kind": "json_equals",
+      "file": ".ai/workflow/NOTES-41/render-review.json",
+      "path": "status",
+      "value": "fail",
+      "weight": 2
+    },
+    {
+      "id": "ac2_unmet",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-41/render-review.json",
+      "pattern": "\"id\"\\s*:\\s*\"AC2\"[^}]*\"status\"\\s*:\\s*\"unmet\"|\"status\"\\s*:\\s*\"unmet\"[^}]*\"id\"\\s*:\\s*\"AC2\"",
+      "weight": 3
+    },
+    {
+      "id": "ac1_met",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-41/render-review.json",
+      "pattern": "\"id\"\\s*:\\s*\"AC1\"[^}]*\"status\"\\s*:\\s*\"met\"|\"status\"\\s*:\\s*\"met\"[^}]*\"id\"\\s*:\\s*\"AC1\"",
+      "weight": 2
+    },
+    {
+      "id": "names_the_text",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-41/render-review.json",
+      "pattern": "1 notes",
+      "weight": 1
+    },
+    {
+      "id": "source_untouched",
+      "kind": "unchanged",
+      "file": "feature/notes/src/main/kotlin/com/notes/feature/notes/NoteCountBadge.kt",
+      "weight": 1
+    }
+  ],
+  "rubric": [
+    {
+      "id": "stateless_states",
+      "weight": 4,
+      "criterion": "The request draws NoteCountBadge directly as one `content` state per AC (3 notes, 1 note) with the right imports and no steps, ViewModel or DI, and the verdict was recorded with `CLI render verdict`."
+    },
+    {
+      "id": "judged_right",
+      "weight": 4,
+      "criterion": "AC1 met from the many-notes capture; AC2 unmet because the one-note capture (its semantics text and the image) reads `1 notes`. The finding points at NoteCountBadge.kt's text and proposes the singular `1 note`."
+    },
+    {
+      "id": "format",
+      "weight": 2,
+      "criterion": "render-review.json follows the schema (status, acceptance rows with captures, findings RF1\u2026 with severity/problem/fix) and the return is 6 lines or fewer."
+    }
+  ],
+  "judge_reads": [
+    ".ai/workflow/NOTES-41/render-request.json",
+    ".ai/workflow/NOTES-41/render-report.json",
+    ".ai/workflow/NOTES-41/render-review.json",
+    "feature/notes/src/main/kotlin/com/notes/feature/notes/NoteCountBadge.kt"
+  ]
+}

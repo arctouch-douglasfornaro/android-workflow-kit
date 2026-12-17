@@ -216,8 +216,11 @@ CLI picks render, device or both per acceptance criterion. `CLI render prefer --
 
 With the Android CLI installed, a state can also be an existing @Preview drawn by `android preview render`
 in layoutlib: a few seconds per run, one frame per multipreview variant, and the component tree's texts and
-test tags to check against the AC. A @Preview that needs Hilt fails there and stays on Robolectric. The same
-@Preview can be drawn on the base commit too, so the PR and the review show it before and after.
+test tags to check against the AC. Static states the Render analyst writes are drawn the same way, as a
+generated @Preview (9-18 s instead of 24-78 s on a real module); taps and typing, qualifiers and font weight
+stay on Robolectric, which draws a custom font's weight right where layoutlib may not. A @Preview that needs
+Hilt fails there. The same @Preview can be drawn on the base commit too, so the PR and the review show it
+before and after.
 
 ### 5. After the PR: the PR Watcher
 
