@@ -45,6 +45,34 @@ results.mkdir(parents=True, exist_ok=True)
 pathlib.Path("render-calls.log").open("a").write(" ".join(args) + "\n")
 '''
 
+# Stands in for `android preview render <module> --fqn=… --component-tree --daemon -f json -o DIR`: one image
+# and tree per @Preview (Light and Dark for a "Multi" one), a blank image and an ERROR issue for a "Hilt" one.
+FAKE_ANDROID = r'''
+import json, sys, pathlib
+args = sys.argv[1:]
+out = pathlib.Path(args[args.index("-o") + 1])
+results = []
+for fqn in [a.split("=", 1)[1] for a in args if a.startswith("--fqn=")]:
+    if fqn.endswith("Missing"):
+        continue
+    for variant in (["Light_b29dc7a7", "Dark_d19fbf1f"] if "Multi" in fqn else ["1a2b3c4d"]):
+        folder = out / fqn.replace(".", "/")
+        folder.mkdir(parents=True, exist_ok=True)
+        png, tree = folder / f"{variant}_0.png", folder / f"{variant}_0.json"
+        png.write_bytes(b"\x89PNG" + (b"x" * (10 if "Hilt" in fqn else 400)))
+        tree.write_text(json.dumps({"components": [{"name": "Column", "bounds": {"left": 0, "top": 0, "right": 10, "bottom": 5},
+            "children": [{"name": "Text", "semantics": {"text": "Profile", "testTag": "title"},
+                          "bounds": {"left": 1, "top": 1, "right": 9, "bottom": 4}}]}]}))
+        item = {"previewId": f"{fqn}_{variant}", "methodFqn": fqn, "imagePath": str(png), "componentTreePath": str(tree)}
+        if "Hilt" in fqn:
+            item["issues"] = [{"severity": "ERROR", "message": "does not implement GeneratedComponent"}]
+        results.append(item)
+pathlib.Path("preview-calls.log").open("a").write(" ".join(args) + "\n")
+print("Building...")
+print(json.dumps({"success": all("issues" not in r for r in results), "results": results}))
+sys.exit(0 if all("issues" not in r for r in results) else 1)
+'''
+
 
 class RenderTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -267,6 +295,64 @@ class RenderTests(unittest.TestCase):
         self.assertFalse((self.root / "app/build/test-results/testDebugUnitTest/TEST-aw.render.ZzAwRenderTest.xml").exists())
         self.assertIn("--tests aw.render.ZzAwRenderTest --init-script", (self.root / "render-calls.log").read_text())
         self.assertFalse(any((self.root / "app/src").rglob("ZzAwRender*")))
+
+    # --- @Preview states through the Android CLI ----------------------------------------------------
+
+    def android(self) -> mock._patch:
+        script = self.root / "fake_android.py"
+        script.write_text(FAKE_ANDROID, encoding="utf-8")
+        launcher = self.root / "android"
+        launcher.write_text(f"#!/bin/sh\nexec {sys.executable} {script} \"$@\"\n", encoding="utf-8")
+        launcher.chmod(0o755)
+        with (self.root / ".gitignore").open("a", encoding="utf-8") as handle:
+            handle.write("fake_android.py\nandroid\npreview-calls.log\n")
+        info = {"installed": True, "path": str(launcher), "version": "1.1", "commands": {"preview": ["list", "render"]}}
+        return mock.patch("android_workflow.android_cli.info", return_value=info)
+
+    def test_a_preview_state_is_validated_and_needs_the_cli(self) -> None:
+        self.probed()
+        good = {"module": ":app", "states": [{"name": "title", "ac": ["AC1"], "preview": "com.example.ProfileKt.TitlePreview"}]}
+        with mock.patch("android_workflow.android_cli.info", return_value={"installed": False, "commands": {}}):
+            self.assertTrue(any("not installed" in e for e in render.validate_request(self.root, good)))
+        with self.android():
+            self.assertEqual([], render.validate_request(self.root, good))
+            bad = {"module": ":app", "states": [{"name": "a", "preview": "TitlePreview"},
+                                                {"name": "b", "preview": "com.example.ProfileKt.TitlePreview", "dark": True,
+                                                 "steps": [{"do": "idle"}]}]}
+            errors = render.validate_request(self.root, bad)
+        self.assertTrue(any("FQN" in e for e in errors))
+        self.assertTrue(any("drop steps, dark" in e for e in errors))
+
+    def test_previews_and_composed_states_render_in_one_report_without_touching_the_repo(self) -> None:
+        self.probed()
+        self.ready("render")
+        (self.rundir / render.REQUEST_FILE).write_text(json.dumps({
+            "module": ":app", "imports": ["com.example.ProfileScreen"], "states": [
+                {"name": "title", "ac": ["AC1"], "content": "ProfileScreen(title = \"Profile\")"},
+                {"name": "themes", "ac": ["AC1"], "preview": "com.example.ProfileKt.MultiPreview"},
+                {"name": "hilt", "ac": ["AC1"], "preview": "com.example.ProfileKt.HiltPreview"},
+                {"name": "gone", "ac": ["AC1"], "preview": "com.example.ProfileKt.Missing"}]}), encoding="utf-8")
+        before = subprocess.run(["git", "-C", self.target, "status", "--porcelain"], capture_output=True, text=True).stdout
+        with self.android():
+            result = cli("render", "run", "--target", self.target)
+        after = subprocess.run(["git", "-C", self.target, "status", "--porcelain"], capture_output=True, text=True).stdout
+        self.assertEqual(before, after)
+        self.assertEqual(result["status"], "partial")
+        report = read_json(self.rundir / render.REPORT_FILE)
+        by_name = {c["name"]: c for c in report["captures"]}
+        self.assertEqual(["title", "themes-light", "themes-dark", "hilt", "gone"], [c["name"] for c in report["captures"]])
+        self.assertEqual("rendered", by_name["title"]["status"])  # the Robolectric run still drew its state
+        self.assertEqual("rendered", by_name["themes-dark"]["status"])
+        self.assertTrue(Path(by_name["themes-dark"]["path"]).is_file())
+        self.assertEqual([{"name": "Text", "text": "Profile", "testTag": "title", "bounds": [1, 1, 9, 4]}],
+                         by_name["themes-light"]["semantics"])
+        self.assertIn("GeneratedComponent", by_name["hilt"]["error"])  # a blank layoutlib image is a failure
+        self.assertEqual("failed", by_name["gone"]["status"])
+        calls = (self.root / "preview-calls.log").read_text()
+        self.assertIn("preview render :app --fqn=com.example.ProfileKt.MultiPreview", calls)
+        self.assertIn("--component-tree --daemon -f json", calls)
+        self.assertIn("@Preview functions through `android preview render`", render.device_report(
+            report, {"status": "pass", "acceptance": []}))
 
     # --- the dev workflow --------------------------------------------------------------------------
 

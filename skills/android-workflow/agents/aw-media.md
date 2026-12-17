@@ -48,6 +48,13 @@ No device: draw the changed composables on the JVM and judge them. Inputs: `ac` 
    progress = Progress(5, 20))`, never a ViewModel, DI or a `private` function), optional `dark`,
    `font_scale`, `width_dp`, `qualifiers` (`+ldrtl`, `+sw600dp`). One state per AC state that matters
    (empty, full, error, long text, dark), nothing else.
+   With `previews: true`, a state may instead be `{"name", "ac", "preview": "<FQN of an existing
+   @Preview>"}` (`com.example.ProfileHeaderKt.ProfileHeaderPreview`; no `content`, `steps` or look
+   options: the @Preview sets them). Prefer it when the diff adds or changes a @Preview that shows the AC
+   state: it renders in seconds, a multipreview gives one frame per variant (`<state>-dark`,
+   `<state>-light`), and each frame carries `semantics` (text, testTag, role, bounds) to check texts
+   and tags against the AC before you look at the image. A @Preview that needs Hilt or a ViewModel fails
+   (`GeneratedComponent` error): use `content` for that state.
    For an `interaction_ac`, the state's `content` may be the stateful screen composable built from fakes
    (`NotesScreen(viewModel = NotesViewModel(FakeNotesRepository()))`; never Hilt or DI), with the fakes
    and sample data in the request's `declarations` (top-level Kotlin, no imports: put them in `imports`).

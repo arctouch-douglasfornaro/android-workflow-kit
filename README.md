@@ -214,6 +214,10 @@ Compose test rule and captures a frame after each step. Navigation, permissions,
 network stay on the device. Both stay off until Setup's `CLI render probe` passes in the module, and the
 CLI picks render, device or both per acceptance criterion. `CLI render prefer --mode device` turns it off.
 
+With the Android CLI installed, a state can also be an existing @Preview drawn by `android preview render`
+in layoutlib: a few seconds per run, one frame per multipreview variant, and the component tree's texts and
+test tags to check against the AC. A @Preview that needs Hilt fails there and stays on Robolectric.
+
 ### 5. After the PR: the PR Watcher
 
 Once the PR is open the workflow keeps following it:

@@ -964,3 +964,14 @@ The CLI ships often and gains commands between versions: a capability check keep
 being called for a command it lacks. The probe stops at two levels because on 1.1 a subcommand's `-h`
 prints the root help; a command whose help repeats the root command list is recorded with no subcommands.
 It reads no login state: commands that need `android auth login` (`signals`, `device remote`) are not used.
+
+## A render state can be an existing @Preview
+
+`render.py` draws a `preview: <FQN>` state with `android preview render --daemon --component-tree`
+instead of the generated Robolectric test. On one module of a real app, at the same machine load and run
+alternately, the preview path took 4-15 s and the Robolectric run 50-80 s, and it wrote nothing to the
+working tree. The component tree gives each frame its texts, test tags, roles and bounds, so an AC about a
+text or a tag is checked without reading the image. It stays a state kind inside modules that passed the
+render probe, not a replacement: a @Preview only shows the states its author wrote, interaction steps need
+the Compose test rule, and layoutlib cannot build a Hilt graph (the CLI writes a blank 68-byte image and an
+ERROR issue, which the report turns into a failed capture).

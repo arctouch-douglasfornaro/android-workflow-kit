@@ -252,7 +252,7 @@ CLI cleanup --target T [--all] [--pr N] [--base] [--dry-run]
      need a running app and the `with_agent` (`aw-media` mode `render`) for `render_ac`, the states the
      device does not reach. Tell the Device agent those AC are the renders' and not to spend its budget on them.
    - `spawn` of `aw-media` mode `render` (route `render`, or no device): pass `ac`, `interaction_ac`,
-     `modules`, `design`, `budget_seconds`; it writes `RUN/render-request.json`, runs `CLI render run`, judges the images and
+     `modules`, `design`, `budget_seconds`, `previews`; it writes `RUN/render-request.json`, runs `CLI render run`, judges the images and
      runs `CLI render verdict` (in the `render` route that verdict is the device report). No emulator, no APK.
    - `fetch_design`: the ticket links a Figma frame. With the Figma tool (MCP: `create_session`, then
      `get_design_context` for each `links` entry; `get_screenshot` too when the host can save it as a file)

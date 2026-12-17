@@ -1,6 +1,12 @@
 """JVM renders of Compose UI: a cheaper proof than the device for what a screen shows, and for what one
 screen does under taps and typing (`interaction`); never for navigation, the system or time.
 
+A state is either `content` (a composable call drawn in a generated Robolectric test) or `preview` (the
+FQN of an existing @Preview, drawn by the Android CLI's `preview render` in layoutlib, with its component
+tree: texts, test tags, roles and bounds an AC can be checked against). Measured on one module of a real
+app at the same machine load, a warm preview render took 4-15 s against 50-80 s for the Robolectric run;
+a @Preview that needs Hilt fails in layoutlib and is reported failed, never blank.
+
 A render draws a composable with Android's real graphics stack inside the unit-test JVM (Robolectric
 `GraphicsMode.NATIVE` + `captureToImage`), with no emulator. The test is generated under `RUN/render/`
 and added to the module's test source set by a Gradle init script for that one invocation only, so the
@@ -54,6 +60,10 @@ STATE_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}$")
 QUALIFIERS = re.compile(r"^(\+[a-z0-9-]+)*$")
 IMPORT = re.compile(r"^[A-Za-z_][\w.]*(\.\*)?( as \w+)?$")
 FQCN = re.compile(r"^[A-Za-z_][\w.]*\.[A-Z]\w*$")
+# `pkg.FileKt.PreviewName`: an existing @Preview function `android preview render` draws (layoutlib).
+PREVIEW_FQN = re.compile(r"^[a-z_][\w]*(\.[a-z_][\w]*)*\.[A-Z]\w*\.[A-Za-z_]\w*$")
+PREVIEW_DIR = "preview"                  # RUN/render/preview/: the CLI's own output before it is renamed
+MIN_PNG_BYTES = 200                      # layoutlib writes a blank 68-byte PNG when a preview fails
 MAX_STEPS = 20
 MAX_FRAMES_PER_STATE = 6
 MAX_DECLARATIONS = 6000
@@ -141,6 +151,9 @@ def validate_request(target: Path, request: dict[str, Any]) -> list[str]:
         if not STATE_NAME.match(name) or name in names:
             errors.append(f"state {index}: name must be a unique lowercase slug (got {name!r})")
         names.add(name)
+        if state.get("preview") is not None:
+            errors += [f"state {name or index}: {problem}" for problem in _preview_errors(state)]
+            continue
         content = str(state.get("content") or "").strip()
         if not content or not _balanced(content) or '"""' in content:
             errors.append(f"state {name or index}: content must be one balanced Kotlin composable call")
@@ -168,6 +181,23 @@ def validate_request(target: Path, request: dict[str, Any]) -> list[str]:
     base = settings.get("base_class")
     if base and not FQCN.match(str(base)):
         errors.append(f"render.base_class {base!r} is not a class name")
+    return errors
+
+
+def _preview_errors(state: dict[str, Any]) -> list[str]:
+    """A `preview` state draws an existing @Preview with the Android CLI: no content, steps or qualifiers."""
+    from android_workflow import android_cli
+
+    errors = []
+    if not PREVIEW_FQN.match(str(state.get("preview") or "")):
+        errors.append("preview: the @Preview function's FQN, like com.example.ProfileHeaderKt.ProfileHeaderPreview")
+    extra = [key for key in ("content", "steps", "qualifiers", "dark", "font_scale", "width_dp") if state.get(key) is not None]
+    if extra:
+        errors.append(f"preview: the @Preview sets its own look; drop {', '.join(extra)} (or use content)")
+    if not isinstance(state.get("ac", []), list):
+        errors.append("ac is a list of AC ids")
+    if not android_cli.has("preview", "render"):
+        errors.append("preview: the Android CLI with `preview render` is not installed here; use content")
     return errors
 
 
@@ -429,14 +459,153 @@ def _scrub(target: Path, module: str) -> list[str]:
 
 
 def _execute(target: Path, agent_dir: Path, module: str, request: dict[str, Any], timeout: float) -> dict[str, Any]:
+    """Draws every state: `preview` states with `android preview render`, `content` states in the generated
+    Robolectric test. One report, the captures in the request's order."""
+    previews = [state for state in request["states"] if state.get("preview") is not None]
+    composed = [state for state in request["states"] if state.get("preview") is None]
+    out = agent_dir / OUT_DIR
+    shutil.rmtree(out, ignore_errors=True)
+    out.mkdir(parents=True)
+    shutil.rmtree(agent_dir / WORK_DIR, ignore_errors=True)
+    reports = []
+    if composed:
+        reports.append(_execute_tests(target, agent_dir, module, {**request, "states": composed}, timeout))
+    if previews:
+        reports.append(_execute_previews(target, agent_dir, module, previews, timeout))
+    if len(reports) == 1:
+        return reports[0]
+    order = {state["name"]: index for index, state in enumerate(request["states"])}
+    captures = sorted([c for r in reports for c in r["captures"]], key=lambda c: order.get(c.get("state"), 0))
+    status = next((r["status"] for r in reports if r["status"] in {"side_effect", "timeout"}), None) or (
+        "passed" if all(c["status"] == "rendered" for c in captures)
+        else "partial" if any(c["status"] == "rendered" for c in captures) else "failed")
+    report = {"status": status, "module": module, "seconds": round(sum(r["seconds"] for r in reports), 1),
+              "captures": captures, "command": " && ".join(r["command"] for r in reports)}
+    for key in ("log_tail", "error", "scrubbed"):
+        values = [str(r[key]) for r in reports if r.get(key)]
+        if values:
+            report[key] = "\n".join(values) if key != "scrubbed" else sum(int(v) for v in values)
+    return report
+
+
+def _preview_frame(state: dict[str, Any], result: dict[str, Any], variants: int) -> str:
+    """`<state>` for a single @Preview, `<state>-<variant>` per multipreview variant (`_Dark_d19f…` → dark)."""
+    if variants == 1:
+        return str(state["name"])
+    suffix = str(result.get("previewId") or "")[len(str(result.get("methodFqn") or "")):].strip("_")
+    parts = [part for part in suffix.split("_") if part and not re.fullmatch(r"[0-9a-f]{6,}", part)]
+    slug = re.sub(r"[^a-z0-9]+", "-", "-".join(parts).lower()).strip("-") or str(result.get("index") or 0)
+    return f"{state['name']}-{slug}"[:48]
+
+
+def tree_summary(path: Path) -> list[dict[str, Any]]:
+    """The nodes of a component tree that carry semantics (text, testTag, role, description, actions),
+    with their bounds: what an AC can be checked against without reading the image."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    nodes: list[dict[str, Any]] = []
+
+    def walk(node: dict[str, Any]) -> None:
+        semantics = node.get("semantics") if isinstance(node.get("semantics"), dict) else {}
+        keep = {key: semantics[key] for key in ("text", "testTag", "role", "contentDescription", "actions", "editableText")
+                if semantics.get(key)}
+        if keep:
+            bounds = node.get("bounds") or {}
+            nodes.append({"name": node.get("name"), **keep,
+                          "bounds": [bounds.get(k) for k in ("left", "top", "right", "bottom")]})
+        for child in node.get("children") or []:
+            if isinstance(child, dict):
+                walk(child)
+
+    for component in data.get("components") or []:
+        if isinstance(component, dict):
+            walk(component)
+    return nodes[:200]
+
+
+def _execute_previews(target: Path, agent_dir: Path, module: str, states: list[dict[str, Any]],
+                      timeout: float) -> dict[str, Any]:
+    """`android preview render <module> --fqn … --component-tree -f json`: it compiles the module with
+    Gradle and draws each @Preview in layoutlib, no device. `--daemon` keeps the renderer warm for the next
+    round. Each image is copied to `RUN/media/render/<frame>.png`, its tree beside it (`.tree.json`)."""
+    from android_workflow import android_cli
+
+    work = agent_dir / WORK_DIR / PREVIEW_DIR
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir(parents=True)
+    out = agent_dir / OUT_DIR
+    out.mkdir(parents=True, exist_ok=True)
+    binary = android_cli.info()["path"] or "android"
+    fqns = list(dict.fromkeys(str(state["preview"]) for state in states))
+    command = [binary, "preview", "render", module, *[f"--fqn={fqn}" for fqn in fqns], "--component-tree",
+               "--daemon", "-f", "json", "-o", str(work)]
+    before = _porcelain(target)
+    started = time.monotonic()
+    code: int | None
+    try:
+        result = subprocess.run(command, cwd=target, capture_output=True, text=True, timeout=timeout, check=False)
+        code, stdout, stderr = result.returncode, result.stdout, result.stderr
+    except subprocess.TimeoutExpired as error:
+        code = None
+        stdout = error.stdout.decode(errors="replace") if isinstance(error.stdout, bytes) else (error.stdout or "")
+        stderr = error.stderr.decode(errors="replace") if isinstance(error.stderr, bytes) else (error.stderr or "")
+    seconds = round(time.monotonic() - started, 1)
+    (work / "preview.log").write_text(stdout + "\n" + stderr, encoding="utf-8")
+    after = _porcelain(target)
+    try:
+        start = stdout.index("{")
+        results = [item for item in json.loads(stdout[start:]).get("results") or [] if isinstance(item, dict)]
+    except ValueError:
+        results = []
+    captures = []
+    for state in states:
+        mine = [item for item in results if item.get("methodFqn") == state["preview"]]
+        if not mine:
+            captures.append({"name": str(state["name"]), "state": state["name"], "ac": state.get("ac") or [],
+                             "status": "failed", "preview": state["preview"],
+                             "error": "the CLI drew nothing for this @Preview (wrong FQN, or not in this module)"})
+            continue
+        for index, item in enumerate(mine):
+            frame = _preview_frame(state, {**item, "index": index}, len(mine))
+            capture: dict[str, Any] = {"name": frame, "state": state["name"], "ac": state.get("ac") or [],
+                                       "preview": state["preview"]}
+            image = Path(str(item.get("imagePath") or ""))
+            problems = [str(issue.get("message") or "")[:300] for issue in item.get("issues") or []
+                        if isinstance(issue, dict) and str(issue.get("severity")).upper() == "ERROR"]
+            if image.is_file() and image.stat().st_size >= MIN_PNG_BYTES and not problems:
+                png = out / f"{frame}.png"
+                shutil.copyfile(image, png)
+                capture.update({"status": "rendered", "path": str(png)})
+                tree = Path(str(item.get("componentTreePath") or ""))
+                if tree.is_file():
+                    shutil.copyfile(tree, out / f"{frame}.tree.json")
+                    capture["tree"] = str(out / f"{frame}.tree.json")
+                    capture["semantics"] = tree_summary(tree)
+            else:
+                capture.update({"status": "failed", "error": "; ".join(problems) or "blank image"})
+            captures.append(capture)
+    status = "timeout" if code is None else ("passed" if captures and all(c["status"] == "rendered" for c in captures)
+                                             else ("partial" if any(c["status"] == "rendered" for c in captures) else "failed"))
+    report: dict[str, Any] = {"status": status, "module": module, "seconds": seconds, "captures": captures,
+                              "command": " ".join(shlex.quote(part) for part in command[:4]) + " --fqn=…"}
+    if status != "passed":
+        report["log_tail"] = "\n".join((stdout + "\n" + stderr).splitlines()[-25:])
+    if after != before:
+        report["status"] = "side_effect"
+        report["error"] = "the working tree changed during the render: " + after[:400]
+    return report
+
+
+def _execute_tests(target: Path, agent_dir: Path, module: str, request: dict[str, Any], timeout: float) -> dict[str, Any]:
     work = agent_dir / WORK_DIR
     shutil.rmtree(work, ignore_errors=True)
     source_dir = work / "src"
     package_dir = source_dir.joinpath(*PACKAGE.split("."))
     package_dir.mkdir(parents=True)
     out = agent_dir / OUT_DIR
-    shutil.rmtree(out, ignore_errors=True)
-    out.mkdir(parents=True)
+    out.mkdir(parents=True, exist_ok=True)
     (package_dir / f"{CLASS}.kt").write_text(test_source(target, request, out), encoding="utf-8")
     script = work / "init.gradle"
     script.write_text(init_script(module, source_dir), encoding="utf-8")
@@ -668,11 +837,18 @@ def render_agent(target: Path, decision: dict[str, Any], review_mode: bool = Fal
     return {"agent": "aw-media", "mode": "render", "stage": None, "ac": decision.get("render_ac") or None,
             "interaction_ac": decision.get("interaction_ac") or None,
             "modules": decision.get("modules"), "design": design or None,
+            "previews": _previews_available(),
             "read": (["RUN/review-spec.json", "RUN/pr-context.json"] if review_mode else ["RUN/ticket-spec.json", "RUN/plan.md"])
             + [*[f"RUN/{d}" for d in design]],
             "writes": [f"RUN/{REQUEST_FILE}", f"RUN/{REVIEW_FILE}"],
             "command": "CLI render run --target TARGET",
             "done": "CLI render verdict --target TARGET"}
+
+
+def _previews_available() -> bool:
+    from android_workflow import android_cli
+
+    return android_cli.has("preview", "render")
 
 
 def verdict(target: Path) -> dict[str, Any]:
@@ -730,7 +906,7 @@ def device_report(report: dict[str, Any], review: dict[str, Any]) -> str:
     rows = [row for row in review.get("acceptance") or [] if isinstance(row, dict)]
     open_rows = [row for row in rows if row.get("status") != "met"]
     lines = ["# Status", "", status, "", PROOF_LINE,
-             f"Rendered on the JVM (Robolectric native graphics) in {report.get('module')} in {report.get('seconds')} s; "
+             f"Rendered on the JVM ({_engines(report)}) in {report.get('module')} in {report.get('seconds')} s; "
              "no device was used: " + ("the AC happen within one screen (taps and typing driven by the Compose "
                                        "test rule, a frame after each step)." if any(
                  c.get("name") != c.get("state") for c in report.get("captures") or [] if c.get("state"))
@@ -746,6 +922,16 @@ def device_report(report: dict[str, Any], review: dict[str, Any]) -> str:
     lines += ["", "# Evidence", ""] + [f"- media/after/render-{c['name']}.png" for c in report.get("captures") or []
                                       if c.get("status") == "rendered"]
     return "\n".join(lines).rstrip() + "\n"
+
+
+def _engines(report: dict[str, Any]) -> str:
+    captures = report.get("captures") or []
+    names = []
+    if any(c.get("preview") is None for c in captures):
+        names.append("Robolectric native graphics")
+    if any(c.get("preview") is not None for c in captures):
+        names.append("the existing @Preview functions through `android preview render`")
+    return " and ".join(names) or "Robolectric native graphics"
 
 
 def _ingest(target: Path, agent_dir: Path, report: dict[str, Any]) -> None:
