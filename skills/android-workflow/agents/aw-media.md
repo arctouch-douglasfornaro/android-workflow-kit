@@ -55,6 +55,9 @@ No device: draw the changed composables on the JVM and judge them. Inputs: `ac` 
    `<state>-light`), and each frame carries `semantics` (text, testTag, role, bounds) to check texts
    and tags against the AC before you look at the image. A @Preview that needs Hilt or a ViewModel fails
    (`GeneratedComponent` error): use `content` for that state.
+   Add `"before": true` when a `preview` state's @Preview already exists on the base commit and the diff
+   changes what it shows: the same previews are drawn on the base too (`before.captures`, `new` for a
+   @Preview the change adds), so you compare base and change frame by frame and their `semantics`.
    For an `interaction_ac`, the state's `content` may be the stateful screen composable built from fakes
    (`NotesScreen(viewModel = NotesViewModel(FakeNotesRepository()))`; never Hilt or DI), with the fakes
    and sample data in the request's `declarations` (top-level Kotlin, no imports: put them in `imports`).

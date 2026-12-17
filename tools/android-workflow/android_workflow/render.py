@@ -175,6 +175,8 @@ def validate_request(target: Path, request: dict[str, Any]) -> list[str]:
                 or re.search(r"^\s*(package|import)\b", text, re.M):
             errors.append(f"declarations: balanced top-level Kotlin (fakes, sample data), no package or import "
                           f"lines, at most {MAX_DECLARATIONS} characters")
+    if request.get("before") not in (None, True, False):
+        errors.append("before: true to draw the preview states on the base commit too")
     for item in request.get("imports") or []:
         if not IMPORT.match(str(item)):
             errors.append(f"import {item!r} is not a Kotlin import")
@@ -695,14 +697,46 @@ def run(target: Path) -> dict[str, Any]:
     cache_dir(target).mkdir(parents=True, exist_ok=True)
     with exclusive(cache_dir(target) / "render.lock"):
         report = _execute(target, agent_dir, request["module"], request, float(config(target)["budget_seconds"]) * 1.5)
+    if request.get("before") is True:
+        report["before"] = render_base(target, agent_dir, request)
     report["fingerprint"] = source_fingerprint(target)
     write_json(agent_dir / REPORT_FILE, report)
     with run_lock(target):
         state = load_state(target)
         state.setdefault("render", {})["last_run"] = {"status": report["status"], "seconds": report["seconds"]}
         save_state(target, state)
-    return {key: report[key] for key in ("status", "seconds", "captures") if key in report} | (
+    return {key: report[key] for key in ("status", "seconds", "captures", "before") if key in report} | (
         {"error": report.get("error") or report.get("log_tail")} if report["status"] != "passed" else {})
+
+
+def render_base(target: Path, agent_dir: Path, request: dict[str, Any]) -> dict[str, Any]:
+    """The request's `preview` states drawn again on the base commit, in the repository's shared base
+    checkout (`base.py`), under its build lock and a build slot, so a review shows the same @Preview before
+    and after. A @Preview the change adds is `new`, not a failure. Images go to `RUN/media/render-base/`."""
+    from android_workflow import base
+    from android_workflow.locks import PRIORITY_BASE, build_slot, exclusive
+
+    states = [state for state in request["states"] if state.get("preview") is not None]
+    if not states:
+        return {"status": "skipped", "reason": "before is drawn for preview states only"}
+    repo, sha = base.repository(target), base.base_commit(target)
+    if not repo or not sha:
+        return {"status": "skipped", "reason": "no base commit"}
+    with exclusive(base.home(repo["id"]) / "build.lock"):
+        try:
+            path, _ = base.prepare_checkout(target, repo, sha)
+        except RuntimeError as error:
+            return {"status": "failed", "reason": str(error)}
+        with build_slot("render before " + repo["id"], None, priority=PRIORITY_BASE, owner=target):
+            work = agent_dir / "render-base"
+            shutil.rmtree(work, ignore_errors=True)
+            report = _execute_previews(path, work, str(request["module"]), states,
+                                       float(config(target)["budget_seconds"]) * 1.5)
+    for capture in report["captures"]:
+        if capture["status"] == "failed" and "drew nothing" in str(capture.get("error")):
+            capture.update({"status": "new", "error": None})
+    return {"status": report["status"], "sha": sha, "seconds": report["seconds"],
+            "captures": [{key: value for key, value in c.items() if key != "semantics"} for c in report["captures"]]}
 
 
 def _read(path: Path) -> dict[str, Any]:
@@ -940,6 +974,9 @@ def _ingest(target: Path, agent_dir: Path, report: dict[str, Any]) -> None:
     for capture in report.get("captures") or []:
         if capture.get("status") == "rendered" and Path(capture["path"]).is_file():
             ingest(target, "after", f"render-{capture['name']}", Path(capture["path"]))
+    for capture in (report.get("before") or {}).get("captures") or []:
+        if capture.get("status") == "rendered" and Path(capture["path"]).is_file():
+            ingest(target, "before", f"render-{capture['name']}", Path(capture["path"]))
 
 
 def step(target: Path, decision: dict[str, Any], record: bool, review_mode: bool = False) -> dict[str, Any] | None:

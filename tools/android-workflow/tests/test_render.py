@@ -67,7 +67,7 @@ for fqn in [a.split("=", 1)[1] for a in args if a.startswith("--fqn=")]:
         if "Hilt" in fqn:
             item["issues"] = [{"severity": "ERROR", "message": "does not implement GeneratedComponent"}]
         results.append(item)
-pathlib.Path("preview-calls.log").open("a").write(" ".join(args) + "\n")
+pathlib.Path(__file__).with_name("preview-calls.log").open("a").write(pathlib.Path.cwd().name + " " + " ".join(args) + "\n")
 print("Building...")
 print(json.dumps({"success": all("issues" not in r for r in results), "results": results}))
 sys.exit(0 if all("issues" not in r for r in results) else 1)
@@ -353,6 +353,23 @@ class RenderTests(unittest.TestCase):
         self.assertIn("--component-tree --daemon -f json", calls)
         self.assertIn("@Preview functions through `android preview render`", render.device_report(
             report, {"status": "pass", "acceptance": []}))
+
+    def test_before_draws_the_same_previews_on_the_base_commit(self) -> None:
+        self.probed()
+        self.ready("render")
+        (self.rundir / render.REQUEST_FILE).write_text(json.dumps({
+            "module": ":app", "before": True, "states": [
+                {"name": "themes", "ac": ["AC1"], "preview": "com.example.ProfileKt.MultiPreview"},
+                {"name": "added", "ac": ["AC1"], "preview": "com.example.ProfileKt.Missing"}]}), encoding="utf-8")
+        with self.android():
+            result = cli("render", "run", "--target", self.target)
+        before = result["before"]
+        self.assertEqual("partial", before["status"])
+        self.assertEqual({"themes-light": "rendered", "themes-dark": "rendered", "added": "new"},
+                         {c["name"]: c["status"] for c in before["captures"]})
+        self.assertTrue(Path(before["captures"][0]["path"]).is_file())
+        self.assertTrue(str(before["captures"][0]["path"]).startswith(str(self.rundir / "render-base")))
+        self.assertTrue((self.root / "preview-calls.log").read_text().splitlines()[-1].startswith("checkout "))
 
     # --- the dev workflow --------------------------------------------------------------------------
 
