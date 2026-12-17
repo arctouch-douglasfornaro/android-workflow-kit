@@ -34,7 +34,14 @@ Flags come from the [command reference](https://developer.android.com/tools/agen
 | Emulator | `android emulator list` / `start` / `stop` |
 | List official skills | `android skills list` |
 
-Being measured against the workflow's own tools (do not swap them in a run yet): `android preview render <:module> --fqn=<Preview FQN> [--component-tree]` (it **compiles the module with Gradle**; no device or IDE), `android profiler systemtrace start\|stop` (Perfetto), `android profiler leakcanary`, `android install --use-delta-install`.
+Measured against the workflow's own tools:
+
+- `android preview render`: adopted. `CLI render` draws a `preview: <FQN>` state with it (it **compiles the module with Gradle**; no device or IDE). Call it yourself only through `CLI render`.
+- `android profiler systemtrace start|stop`: not used by the workflow. It needs API 31+, writes 3-27 MB Perfetto traces that need trace_processor to read, and per-composable slices need `runtime-tracing` in the app, which the workflow never adds; `CLI perf` keeps `atrace` and gfxinfo. To investigate a regression by hand on API 31+, a trace opens in ui.perfetto.dev.
+- `android profiler leakcanary`: only when the app already ships `com.android.tools.studio.leakcanary` in the variant you install; it refuses an app without it. Never add the library for a run.
+- `android install --use-delta-install`: slower than `adb install -r` on an emulator (about 1-2.5 s against 0.2-0.8 s, small and 120 MB APKs); keep the profile's install task.
+- `android layout --flat --full`: answers in about 2 s with Compose test tags as `resource-id`, also when the Maestro driver does not start; use it to read the screen tree.
+- `android analyze`: about R8 and dex size, which a debug build does not show; not used per ticket.
 
 Use Knowledge Base fetch when the ticket depends on a **current** Jetpack API (Navigation 3, AGP 9, insets). Do not paste stale API from training data.
 
