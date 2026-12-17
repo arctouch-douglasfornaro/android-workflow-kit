@@ -145,8 +145,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "rules": {"backfill_days": 90},
     # The office's sound and the macOS notification when a run waits for the developer.
     "office": {"alerts": {"sound": True, "notify": True}},
-    # The model of the subagent that runs the loop for the session (Claude Code); `inherit`: the session does.
-    "orchestrator": {"model": "inherit"},
+    # Who runs a ticket's loop: `driver` (`CLI run`, driver.py: code, headless agents, a cheap model only for
+    # judgment steps) or `llm` (the session loops on `next`); `model`: the conductor subagent of the `llm` loop.
+    "orchestrator": {"mode": "driver", "model": "inherit", "step_model": "sonnet", "permission_mode": "auto",
+                     "host": "claude"},
     # `autopilot start`: how much runs at once and how often it looks (autopilot.py, DEFAULTS).
     "autopilot": dict(AUTOPILOT_DEFAULTS),
 }
@@ -5004,6 +5006,34 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     conductor_parser.add_argument("--handback", choices=("ASK", "SHOW", "BLOCKED"),
                                   help="the conductor stops for the developer: notify them and show it in the office")
     conductor_parser.add_argument("--why", default="", help="--handback: one line, the question or the blocker")
+    run_parser = subparsers.add_parser(
+        "run", help="drive a ticket from start to its PR's merge with no orchestrator session (driver.py)")
+    run_parser.add_argument("--target", required=True, type=Path)
+    run_parser.add_argument("--id", help="the ticket key: workspace, Setup, the ticket's text and start come first")
+    run_parser.add_argument("--title", default="")
+    run_parser.add_argument("--description", default="")
+    run_parser.add_argument("--type", choices=("bug", "feature"), dest="ticket_type")
+    run_parser.add_argument("--reproduction")
+    run_parser.add_argument("--level", choices=("express", "standard", "full"))
+    run_parser.add_argument("--autonomy")
+    run_parser.add_argument("--worktree", action="store_true")
+    run_parser.add_argument("--no-device", action="store_true", dest="no_device")
+    run_parser.add_argument("--no-watch", action="store_true", dest="no_watch")
+    run_parser.add_argument("--no-commit", action="store_true", dest="no_commit", help="stop after finish: no Delivery")
+    run_parser.add_argument("--no-push", action="store_true", dest="no_push", help="Delivery commits locally only")
+    run_parser.add_argument("--no-pr", action="store_true", dest="no_pr", help="Delivery pushes, opens no PR")
+    run_parser.add_argument("--host", choices=("claude", "codex"), help="the host the agents run on (default claude)")
+    run_parser.add_argument("--serve", action="store_true", help="run the loop in this process (what --detach starts)")
+    run_parser.add_argument("--detach", action="store_true", help="start the driver in the background and return")
+    run_parser.add_argument("--answer", help="the developer's answer to the driver's open question")
+    run_parser.add_argument("--question", help="--answer: the question id (default the open one)")
+    run_parser.add_argument("--status", action="store_true", help="the driver's state and its open question")
+    run_parser.add_argument("--await", action="store_true", dest="await_event",
+                            help="block until the driver asks a question, ends or dies (a session's background task)")
+    run_parser.add_argument("--seen", help="--await: a question id already shown to the developer")
+    run_parser.add_argument("--limit", type=float,
+                            help="--await: answer `timeout` after this many seconds (a host with no background notices)")
+    run_parser.add_argument("--stop", action="store_true", help="stop the driver of this run")
     delta_parser = subparsers.add_parser("delta", help="what changed since the last review (RUN/review-delta.diff)")
     delta_parser.add_argument("--target", required=True, type=Path)
     skills_parser = subparsers.add_parser("skills", help="pick the Android skills each agent reads (RUN/skills.json)")
@@ -5097,6 +5127,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     pr_parser.add_argument("--as", dest="verdict", help="ci: ours | unrelated | rerun")
     pr_parser.add_argument("--reason", help="ci: one line on why")
     pr_parser.add_argument("--continue", dest="resume", action="store_true", help="sync: conflicts resolved, commit and push")
+    pr_parser.add_argument("--keep-session", action="store_true", dest="keep_session",
+                           help="finish: remove the worktree but stop no session (the driver finishing its own PR)")
     pr_parser.add_argument("--section", help='body: the heading whose section to replace, e.g. "## Analytics events"')
     pr_parser.add_argument("--file", type=Path, help="body: the markdown that becomes that section")
     review_parser = subparsers.add_parser("review", help="Android Review: review an open PR, post one review after the OK")
@@ -5295,6 +5327,8 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
             if conductor:
                 result = {**result, "conductor": conductor}
         return result, 0
+    if args.command == "run":
+        return run_command(args), 0
     if args.command == "conductor":
         from android_workflow import conductor as conductors
 
@@ -5693,6 +5727,93 @@ def refresh_office(target: Path) -> None:
             ensure_watcher(target)
     except Exception:  # noqa: BLE001 - the page is a convenience, never a gate
         pass
+
+
+def run_command(args: Any) -> dict[str, Any]:
+    """`CLI run`: the driver (`driver.py`). Without --serve or --detach it starts the driver in the background
+    when none runs, then waits for its first question or its end (`--await`), so a session spends a turn only
+    when the developer is needed."""
+    from android_workflow import driver
+
+    target = args.target.resolve()
+    if args.status:
+        return driver.pending(target)
+    if args.stop:
+        return driver.stop(target)
+    if args.answer is not None:
+        answered = driver.answer(target, args.answer, args.question)
+        if not args.await_event:
+            return answered
+        return {"answered": answered, **driver.await_event(target, seen=answered.get("id"), limit=args.limit)}
+    if args.await_event:
+        return driver.await_event(target, seen=args.seen, limit=args.limit)
+    if not args.serve and driver.mode(target) == "llm":
+        return {"status": "llm", "why": "orchestrator.mode is llm in this project: the session loops on `next` itself"}
+    if args.id and not args.serve:
+        has_run = (workflow_root(target) / ticket_slug(args.id) / "run-state.json").is_file()
+    else:
+        has_run = True
+    if args.serve:
+        if args.id and not (workflow_root(target) / ticket_slug(args.id) / "run-state.json").is_file():
+            pointer = workflow_root(target) / f"driver-{ticket_slug(args.id)}.json"
+            try:
+                target = driver.prestart(target, args.id, args.title, worktree=args.worktree, level=args.level,
+                                         no_device=args.no_device, autonomy=args.autonomy, kind=args.ticket_type,
+                                         reproduction=args.reproduction, description=args.description,
+                                         host=driver.host_for(target, args.host))
+            except driver.Stop as stop:
+                write_json(pointer, {"ended": stop.status, "why": stop.why})
+                return {"status": stop.status, "why": stop.why}
+            write_json(pointer, {"target": str(target)})
+        running = driver.alive(target)
+        if running:
+            return {"status": "running", "pid": running, "why": "a driver already drives this run"}
+        return driver.Driver(target, host=driver.host_for(target, args.host), no_device=args.no_device,
+                             no_watch=args.no_watch, no_commit=args.no_commit, no_push=args.no_push,
+                             no_pr=args.no_pr).drive()
+    running = driver.alive(target) if has_run else None
+    if not running:
+        argv = ["run", "--target", str(target), "--serve"]
+        for flag, value in (("--id", args.id), ("--title", args.title), ("--description", args.description),
+                            ("--type", args.ticket_type), ("--reproduction", args.reproduction),
+                            ("--level", args.level), ("--autonomy", args.autonomy), ("--host", args.host)):
+            if value:
+                argv += [flag, value]
+        argv += [flag for flag, on in (("--worktree", args.worktree), ("--no-device", args.no_device),
+                                       ("--no-watch", args.no_watch), ("--no-commit", args.no_commit),
+                                       ("--no-push", args.no_push), ("--no-pr", args.no_pr)) if on]
+        if not has_run:
+            workflow_root(target).mkdir(parents=True, exist_ok=True)
+            log = workflow_root(target) / f"driver-{ticket_slug(args.id)}.log"
+            with log.open("a", encoding="utf-8") as stream:
+                pid = subprocess.Popen([sys.executable, str(Path(__file__).resolve().parents[3] / "bin" / "android-workflow"),
+                                        *argv], stdout=stream, stderr=stream, stdin=subprocess.DEVNULL,
+                                       start_new_session=True, cwd=str(target)).pid
+        else:
+            pid = driver.detach(target, argv)
+        started = {"status": "started", "pid": pid}
+    else:
+        started = {"status": "running", "pid": running}
+    if args.detach:
+        return started
+    if not has_run:
+        # Workspace, Setup and the ticket come first; a worktree changes TARGET, which the driver writes down.
+        pointer = workflow_root(target) / f"driver-{ticket_slug(args.id)}.json"
+        while True:
+            found = read_json(pointer) if pointer.is_file() else {}
+            if found.get("ended"):
+                pointer.unlink(missing_ok=True)
+                return {**started, "event": "ended", "ended": found["ended"], "why": found.get("why")}
+            if found.get("target"):
+                pointer.unlink(missing_ok=True)
+                target = Path(found["target"])
+                started["target"] = str(target)
+                break
+            if not driver._pid_alive(started["pid"]):
+                return {**started, "event": "stopped", "why": "the driver ended before the run started: see "
+                                                              + str(workflow_root(target) / f"driver-{ticket_slug(args.id)}.log")}
+            time.sleep(3)
+    return {**started, **driver.await_event(target, seen=args.seen, pid=started.get("pid"), limit=args.limit)}
 
 
 def main(argv: list[str] | None = None) -> int:

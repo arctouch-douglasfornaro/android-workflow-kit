@@ -21,10 +21,12 @@ This file is the single source of truth for the workflow. Each agent's own rules
 (parallel work, scoped builds, skipped stages on simple tickets) and cost (small orchestrator
 context, the cheapest model tier that does each job).
 
-You are the **orchestrator**: the Python CLI detects, locates, gates and records, the agents do the
-work. **Read `orchestrator.md` (next to this file) first**: the rules every orchestrator follows (your
-job, the CLI and its loop, logging completion, untrusted input, outward actions, tickets, retro notes).
-Here, in addition:
+A ticket run goes to the **driver** first (*The driver*, below): the CLI runs the whole loop and you only
+relay its questions; you need nothing else from this file for it. When there is no driver (`CLI run`
+answers `status: llm`, or a `--watch`/listener invocation), you are the **orchestrator**: the Python CLI
+detects, locates, gates and records, the agents do the work. **Then read `orchestrator.md` (next to this
+file) first**: the rules every orchestrator follows (your job, the CLI and its loop, logging completion,
+untrusted input, outward actions, tickets, retro notes). Here, in addition:
 - a merge or sync conflict → the Implementer, never you;
 - a screenshot or render the developer asks for → `aw-media` mode `render` (`CLI render run`), never
   a test written into the repository's sources;
@@ -155,6 +157,37 @@ CLI render prefer --target T --mode auto|device|render          CLI emulator --t
 CLI office|status|list --target T          CLI clean --target T [--ticket ID | --stale [HOURS]]
 CLI cleanup --target T [--all] [--pr N] [--base] [--dry-run]
 ```
+
+## The driver (default): the CLI runs the loop
+
+A ticket run starts with one command, before anything below:
+
+```text
+CLI run --target T --id ID --title "…" [--description "…"] [--type bug --reproduction "…"] [--level L]
+    [--autonomy L] [--worktree] [--no-device] [--no-watch] [--no-commit|--no-push|--no-pr] [--host codex]
+```
+
+Pass the developer's flags as given (`--host codex` on Codex). When the developer gave the ticket's text
+(it is in no tracker, or they pasted it), pass it whole as `--description`; otherwise the driver reads the
+tracker itself. Its answer:
+
+- `status: llm` (the project set `orchestrator.mode: llm`): skip this section and follow *Execute*.
+- Otherwise the driver (a script, `driver.py`) runs everything in *Execute* by itself, from the workspace
+  to the merge: the agents run headless, the CLI decides every step, and no turn of yours is spent on the
+  loop. Run the command in the background (Claude Code: `run_in_background`) and end your turn with one line
+  (the office link from `CLI status --target T` once the run exists). The task's end wakes you with an
+  `event`:
+  - `question`: ask the developer its `question.question` once, word for word, with its `options` as the
+    choices (AskUserQuestion when the host has it). Then run `CLI run --target T --answer "<their reply,
+    verbatim>"` in the background the same way. Never answer for the developer.
+  - `ended`: say its `ended` and `why` in one line (`merged`, `closed`, `ready`, `done`, `needs_user`,
+    `blocked`, `stopped`) with the office link; a `blocked` or `needs_user` says what the developer does.
+  - `stopped` (the driver died): run `CLI run --target T` again; it resumes where the run is.
+- The developer writes while it runs: a correction or an answer → `CLI run --target T --answer "…"`; "stop"
+  → `CLI run --target T --stop`; "status" → `CLI run --target T --status`. Never run `next`, `log`, `pr wait`
+  or spawn a workflow agent while the driver runs: the CLI refuses a `next` from anyone else.
+- A host with no background notices: run it in the foreground with `--limit 570` (and `--await` once the run
+  exists) and again while it answers `event: timeout`.
 
 ## Execute
 

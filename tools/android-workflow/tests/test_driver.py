@@ -1,0 +1,411 @@
+"""The driver (`driver.py`): `next`'s answers carried out by code, from the Planner to the merge.
+
+The CLI and the agents are fakes: the CLI answers from a script, an agent "runs" by writing the JSON a headless
+`claude -p` prints. What is checked is what the driver does with each answer: which agent it starts or resumes,
+what it logs, which commands it runs, what it asks the developer, and that it never stops before the merge."""
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from typing import Any
+from unittest import mock
+
+from android_workflow import driver
+from android_workflow.paths import set_current, ticket_slug, workflow_root
+
+TICKET = "T-1"
+
+
+class FakePopen:
+    def __init__(self, ticks: int = 0) -> None:
+        self.ticks = ticks
+        self.pid = None
+        self.returncode: int | None = None
+
+    def poll(self) -> int | None:
+        if self.ticks > 0:
+            self.ticks -= 1
+            return None
+        self.returncode = 0
+        return 0
+
+    def kill(self) -> None:
+        self.ticks = 0
+
+
+class Agents:
+    """Fake headless agents: `replies[agent]` is a list of returns, one per launch."""
+
+    def __init__(self, replies: dict[str, list[str]] | None = None) -> None:
+        self.replies = {key: list(value) for key, value in (replies or {}).items()}
+        self.launched: list[dict[str, Any]] = []
+
+    def __call__(self, argv: list[str], out: Path, err: Path, cwd: Path, env: dict[str, str]) -> FakePopen:
+        if "--agent" in argv:
+            agent = argv[argv.index("--agent") + 1]
+        elif argv[:2] == ["claude", "-p"]:
+            agent = "step"
+        else:
+            agent = "command:" + " ".join(argv[2:4])
+        session = argv[argv.index("--resume") + 1] if "--resume" in argv else None
+        prompt = argv[-1]
+        self.launched.append({"agent": agent, "resume": session, "prompt": prompt, "env": env.get("AW_STAGE")})
+        queue = self.replies.get(agent) or []
+        text = queue.pop(0) if queue else ("DONE: ok" if agent == "step" else "READY")
+        if agent.startswith("command:"):
+            out.write_text(json.dumps({"status": "passed"}), encoding="utf-8")
+        else:
+            out.write_text(json.dumps({"result": text, "session_id": f"s-{agent}",
+                                       "usage": {"input_tokens": 10, "output_tokens": 5}}), encoding="utf-8")
+        err.write_text("", encoding="utf-8")
+        return FakePopen()
+
+    def names(self) -> list[str]:
+        return [item["agent"] for item in self.launched]
+
+
+class Cli:
+    """A scripted CLI: `nexts` are `next`'s answers in order; `pr_waits` `pr wait`'s; other commands answer `{}`."""
+
+    def __init__(self, nexts: list[dict[str, Any]], pr_waits: list[dict[str, Any]] | None = None,
+                 others: dict[str, dict[str, Any]] | None = None) -> None:
+        self.nexts = list(nexts)
+        self.pr_waits = list(pr_waits or [])
+        self.others = others or {}
+        self.calls: list[list[str]] = []
+
+    def __call__(self, args: list[str], timeout: float | None) -> tuple[int, dict[str, Any]]:
+        self.calls.append(args)
+        if args[0] == "next":
+            if "--dry-run" in args:
+                return 0, self.nexts[0] if self.nexts else {"next": "done", "why": "end"}
+            if not self.nexts:
+                return 1, {"error": "script ran out"}
+            return 0, self.nexts.pop(0)
+        if args[:2] == ["pr", "wait"]:
+            item = self.pr_waits.pop(0) if self.pr_waits else {"action": "closed"}
+            return 0, item() if callable(item) else item
+        key = " ".join(args[:2]) if args[0] == "pr" else args[0]
+        if "--continue" in args:
+            key += " --continue"
+        value = self.others.get(key, {})
+        return 0, value.pop(0) if isinstance(value, list) else value
+
+    def named(self, *words: str) -> list[list[str]]:
+        return [call for call in self.calls if call[:len(words)] == list(words)]
+
+
+class DriverTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.target = Path(self.tmp.name)
+        set_current(self.target, TICKET)
+        self.run_dir = workflow_root(self.target) / ticket_slug(TICKET)
+        self.run_dir.mkdir(parents=True, exist_ok=True)
+        self.notices: list[str] = []
+        self.answers: list[str] = []
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def sleep(self, seconds: float) -> None:
+        """Each sleep is a chance for the developer to answer the open question."""
+        question = self.run_dir / driver.FOLDER / driver.QUESTION_FILE
+        if question.is_file() and self.answers and not (self.run_dir / driver.FOLDER / driver.ANSWER_FILE).is_file():
+            driver.answer(self.target, self.answers.pop(0))
+
+    def driver(self, cli: Cli, agents: Agents) -> driver.Driver:
+        with mock.patch.object(driver, "permission_mode", return_value="auto"):
+            made = driver.Driver(self.target, host=driver.Host(self.target), cli=cli, spawn_process=agents,
+                                 sleep=self.sleep, notify=self.notices.append, ticket=TICKET)
+        return made
+
+    def drive(self, cli: Cli, agents: Agents) -> dict[str, Any]:
+        with mock.patch.object(driver, "permission_mode", return_value="auto"), \
+                mock.patch("android_workflow.conductor.hand_back"):
+            return self.driver(cli, agents).drive()
+
+    # ------------------------------------------------------------------ the whole run
+
+    def test_ticket_to_merge(self) -> None:
+        cli = Cli([
+            {"next": "spawn", "agent": "aw-planner", "stage": "Planner", "level": "standard", "logged": True,
+             "also": ["CLI device prebuild --target TARGET (background: the base APK)"]},
+            {"next": "wait", "agent": "aw-planner", "if_returned": "…"},
+            {"next": "spawn", "agent": "aw-implementer", "stage": "Implementer", "level": "standard", "logged": True},
+            {"next": "wait", "agent": "aw-implementer"},
+            {"next": "checks", "run": ["gate", "reviewer"], "agent": "aw-reviewer", "mode": "full", "stage": "Reviewer",
+             "tree": "abc", "command": "CLI gate --target TARGET"},
+            {"next": "wait", "why": "the gate and the Reviewer are running"},
+            {"next": "wait", "why": "the gate and the Reviewer are running"},
+            {"next": "spawn", "agent": "aw-device", "stage": "Device", "mode": "after", "serial": "emulator-5556",
+             "logged": True},
+            {"next": "wait", "agent": "aw-device"},
+            {"next": "finish", "why": "every check passed", "command": "CLI finish --target TARGET"},
+            {"next": "spawn", "agent": "aw-delivery", "stage": "Delivery", "logged": True},
+            {"next": "wait", "agent": "aw-delivery"},
+            {"next": "watch", "command": "CLI pr wait --target TARGET", "also": ["CLI emulator --target TARGET --stop"]},
+        ], pr_waits=[{"action": "wait", "waiting_for": ["checks"]}, {"action": "merge", "auto_merge": True},
+                     {"action": "merged"}])
+        agents = Agents({"aw-planner": ["READY: 3 AC"], "aw-implementer": ["Implemented: 2 files"],
+                         "aw-reviewer": ["approved, 0 blocking"], "aw-device": ["PASS"], "aw-delivery": ["PR #12 open"]})
+        outcome = self.drive(cli, agents)
+        self.assertEqual(outcome["status"], "merged")
+        self.assertEqual([name for name in agents.names() if not name.startswith("command:")],
+                         ["aw-planner", "aw-implementer", "aw-reviewer", "aw-device", "aw-delivery"])
+        self.assertIn("command:gate --target", agents.names())
+        returned = [call[call.index("--returned") + 1] for call in cli.named("next") if "--returned" in call]
+        self.assertEqual(returned, ["Planner", "Implementer", "Reviewer", "Device", "Delivery"])
+        self.assertTrue(all("--conductor" in call for call in cli.named("next")))
+        self.assertTrue(cli.named("finish"))
+        self.assertTrue(cli.named("emulator", "--target"))
+        self.assertTrue(cli.named("pr", "merge"))
+        finish = cli.named("pr", "finish")
+        self.assertTrue(finish and "--keep-session" in finish[0], "the driver never closes the developer's session")
+        self.assertEqual(cli.named("log")[-1][cli.named("log")[-1].index("--note") + 1], "merged")
+        prompt = agents.launched[[a["agent"] for a in agents.launched].index("aw-implementer")]["prompt"]
+        self.assertIn(f"RUN={self.run_dir}", prompt)
+        self.assertIn("AW_STAGE=Implementer", prompt)
+        self.assertIn("AW_DRIVER=1", prompt)
+
+    def test_a_fix_round_resumes_the_same_implementer(self) -> None:
+        cli = Cli([
+            {"next": "spawn", "agent": "aw-implementer", "stage": "Implementer", "logged": True},
+            {"next": "wait", "agent": "aw-implementer"},
+            {"next": "spawn", "agent": "aw-implementer", "stage": "Implementer", "mode": "fix", "ids": ["G1", "R2"],
+             "resume": True, "logged": True},
+            {"next": "wait", "agent": "aw-implementer"},
+            {"next": "done", "why": "delivered", "command": "CLI status --target TARGET"},
+        ])
+        agents = Agents()
+        self.assertEqual(self.drive(cli, agents)["status"], "done")
+        implementers = [item for item in agents.launched if item["agent"] == "aw-implementer"]
+        self.assertIsNone(implementers[0]["resume"])
+        self.assertEqual(implementers[1]["resume"], "s-aw-implementer")
+        self.assertIn('ids: ["G1", "R2"]', implementers[1]["prompt"])
+
+    def test_team_slices_are_logged_by_the_driver(self) -> None:
+        cli = Cli([
+            {"next": "spawn", "agent": "aw-implementer", "stage": "Implementer", "slices": ["S1", "S2"],
+             "note": "build its slice"},
+            {"next": "wait", "agent": "aw-implementer"},
+            {"next": "done", "why": "delivered"},
+        ])
+        agents = Agents()
+        self.drive(cli, agents)
+        logs = [(call[call.index("--slice") + 1], call[call.index("--status") + 1]) for call in cli.named("log")]
+        self.assertEqual(sorted(logs), [("S1", "completed"), ("S1", "started"), ("S2", "completed"), ("S2", "started")])
+        self.assertFalse([call for call in cli.named("next") if "--returned" in call])
+
+    # ------------------------------------------------------------------ the developer
+
+    def test_ask_user_runs_the_option_the_developer_picked(self) -> None:
+        cli = Cli([
+            {"next": "ask_user", "why": "the device check is partial", "question": "Ship it as is?",
+             "options": {"accept": 'CLI finish --target TARGET --accept-partial "AC2 on a tablet"',
+                         "again": "CLI next --target TARGET"}},
+            {"next": "done", "why": "delivered"},
+        ])
+        self.answers = ["accept"]
+        self.drive(cli, Agents())
+        finish = cli.named("finish")
+        self.assertEqual(finish[0][-2:], ["--accept-partial", "AC2 on a tablet"])
+        self.assertFalse((self.run_dir / driver.FOLDER / driver.QUESTION_FILE).exists())
+
+    def test_a_business_question_fills_the_answer_in(self) -> None:
+        cli = Cli([
+            {"next": "ask_user", "why": "a business question is open",
+             "question": {"id": "Q1", "question": "Which plan sees the badge?"},
+             "then": 'CLI resume --target TARGET --question-id Q1 --answer "…"'},
+            {"next": "done", "why": "delivered"},
+        ])
+        self.answers = ["Only paid plans"]
+        self.drive(cli, Agents())
+        self.assertEqual(cli.named("resume")[0][-2:], ["--answer", '"Only paid plans"'.strip('"')])
+
+    def test_a_business_question_answered_outside_the_driver_is_not_waited_on(self) -> None:
+        asked = {"next": "ask_user", "why": "a business question is open",
+                 "question": {"id": "Q1", "question": "Which plan sees the badge?"},
+                 "then": 'CLI resume --target TARGET --question-id Q1 --answer "…"'}
+        cli = Cli([asked, {"next": "done", "why": "delivered"}])
+        peeks = iter([asked] * 9 + [{"next": "spawn", "why": "the developer answered the Planner's questions"}])
+        original = cli.__call__
+
+        def answers(args: list[str], timeout: float | None) -> tuple[int, dict[str, Any]]:
+            if args[0] == "next" and "--dry-run" in args:
+                return 0, next(peeks)
+            return original(args, timeout)
+
+        self.drive(answers, Agents())  # type: ignore[arg-type]
+        self.assertFalse(cli.named("resume"), "the developer already answered with CLI resume")
+        self.assertFalse((self.run_dir / driver.FOLDER / driver.QUESTION_FILE).exists())
+
+    def test_needs_decision_asks_and_resumes_the_implementer(self) -> None:
+        cli = Cli([
+            {"next": "spawn", "agent": "aw-implementer", "stage": "Implementer", "logged": True},
+            {"next": "wait", "agent": "aw-implementer"},
+            {"next": "wait", "agent": "aw-implementer"},
+            {"next": "done", "why": "delivered"},
+        ])
+        agents = Agents({"aw-implementer": ["NEEDS_DECISION: keep the old API or remove it?", "Implemented"]})
+        self.answers = ["remove it"]
+        self.drive(cli, agents)
+        second = [item for item in agents.launched if item["agent"] == "aw-implementer"][1]
+        self.assertEqual(second["resume"], "s-aw-implementer")
+        self.assertIn("The developer decided: remove it", second["prompt"])
+
+    def test_skipping_the_device_needs_the_developers_own_words(self) -> None:
+        cli = Cli([
+            {"next": "finish", "why": "every check passed",
+             "command": "CLI finish --target TARGET --no-device --developer-said \"<the developer's words asking to "
+                        "skip the device, verbatim>\""},
+            {"next": "done", "why": "delivered"},
+        ])
+        self.answers = ["skip the device, I checked it by hand"]
+        self.drive(cli, Agents())
+        self.assertIn("skip the device, I checked it by hand", cli.named("finish")[0])
+
+    # ------------------------------------------------------------------ judgment goes to one cheap step
+
+    def test_an_answer_with_no_handler_goes_to_one_step_of_the_cheap_model(self) -> None:
+        cli = Cli([{"next": "something_new", "why": "a new kind of step"}, {"next": "done", "why": "delivered"}])
+        agents = Agents({"step": ["DONE: handled"]})
+        self.drive(cli, agents)
+        self.assertEqual(agents.names(), ["step"])
+        self.assertIn('"something_new"', agents.launched[0]["prompt"])
+        self.assertIn("AW_DRIVER=step", agents.launched[0]["prompt"])
+
+    def test_a_step_that_needs_the_developer_asks_then_runs_again(self) -> None:
+        cli = Cli([{"next": "update_spec", "why": "express", "command": 'CLI update-spec --target TARGET --acceptance "a|b"'},
+                   {"next": "done", "why": "delivered"}])
+        agents = Agents({"step": ["ASK: Is the new color for dark mode too?", "DONE: recorded"]})
+        self.answers = ["yes, both themes"]
+        self.drive(cli, agents)
+        self.assertEqual(agents.names(), ["step", "step"])
+        self.assertIn("The developer said: yes, both themes", agents.launched[1]["prompt"])
+
+    def test_a_stuck_loop_asks_the_developer(self) -> None:
+        same = {"next": "update_spec", "why": "the same thing", "command": "CLI update-spec --target TARGET"}
+        cli = Cli([dict(same) for _ in range(driver.MAX_SAME_ANSWER + 1)])
+        self.answers = ["stop"]
+        outcome = self.drive(cli, Agents({"step": ["DONE: x"] * 10}))
+        self.assertEqual(outcome["status"], "stopped")
+
+    # ------------------------------------------------------------------ restart
+
+    def test_a_restarted_driver_logs_the_agent_that_returned_while_it_was_away(self) -> None:
+        cli = Cli([
+            {"next": "wait", "agent": "aw-reviewer", "if_returned": 'CLI next --target TARGET --returned Reviewer'},
+            {"next": "done", "why": "delivered"},
+        ])
+        agents = Agents()
+        self.drive(cli, agents)
+        returned = [call for call in cli.named("next") if "--returned" in call]
+        self.assertEqual(returned[0][returned[0].index("--returned") + 1], "Reviewer")
+        self.assertEqual(agents.launched, [])
+
+    def test_a_restarted_driver_resumes_an_agent_that_had_not_finished(self) -> None:
+        folder = self.run_dir / driver.FOLDER
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / driver.STATE_FILE).write_text(json.dumps({"sessions": {"aw-implementer": "s-old"}}), encoding="utf-8")
+        cli = Cli([{"next": "wait", "agent": "aw-implementer", "why": "the Implementer is working"},
+                   {"next": "wait", "agent": "aw-implementer"},
+                   {"next": "done", "why": "delivered"}])
+        agents = Agents()
+        self.drive(cli, agents)
+        self.assertEqual(agents.launched[0]["resume"], "s-old")
+        self.assertIn("The driver restarted", agents.launched[0]["prompt"])
+
+    # ------------------------------------------------------------------ the PR
+
+    def test_review_comments_become_a_round_pushed_and_answered(self) -> None:
+        (self.run_dir / "pr-feedback.json").write_text(json.dumps({
+            "changes": [{"id": "PR-1", "what": "rename the flag"}],
+            "ask_user": [{"items": ["c9"], "question": "Drop the legacy screen too?", "recommendation": "no"}]}),
+            encoding="utf-8")
+        cli = Cli([
+            {"next": "watch", "command": "CLI pr wait --target TARGET"},
+            {"next": "spawn", "agent": "aw-implementer", "stage": "Implementer", "mode": "fix", "ids": ["PR-1"],
+             "resume": True, "logged": True},
+            {"next": "wait", "agent": "aw-implementer"},
+            {"next": "finish", "command": "CLI finish --target TARGET"},
+            {"next": "watch", "command": "CLI pr wait --target TARGET"},
+        ], pr_waits=[{"action": "respond", "items": [{"id": "c8"}, {"id": "c9"}], "ci": []},
+                     lambda: driver.answer(self.target, "no, keep it") and {"action": "wait"},
+                     {"action": "wait"}, {"action": "merged"}],
+            others={"pr feedback": [{"status": "ok", "changes": 1, "ask_user": 1}, {"status": "ok", "changes": 0}],
+                    "deliver": {"sha": "f00d", "status": "pushed"}})
+        states = iter([{"finished_fingerprint": "old"}, {"finished_fingerprint": "new"}])
+        with mock.patch("android_workflow.cli.load_state", side_effect=lambda target: next(states, {})):
+            agents = Agents({"aw-pr-watcher": ["triaged: 1 change, 1 question", "replied", "replied"]})
+            outcome = self.drive(cli, agents)
+        self.assertEqual(outcome["status"], "merged")
+        deliver = cli.named("deliver")[0]
+        self.assertIn("--keep-body", deliver)
+        self.assertIn("rename the flag", deliver[deliver.index("--subject") + 1])
+        watcher_calls = [call for call in cli.named("log") if "PR Watcher" in call]
+        self.assertTrue(watcher_calls)
+        waits = cli.named("pr", "wait")
+        self.assertIn("--stay", waits[1], "the watch goes on while the developer's answer is pending")
+        decided = [item for item in agents.launched if "The developer decided on ['c9']: no, keep it" in item["prompt"]]
+        self.assertEqual(len(decided), 1, "the answer goes back to the watcher, which replies on the thread")
+
+    def test_a_conflict_goes_to_the_implementer_then_the_gate_then_continue(self) -> None:
+        cli = Cli([{"next": "watch", "command": "CLI pr wait --target TARGET"}],
+                  pr_waits=[{"action": "sync", "reason": "conflict"}, {"action": "closed"}],
+                  others={"pr sync": {"status": "conflict", "files": ["app/A.kt"]},
+                          "pr sync --continue": {"status": "synced"}})
+        agents = Agents()
+        self.assertEqual(self.drive(cli, agents)["status"], "closed")
+        self.assertEqual(agents.names(), ["aw-implementer"])
+        self.assertIn('files: ["app/A.kt"]', agents.launched[0]["prompt"])
+        order = [call[0] if call[0] != "pr" else " ".join(call[:2]) for call in cli.calls]
+        self.assertLess(order.index("gate"), [i for i, name in enumerate(order) if name == "pr sync"][-1])
+
+    def test_auto_merge_off_ends_with_the_pr_ready(self) -> None:
+        cli = Cli([{"next": "watch"}], pr_waits=[{"action": "merge", "auto_merge": False}])
+        self.assertEqual(self.drive(cli, Agents())["status"], "ready")
+        self.assertFalse(cli.named("pr", "merge"))
+
+
+class HelpersTest(unittest.TestCase):
+    def test_command_args(self) -> None:
+        target = Path("/app")
+        self.assertEqual(driver.command_args("CLI gate --target TARGET", target), ["gate", "--target", "/app"])
+        self.assertEqual(driver.command_args("CLI device build --target TARGET (background: the APK)", target),
+                         ["device", "build", "--target", "/app"])
+        self.assertIsNone(driver.command_args('CLI finish --target TARGET --keep-device "<why>"', target))
+        self.assertIsNone(driver.command_args("./gradlew --stop in TARGET", target))
+        self.assertIsNone(driver.command_args('CLI update-spec --target TARGET --answer "…"', target))
+
+    def test_split_then(self) -> None:
+        self.assertEqual(driver.split_then("CLI approve --target TARGET deliver, then CLI next --target TARGET"),
+                         ["CLI approve --target TARGET deliver", "CLI next --target TARGET"])
+
+    def test_choose_option(self) -> None:
+        options = {"accept": "a", "again": "b", "draft": "c"}
+        self.assertEqual(driver.choose_option("2", options), "again")
+        self.assertEqual(driver.choose_option("Draft please", options), "draft")
+        self.assertIsNone(driver.choose_option("hmm", options))
+
+    def test_the_driver_never_bypasses_permissions(self) -> None:
+        with mock.patch.object(driver, "config", return_value={"permission_mode": "bypassPermissions"}):
+            with self.assertRaises(ValueError):
+                driver.permission_mode(Path("/app"))
+
+    def test_headless_agent_command(self) -> None:
+        with mock.patch.object(driver, "permission_mode", return_value="auto"):
+            argv = driver.Host(Path("/app")).agent_command("aw-planner", "hi", "strong", None)
+            resumed = driver.Host(Path("/app")).agent_command("aw-implementer", "go", "standard", "s1")
+        self.assertEqual(argv[:2], ["claude", "-p"])
+        self.assertIn("opus", argv)
+        self.assertEqual(argv[argv.index("--agent") + 1], "aw-planner")
+        self.assertEqual(argv[argv.index("--permission-mode") + 1], "auto")
+        self.assertEqual(resumed[resumed.index("--resume") + 1], "s1")
+        self.assertIn("sonnet", resumed)
+
+
+if __name__ == "__main__":
+    unittest.main()

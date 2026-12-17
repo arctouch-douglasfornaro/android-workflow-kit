@@ -251,3 +251,26 @@ class CodexTests(HostTests):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DriverSessionTests(HostTests):
+    """The driver's headless agents are sessions of their own (`claude -p --agent`), not subagents."""
+
+    def headless(self, prompt: str, requests: list[tuple[float, int]]) -> Path:
+        folder = self.claude / "projects" / "-app"
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / f"headless-{next(IDS)}.jsonl"
+        path.write_text(json.dumps({"type": "user", "timestamp": iso(requests[0][0]), "cwd": str(self.root),
+                                    "message": {"role": "user", "content": prompt}}) + "\n", encoding="utf-8")
+        claude_requests(path, requests)
+        return path
+
+    def test_a_driver_agent_bills_its_stage_and_a_step_bills_the_orchestrator(self) -> None:
+        now = time.time()
+        self.headless(self.prompt("\nAW_STAGE=Implementer\nAW_DRIVER=1"), [(now, 1000), (now + 1, 1000)])
+        self.headless(self.prompt("\nAW_DRIVER=step\nAW_STAGE=orchestrator"), [(now + 2, 500)])
+        cost = usage.run_cost(self.root, self.run, now - 10, prices={})
+        self.assertIsNotNone(cost)
+        stages = cost["stages"] if "stages" in cost else cost
+        self.assertEqual(stages["T4"]["requests"], 2)
+        self.assertEqual(stages["orchestrator"]["requests"], 1)

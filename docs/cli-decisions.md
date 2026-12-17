@@ -987,3 +987,39 @@ a bold span of the app's custom font as regular where Robolectric drew it bold. 
 interaction steps, qualifiers, any state that says `engine: robolectric` (typography), and modules where a
 generated @Preview does not build (no preview tooling: recorded once, never retried). A compile error in
 the agent's own content is the agent's to fix, not a reason to switch engines.
+
+## A script drives the ticket, not an orchestrator session
+
+Over 30 days the orchestrator was 59% of the workflow's spend (US$ 420 of US$ 707, US$ 2.61 a run), almost
+all of it cache reads: every turn of an Opus session reread 100k to 144k tokens to carry out one answer of
+`next`. `next` already decides every step from the run's files, so carrying the answer out needs no model.
+`--returned` and `--wait` (one call per return, waits inside the CLI) cut turns but not the reread, and the
+conductor (a cheaper subagent) stayed opt-in and unused.
+
+`CLI run` (`driver.py`) is the loop in code. Each answer kind has a handler: commands and `also` run as
+processes, a `spawn` starts the agent headless and keeps its session id for the resume of a fix round, a
+return is logged with `next --returned`, a wait blocks in the process, and after the PR opens the same
+process runs the watch to the merge. Three choices shaped it:
+
+- **Headless agents, not subagents.** Only a session can call the Agent tool, and a session is what costs.
+  `claude -p --agent aw-X` (as the evals already run them) gives the same role file and tier; the office
+  still shows each agent because the stages are logged through the CLI, and `usage.py` bills a session whose
+  first prompt carries `AW_DRIVER=1` to its `AW_STAGE`. The agents run with `orchestrator.permission_mode`
+  (`auto` by default) under the developer's allowlist and hooks; `bypassPermissions` is refused, since a
+  real repository is not an eval sandbox.
+- **Judgment goes to one short call, not to a session.** A few steps need words the run's files do not
+  hold: the AC of an express ticket, a Figma frame, a command with a placeholder, an answer kind the driver
+  does not know. Each is one headless call of `orchestrator.step_model` with the answer as input, which
+  replies `DONE`, `BLOCKED` or `ASK`. So a new answer kind in `decide.py` never strands a run; it costs one
+  cheap call until it gets a handler.
+- **The developer through a file.** A question goes to `RUN/driver/question.json` with a notification and
+  waits for `CLI run --answer`. The session that started the driver runs `CLI run` in the background and is
+  woken only by a question or the end, so a run with no question costs the session two turns. In the watch,
+  questions wait while `pr wait --stay` goes on, as the skill already required.
+
+One driver per run reuses the conductor's claim (`next --conductor driver-<pid>`). A restarted driver reads
+`RUN/driver/state.json`: an agent process still alive is waited on (the agents run in their own process
+group, so they outlive the driver), one whose stage `next` still waits for is logged, one that was cut off
+is resumed with its session id. `pr finish --keep-session` removes the worktree without stopping the
+session in the checkout: the driver is not that session, and the developer may be talking in it.
+`orchestrator.mode: llm` keeps the old loop.

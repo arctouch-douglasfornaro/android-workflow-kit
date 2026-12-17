@@ -1520,7 +1520,7 @@ def dispatch(target: Path, args: Any) -> tuple[dict[str, Any], int]:
                 number = None
         if not number:
             raise ValueError("finish needs --pr: this run has no PR on record")
-        result = finish(target, int(number), "WATCH")
+        result = finish(target, int(number), "WATCH", hand_session=not getattr(args, "keep_session", False))
         return result, 0 if result["status"] in {"finished", "open"} else 1
     if args.action == "base":
         if not getattr(args, "set_base", None):

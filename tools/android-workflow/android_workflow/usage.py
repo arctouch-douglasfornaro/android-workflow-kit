@@ -347,6 +347,8 @@ DEFAULT_PRICES: dict[str, dict[str, float]] = {
     "claude-haiku-5-5": {"input": 0.1, "cache_write_1h": 0.2, "cache_write_5m": 0.125, "cache_read": 0.01, "output": 0.5},
 }
 ORCHESTRATOR = "orchestrator"
+DRIVER_AGENT = "AW_DRIVER=1"  # the first prompt of an agent the driver started headless (`driver.py`)
+DRIVER_STEP = "AW_DRIVER=step"  # one step of the driver's cheap model
 RUN_MENTION = re.compile(r"(?:([^\s\"'=`(]+)/)?\.ai/workflow/([A-Za-z0-9][A-Za-z0-9_.-]*)")
 PRE_START_SECONDS = 1800  # the orchestrator's turns before `start` (reading the ticket) belong to the run
 
@@ -596,6 +598,21 @@ def run_cost(target: Path, run: Path, since: float, prices: dict[str, dict[str, 
     for path in _recent("projects/*/*.jsonl", since):
         if not _names(path, f".ai/workflow/{run.name}"):
             continue  # a session that never names the run: searched, never parsed
+        prompt = _first_prompt(path)
+        if prompt and DRIVER_AGENT in prompt and _names_run(prompt, target, run):
+            # The driver's headless agent (`claude -p --agent aw-…`): a session of its own, billed to its stage.
+            stage, _ = _marker(prompt)
+            item = _session(path)
+            for when, model, tokens in item.requests.values():
+                if when >= since:
+                    _add(stages, stage or "other", "claude", model, tokens)
+            continue
+        if prompt and DRIVER_STEP in prompt and _names_run(prompt, target, run):
+            item = _session(path)  # one step of the driver's cheap model: the orchestrator's cost
+            for when, model, tokens in item.requests.values():
+                if when >= since:
+                    _add(stages, ORCHESTRATOR, "claude", model, tokens)
+            continue
         item = _session(path)
         if not item.mentions or not ({str(target), str(run.parent.parent.parent)} & item.roots):
             continue  # a session that never names this app's run folder (another app's run of the same name)
