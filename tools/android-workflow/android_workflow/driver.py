@@ -105,6 +105,26 @@ def permission_mode(target: Path) -> str:
     return chosen
 
 
+# Read-only tracker tools of the terminal's server that a headless step may call without a prompt.
+TERMINAL_TRACKER_TOOLS = ("linear__get_issue", "linear__list_comments", "linear__get_attachment",
+                          "linear__extract_images", "linear__get_document")
+
+
+def terminal_mcp_args() -> list[str]:
+    """`--mcp-config` for the MCP server of the terminal app the driver runs under, if any. A headless
+    `claude -p` loads only the user's servers, and the terminal's server is passed to its sessions on their
+    command line, so a step lost the tracker (a Linear ticket read as "connector unauthorized") while the
+    session that started the run could read it. The token stays in the environment: the config names it."""
+    hook, token = os.environ.get("TERMINAL_ONE_HOOK_URL", ""), os.environ.get("TERMINAL_ONE_MCP_TOKEN", "")
+    match = re.match(r"(https?://[^/]+)/", hook + "/")
+    if not (match and token):
+        return []
+    server = {"type": "http", "url": f"{match.group(1)}/mcp",
+              "headers": {"Authorization": "Bearer ${TERMINAL_ONE_MCP_TOKEN}"}}
+    tools = ",".join(f"mcp__terminal-one__{name}" for name in TERMINAL_TRACKER_TOOLS)
+    return ["--mcp-config", json.dumps({"mcpServers": {"terminal-one": server}}), "--allowedTools", tools]
+
+
 def agent_tier(agent: str) -> str:
     try:
         head = (AGENTS_DIR / f"{agent}.md").read_text(encoding="utf-8")[:2000]
@@ -248,9 +268,10 @@ class Host:
         return base + ["--", prompt]
 
     def step_command(self, prompt: str, model: str) -> list[str]:
-        # A step may need the developer's tracker or Figma tools: the host's MCP servers load.
+        # A step may need the developer's tracker or Figma tools: the host's MCP servers load, plus the
+        # terminal's own server when the driver runs under one.
         return ["claude", "-p", "--output-format", "json", "--model", model, "--permission-mode",
-                permission_mode(self.target), "--", prompt]
+                permission_mode(self.target), *terminal_mcp_args(), "--", prompt]
 
     def result(self, out: Path, err: Path, returncode: int | None) -> Result:
         answer = parse_json(_read_text(out))

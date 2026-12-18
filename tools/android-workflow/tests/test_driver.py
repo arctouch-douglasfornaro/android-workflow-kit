@@ -418,6 +418,19 @@ class HelpersTest(unittest.TestCase):
         resumed = host.agent_command("aw-implementer", "go", "standard", "s1")
         self.assertEqual(resumed[:3], ["codex", "exec", "resume"])
 
+    def test_steps_load_the_terminal_mcp_server(self) -> None:
+        env = {"TERMINAL_ONE_HOOK_URL": "http://127.0.0.1:5000/agent/hook", "TERMINAL_ONE_MCP_TOKEN": "t"}
+        with mock.patch.object(driver, "config", return_value={}), mock.patch.dict("os.environ", env):
+            argv = driver.Host(Path("/app")).step_command("hi", "sonnet")
+        config = json.loads(argv[argv.index("--mcp-config") + 1])["mcpServers"]["terminal-one"]
+        self.assertEqual(config["url"], "http://127.0.0.1:5000/mcp")
+        self.assertIn("${TERMINAL_ONE_MCP_TOKEN}", config["headers"]["Authorization"])
+        self.assertIn("mcp__terminal-one__linear__get_issue", argv[argv.index("--allowedTools") + 1])
+        self.assertEqual(argv[-2:], ["--", "hi"])
+        with mock.patch.object(driver, "config", return_value={}), \
+                mock.patch.dict("os.environ", {"TERMINAL_ONE_HOOK_URL": "", "TERMINAL_ONE_MCP_TOKEN": ""}):
+            self.assertNotIn("--mcp-config", driver.Host(Path("/app")).step_command("hi", "sonnet"))
+
     def test_driver_host_follows_the_running_agent(self) -> None:
         with mock.patch.object(driver, "config", return_value={}), \
                 mock.patch.dict("os.environ", {"ANDROID_WORKFLOW_DRIVER_HOST": ""}), \

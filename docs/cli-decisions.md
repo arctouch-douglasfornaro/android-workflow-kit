@@ -1046,6 +1046,13 @@ developer opens a page with `/android-workflow office` or `/android-workflow das
 session cannot start a browser, so the link is the fallback). `CLI dashboard` takes `--target` like every
 other command, because `$android-workflow dashboard` in Codex passed it and failed on the unknown flag.
 
+A driver step (the ticket read included) gets the terminal app's MCP server through `--mcp-config` when
+`TERMINAL_ONE_HOOK_URL` and `TERMINAL_ONE_MCP_TOKEN` are set, with its read-only tracker tools allowed: a
+headless `claude -p` loads only the user's servers, so on 2026-12-18 every ticket the autopilot started on
+Claude was planned from its title ("Linear connector unauthorized") and stopped on a question, while the
+session that started it could read Linear. The config names the token variable; the token never lands in
+an argument.
+
 The agents run on the agent that started `CLI run` unless `--host`, `ANDROID_WORKFLOW_DRIVER_HOST` or
 `orchestrator.host` says otherwise: a ticket started from Codex fell back to Claude when the session forgot
 `--host codex`. On Codex the sandbox is set with `-c sandbox_mode="workspace-write"`, not a flag:
