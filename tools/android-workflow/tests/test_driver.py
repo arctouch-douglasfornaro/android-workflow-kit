@@ -127,6 +127,32 @@ class DriverTest(unittest.TestCase):
                 mock.patch("android_workflow.conductor.hand_back"):
             return self.driver(cli, agents).drive()
 
+    def test_milestones_wake_the_session(self) -> None:
+        folder = self.run_dir / driver.FOLDER
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / driver.LOG_FILE).write_text("\n".join([
+            "10:00:00 Planner: started (strong) — plan", "10:04:00 Planner: DONE. Plan written.",
+            "10:04:01 step (sonnet): planner_done", "10:20:00 Default taken for business-1: verify-only",
+            "10:30:00 PR open: watching it until it is merged"]) + "\n", encoding="utf-8")
+        with mock.patch.object(driver, "pending", return_value={"driver": "running", "pid": 1}):
+            got = driver.await_event(self.target, since=0, sleep=lambda _: None)
+            self.assertEqual(got["event"], "progress")
+            self.assertEqual(got["since"], 5)
+            self.assertEqual([line[9:20] for line in got["lines"]],
+                             ["Planner: DO", "Default tak", "PR open: wa"])
+            self.assertEqual(driver.await_event(self.target, since=5, limit=0, sleep=lambda _: None)["event"],
+                             "timeout")
+            self.assertEqual(driver.await_event(self.target, limit=0, sleep=lambda _: None)["event"], "timeout")
+
+    def test_a_default_the_cli_took_goes_in_the_log(self) -> None:
+        made = self.driver(Cli([]), Agents({}))
+        (self.run_dir / "run-state.json").write_text(json.dumps(
+            {"assumed": [{"id": "business-1", "answer": "verify-only"}]}), encoding="utf-8")
+        made.report_assumed()
+        made.report_assumed()
+        log = (self.run_dir / driver.FOLDER / driver.LOG_FILE).read_text(encoding="utf-8")
+        self.assertEqual(log.count("Default taken for business-1: verify-only"), 1)
+
     # ------------------------------------------------------------------ the whole run
 
     def test_ticket_to_merge(self) -> None:
@@ -430,6 +456,30 @@ class HelpersTest(unittest.TestCase):
         with mock.patch.object(driver, "config", return_value={}), \
                 mock.patch.dict("os.environ", {"TERMINAL_ONE_HOOK_URL": "", "TERMINAL_ONE_MCP_TOKEN": ""}):
             self.assertNotIn("--mcp-config", driver.Host(Path("/app")).step_command("hi", "sonnet"))
+
+    def test_a_ticket_the_tracker_cannot_read_stops_before_start(self) -> None:
+        calls: list[list[str]] = []
+
+        def cli(args, timeout=0):
+            calls.append(args)
+            return 0, {}
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(driver, "fetch_ticket", return_value={"error": "connector unauthorized"}):
+            with self.assertRaises(driver.Stop) as stopped:
+                driver.prestart(Path(tmp), "AB-1", "Title", cli=cli, host=driver.Host(Path(tmp)), say=lambda _: None)
+            self.assertEqual(stopped.exception.status, "blocked")
+            self.assertIn("connector unauthorized", stopped.exception.why)
+            self.assertIn("--description", stopped.exception.why)
+            self.assertFalse(any(args[0] == "start" for args in calls))
+
+            def wrote(target, ticket, folder, host, say):
+                (folder / "ticket-source.md").write_text("# AB-1\n", encoding="utf-8")
+                return {"title": "Title", "summary": "text"}
+
+            with mock.patch.object(driver, "fetch_ticket", side_effect=wrote):
+                driver.prestart(Path(tmp), "AB-1", "Title", cli=cli, host=driver.Host(Path(tmp)), say=lambda _: None)
+            self.assertTrue(any(args[0] == "start" for args in calls))
 
     def test_driver_host_follows_the_running_agent(self) -> None:
         with mock.patch.object(driver, "config", return_value={}), \

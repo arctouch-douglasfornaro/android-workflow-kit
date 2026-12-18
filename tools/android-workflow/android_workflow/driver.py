@@ -448,7 +448,19 @@ class Driver:
         code, answer = self.cli(*args, timeout=900)
         if code != 0 or not answer.get("next"):
             raise Stop("blocked", f"`next` failed: {str(answer.get('error') or answer)[:300]}")
+        self.report_assumed()
         return answer
+
+    def report_assumed(self) -> None:
+        """A question the CLI answered with its own default (`autonomy.questions=default`) goes in the log, so
+        the session relays it: nobody saw the default the run took, only the PR it led to."""
+        try:
+            assumed = json.loads((self.run / "run-state.json").read_text(encoding="utf-8")).get("assumed") or []
+        except (OSError, ValueError):
+            return
+        for entry in assumed[getattr(self, "assumed_seen", 0):]:
+            self.say(f"Default taken for {entry.get('id')}: {str(entry.get('answer'))[:200]}")
+        self.assumed_seen = len(assumed)
 
     def run_command(self, text: str, why: str = "", timeout: float | None = 1800) -> tuple[int, dict[str, Any]]:
         """A command from an answer: the CLI's own when it is complete, else one step of the cheap model."""
@@ -1225,6 +1237,11 @@ def prestart(target: Path, ticket: str, title: str, *, worktree: bool = False, l
         (run_folder / "ticket-source.md").write_text(f"# {ticket} {title}\n\n{description}\n", encoding="utf-8")
     elif fetch and not (run_folder / "ticket-source.md").is_file():
         found = fetch_ticket(target, ticket, run_folder, host or host_for(target), say)
+        if not (run_folder / "ticket-source.md").is_file():
+            # Planning from the title alone built a test-only PR: an autonomous run answered the Planner's
+            # "what does the ticket ask?" with its own default. Stop before anything runs instead.
+            raise Stop("blocked", f"could not read {ticket} from the tracker: {str(found.get('error') or 'no answer')[:300]}"
+                       " · fix the tracker access, or start again with --description and the ticket's text")
     start = ["start", "--target", str(target), "--id", ticket, "--title", title or str(found.get("title") or ticket)]
     text = description or str(found.get("summary") or "")
     if text:
@@ -1269,7 +1286,7 @@ def _setup_agent(target: Path, entry: dict[str, Any], host: Host,
 def fetch_ticket(target: Path, ticket: str, folder: Path, host: Host,
                  say: Callable[[str], None]) -> dict[str, Any]:
     """The tracker's issue and comments, read once by a cheap model with the host's tracker tools and saved
-    as `RUN/ticket-source.md` for the Planner. A failure is not a stop: the title is enough to plan from."""
+    as `RUN/ticket-source.md` for the Planner. A failure returns `{"error": why}`; `prestart` stops on it."""
     from android_workflow.review import ticket_source, tickets_config
 
     try:
@@ -1293,10 +1310,13 @@ def fetch_ticket(target: Path, ticket: str, folder: Path, host: Host,
         popen = _popen(host.step_command(prompt, model), raw, err, target, {**os.environ, "AW_DRIVER": "step"})
         popen.wait(timeout=STEP_TIMEOUT)
     except (OSError, subprocess.TimeoutExpired) as error:
-        say(f"ticket: not read ({error}); planning from the title")
-        return {}
+        say(f"ticket: not read ({error})")
+        return {"error": str(error)}
     result = host.result(raw, err, popen.returncode)
-    return parse_json(result.text)
+    found = parse_json(result.text)
+    if not (folder / "ticket-source.md").is_file():
+        return {**found, "error": result.first_line or "the tracker read wrote no ticket-source.md"}
+    return found
 
 
 # ---------------------------------------------------------------- the `run` command
@@ -1349,10 +1369,27 @@ def pending(target: Path, pid: int | None = None) -> dict[str, Any]:
     return result
 
 
+# driver.log lines the developer's session relays: an agent's verdict, a default taken, the PR, the merge.
+MILESTONE = re.compile(r"^\S+ (?:(?:Planner|Tech Lead|Implementer|Reviewer|Device|Delivery|PR Watcher|Media)"
+                       r"[^:]{0,20}: (?!started\b)|Default taken|PR open|merge:)")
+
+
+def progress(target: Path, since: int) -> tuple[list[str], int]:
+    """The milestone lines of `RUN/driver/driver.log` after line `since`, and the log's line count."""
+    from android_workflow.paths import run_dir
+
+    try:
+        lines = (run_dir(target) / FOLDER / LOG_FILE).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return [], since
+    return [line[:240] for line in lines[since:] if MILESTONE.match(line)], len(lines)
+
+
 def await_event(target: Path, seen: str | None = None, sleep: Callable[[float], None] = time.sleep,
-                limit: float | None = None, pid: int | None = None) -> dict[str, Any]:
+                limit: float | None = None, pid: int | None = None, since: int | None = None) -> dict[str, Any]:
     """Block until the driver asks a question (other than `seen`), ends, or dies: the session's background
-    task that wakes it only when the developer is needed."""
+    task. With `since` (a driver.log line count) a milestone after it also wakes the session (`progress`),
+    so its tab shows the run: a run whose questions all took defaults never woke it before the merge."""
     start = time.monotonic()
     while True:
         now = pending(target, pid)
@@ -1361,6 +1398,10 @@ def await_event(target: Path, seen: str | None = None, sleep: Callable[[float], 
             return {"event": "question", **now}
         if now["driver"] != "running":
             return {"event": now["driver"], **now}
+        if since is not None:
+            lines, count = progress(target, since)
+            if lines:
+                return {"event": "progress", "lines": lines[-8:], "since": count, **now}
         if limit is not None and time.monotonic() - start >= limit:
             return {"event": "timeout", **now}
         sleep(POLL_SECONDS)

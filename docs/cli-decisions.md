@@ -1053,6 +1053,11 @@ Claude was planned from its title ("Linear connector unauthorized") and stopped 
 session that started it could read Linear. The config names the token variable; the token never lands in
 an argument.
 
+A ticket the tracker read cannot write to `RUN/ticket-source.md` stops the run before `start` (`blocked`, with
+the read's own reason and the `--description` way out). Planning from the title let one of those runs
+answer the Planner's "what does the ticket ask?" with the question's own default under
+`autonomy.questions=default`, and it delivered a PR with tests and no change.
+
 The agents run on the agent that started `CLI run` unless `--host`, `ANDROID_WORKFLOW_DRIVER_HOST` or
 `orchestrator.host` says otherwise: a ticket started from Codex fell back to Claude when the session forgot
 `--host codex`. On Codex the sandbox is set with `-c sandbox_mode="workspace-write"`, not a flag:

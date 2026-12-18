@@ -5031,6 +5031,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     run_parser.add_argument("--await", action="store_true", dest="await_event",
                             help="block until the driver asks a question, ends or dies (a session's background task)")
     run_parser.add_argument("--seen", help="--await: a question id already shown to the developer")
+    run_parser.add_argument("--since", type=int,
+                            help="also wake on a milestone after this driver.log line (`progress`, its `since`)")
     run_parser.add_argument("--limit", type=float,
                             help="--await: answer `timeout` after this many seconds (a host with no background notices)")
     run_parser.add_argument("--stop", action="store_true", help="stop the driver of this run")
@@ -5756,9 +5758,10 @@ def run_command(args: Any) -> dict[str, Any]:
         answered = driver.answer(target, args.answer, args.question)
         if not args.await_event:
             return answered
-        return {"answered": answered, **driver.await_event(target, seen=answered.get("id"), limit=args.limit)}
+        return {"answered": answered, **driver.await_event(target, seen=answered.get("id"), limit=args.limit,
+                                                             since=args.since)}
     if args.await_event:
-        return driver.await_event(target, seen=args.seen, limit=args.limit)
+        return driver.await_event(target, seen=args.seen, limit=args.limit, since=args.since)
     if not args.serve and driver.mode(target) == "llm":
         return {"status": "llm", "why": "orchestrator.mode is llm in this project: the session loops on `next` itself"}
     if args.id and not args.serve:
@@ -5825,7 +5828,11 @@ def run_command(args: Any) -> dict[str, Any]:
                 return {**started, "event": "stopped", "why": "the driver ended before the run started: see "
                                                               + str(workflow_root(target) / f"driver-{ticket_slug(args.id)}.log")}
             time.sleep(3)
-    return {**started, **driver.await_event(target, seen=args.seen, pid=started.get("pid"), limit=args.limit)}
+    if not has_run:
+        # The run exists now: wake the session once, so the developer gets the office link right away.
+        return {**started, "event": "started", "since": 0}
+    return {**started, **driver.await_event(target, seen=args.seen, pid=started.get("pid"), limit=args.limit,
+                                            since=args.since)}
 
 
 def main(argv: list[str] | None = None) -> int:

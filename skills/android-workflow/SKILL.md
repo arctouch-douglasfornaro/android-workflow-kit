@@ -183,12 +183,16 @@ tracker itself. Its answer:
 - `status: llm` (the project set `orchestrator.mode: llm`): skip this section and follow *Execute*.
 - Otherwise the driver (a script, `driver.py`) runs everything in *Execute* by itself, from the workspace
   to the merge: the agents run headless, the CLI decides every step, and no turn of yours is spent on the
-  loop. Run the command in the background (Claude Code: `run_in_background`) and end your turn with one line
-  (the office link from `CLI status --target T` once the run exists). The task's end wakes you with an
-  `event`:
+  loop. Run the command in the background (Claude Code: `run_in_background`) and end your turn with one line.
+  The task's end wakes you with an `event`; after `started` and `progress`, run `CLI run --target T --await
+  --since <its since>` in the background again, so the tab shows the run. After a `question` start no wait:
+  ask, end your turn, and let the `--answer` command below wait:
+  - `started`: the run exists; paste its `office_message`.
+  - `progress`: write its `lines` as they are, one bullet each (an agent's verdict, a default the CLI took
+    for a question, the PR link, the merge), nothing else.
   - `question`: ask the developer its `question.question` once, word for word, with its `options` as the
     choices (AskUserQuestion when the host has it). Then run `CLI run --target T --answer "<their reply,
-    verbatim>"` in the background the same way. Never answer for the developer.
+    verbatim>" --since <the last since>` in the background the same way. Never answer for the developer.
   - `ended`: say its `ended` and `why` in one line (`merged`, `closed`, `ready`, `done`, `needs_user`,
     `blocked`, `stopped`) with the office link; a `blocked` or `needs_user` says what the developer does.
   - `stopped` (the driver died): run `CLI run --target T` again; it resumes where the run is.
