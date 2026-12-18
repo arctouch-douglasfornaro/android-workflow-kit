@@ -187,7 +187,7 @@ tracker itself. Its answer:
   The task's end wakes you with an `event`; after `started` and `progress`, run `CLI run --target T --await
   --since <its since>` in the background again, so the tab shows the run. After a `question` start no wait:
   ask, end your turn, and let the `--answer` command below wait:
-  - `started`: the run exists; paste its `office_message`.
+  - `started`: the run exists; paste its `office_message` and its `target` (the worktree the run works in).
   - `progress`: write its `lines` as they are, one bullet each (an agent's verdict, a default the CLI took
     for a question, the PR link, the merge), nothing else.
   - `question`: ask the developer its `question.question` once, word for word, with its `options` as the
@@ -196,9 +196,22 @@ tracker itself. Its answer:
   - `ended`: say its `ended` and `why` in one line (`merged`, `closed`, `ready`, `done`, `needs_user`,
     `blocked`, `stopped`) with the office link; a `blocked` or `needs_user` says what the developer does.
   - `stopped` (the driver died): run `CLI run --target T` again; it resumes where the run is.
-- The developer writes while it runs: a correction or an answer → `CLI run --target T --answer "…"`; "stop"
-  → `CLI run --target T --stop`; "status" → `CLI run --target T --status`. Never run `next`, `log`, `pr wait`
-  or spawn a workflow agent while the driver runs: the CLI refuses a `next` from anyone else.
+- The developer writes while it runs:
+  - the reply to an open question → `CLI run --target T --answer "…"`;
+  - anything else about the ticket (a requirement they remembered, a correction, "also do X", "don't touch Y")
+    → `CLI run --target T --tell "<their words, verbatim>"`, then one line: the agent at work takes it now (the
+    Planner, Tech Lead or Implementer is resumed with it), a finished change gets one more Implementer round
+    (after the PR, pushed to it), and the Reviewer checks it. Never change the code yourself while it runs;
+  - "stop", "cancel", "para" → `CLI run --target T --stop` (the driver and every agent it started);
+  - "status" → `CLI run --target T --status`.
+  Never run `next`, `log`, `pr wait` or spawn a workflow agent while the driver runs: the CLI refuses a `next`
+  from anyone else.
+- The run belongs to this session: closing it (or quitting the agent) cancels the run, its agents and its
+  device within seconds; `CLI run --target T` from a new session resumes it. A run started with `--detach`
+  belongs to no session.
+- Once the driver ended (`ready`, `done`, `needs_user`, `blocked`, `stopped`) and the developer wants to change
+  the PR, work in the run's `target` (its worktree) from this session, or `CLI run --target T` again to let
+  the workflow do it.
 - A host with no background notices: run it in the foreground with `--limit 570` (and `--await` once the run
   exists) and again while it answers `event: timeout`.
 

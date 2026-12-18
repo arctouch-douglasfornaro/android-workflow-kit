@@ -30,6 +30,7 @@ import signal
 import subprocess
 import sys
 import time
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
@@ -42,6 +43,7 @@ FOLDER = "driver"
 STATE_FILE = "state.json"
 QUESTION_FILE = "question.json"
 ANSWER_FILE = "answer.json"
+NOTES_FILE = "notes.jsonl"  # what the developer told the run while it went (`CLI run --tell`)
 LOG_FILE = "driver.log"
 CLAUDE_MODELS = {"strong": "opus", "standard": "sonnet", "fast": "haiku"}
 CODEX_STANDARD = "gpt-6.1-terra"
@@ -62,6 +64,7 @@ AGENT_TIMEOUT = 4 * 3600
 STEP_TIMEOUT = 20 * 60
 PR_WAIT_TIMEOUT = 3300
 MAX_SAME_ANSWER = 6  # the same recorded answer this many times in a row with nothing running: the loop is stuck
+EDITING = frozenset({"aw-planner", "aw-tech-lead", "aw-implementer"})  # a note reaches them while they work
 MAX_SAME_RESUME = 3  # an agent resumed this many times in a row for the same reason: it cannot fix it alone
 WORD = re.compile(r"^\W*([A-Z][A-Z_]{2,})\b")
 
@@ -209,6 +212,15 @@ class Proc:
             return self.popen.poll() is None
         return _pid_alive(self.pid)
 
+    def kill(self) -> None:
+        """The whole process group: an agent runs in its own session, with its tools under it."""
+        if self.pid:
+            with contextlib.suppress(OSError):
+                os.killpg(os.getpgid(int(self.pid)), signal.SIGTERM)
+        if self.popen is not None:
+            with contextlib.suppress(OSError):
+                self.popen.kill()
+
     def to_json(self) -> dict[str, Any]:
         return {"key": self.key, "kind": self.kind, "pid": self.pid, "agent": self.agent, "role": self.role,
                 "slice": self.slice_id, "out": self.out, "err": self.err, "started": self.started,
@@ -258,7 +270,8 @@ class Host:
     def __init__(self, target: Path) -> None:
         self.target = target
 
-    def agent_command(self, agent: str, prompt: str, tier: str, session: str | None) -> list[str]:
+    def agent_command(self, agent: str, prompt: str, tier: str, session: str | None,
+                      new_session: str | None = None) -> list[str]:
         model = CLAUDE_MODELS.get(tier, "sonnet")
         base = ["claude", "-p", "--output-format", "json", "--model", model, "--permission-mode",
                 permission_mode(self.target), "--strict-mcp-config"]
@@ -266,6 +279,8 @@ class Host:
             base += ["--agent", agent]
         if session:
             base += ["--resume", session]
+        elif new_session:  # known before the agent ends: one stopped mid-round is still resumed (a note)
+            base += ["--session-id", new_session]
         return base + ["--", prompt]
 
     def step_command(self, prompt: str, model: str) -> list[str]:
@@ -295,7 +310,8 @@ CODEX_SANDBOX = ["--skip-git-repo-check", "-c", 'sandbox_mode="workspace-write"'
 class CodexHost(Host):
     name = "codex"
 
-    def agent_command(self, agent: str, prompt: str, tier: str, session: str | None) -> list[str]:
+    def agent_command(self, agent: str, prompt: str, tier: str, session: str | None,
+                      new_session: str | None = None) -> list[str]:
         pointer = ""
         if agent.startswith("aw-"):
             pointer = (f"Read `{AGENTS_DIR / (agent + '.md')}` and act exactly as that role: it is the "
@@ -353,7 +369,7 @@ class Driver:
                  spawn_process: Callable[..., Any] | None = None,
                  sleep: Callable[[float], None] = time.sleep, notify: Callable[[str], None] | None = None,
                  ticket: str | None = None, no_commit: bool = False, no_push: bool = False,
-                 no_pr: bool = False) -> None:
+                 no_pr: bool = False, owner: int | None = None) -> None:
         self.target = Path(target)
         self.host = host or host_for(self.target)
         self.no_device = no_device
@@ -363,7 +379,9 @@ class Driver:
         self.no_watch = no_watch or no_commit or no_push or no_pr
         self._cli = cli
         self._spawn_process = spawn_process or _popen
-        self.sleep = sleep
+        self._sleep = sleep
+        # The developer's session that started this driver: when it closes, the run is cancelled.
+        self.owner = owner
         self._notify = notify
         self.ticket = ticket
         self.id = f"driver-{os.getpid()}"
@@ -372,6 +390,8 @@ class Driver:
         self.repeats = 0
         self.last_key = ""
         self.resumes: dict[str, tuple[str, int]] = {}  # agent key → (why of its last resume, times in a row)
+        self.notes_seen = 0  # lines of RUN/driver/notes.jsonl already acted on
+        self.interrupted: dict[str, str] = {}  # agent key → the note it was stopped for, resumed with it
         self.questions = 0
 
     # ---- files
@@ -400,7 +420,7 @@ class Driver:
         with contextlib.suppress(OSError, FileNotFoundError):
             state = {"pid": os.getpid(), "id": self.id, "host": self.host.name, "at": round(time.time(), 3),
                      "procs": {key: proc.to_json() for key, proc in self.procs.items()},
-                     "sessions": self.sessions, **extra}
+                     "sessions": self.sessions, "owner": self.owner, "notes_seen": self.notes_seen, **extra}
             _write_json(self.folder / STATE_FILE, state)
 
     def load(self) -> None:
@@ -408,12 +428,133 @@ class Driver:
         with contextlib.suppress(OSError, ValueError, FileNotFoundError):
             state = json.loads((self.folder / STATE_FILE).read_text(encoding="utf-8"))
             self.sessions = dict(state.get("sessions") or {})
+            self.notes_seen = int(state.get("notes_seen") or 0)
             for key, item in (state.get("procs") or {}).items():
                 proc = Proc(key=key, kind=item.get("kind", "agent"), pid=item.get("pid"), agent=item.get("agent", ""),
                             role=item.get("role", ""), slice_id=item.get("slice"), out=item.get("out", ""),
                             err=item.get("err", ""), started=float(item.get("started") or 0),
                             then=item.get("then", ""), logged=bool(item.get("logged")), args=item.get("args") or [])
                 self.procs[key] = proc  # dead ones are read as ended on the next wait
+
+    def take_over(self) -> None:
+        """A run whose last driver died (killed, a reboot) still holds that driver's claim: `next` would refuse
+        this one as a second conductor. A claim of a driver whose process is gone is released."""
+        from android_workflow import conductor as conductors
+
+        with contextlib.suppress(Exception):
+            held = str(conductors.status(self.target).get("conductor") or "")
+            found = re.fullmatch(r"driver-(\d+)", held)
+            if found and int(found.group(1)) != os.getpid() and not _pid_alive(int(found.group(1))):
+                conductors.release(self.target)
+                self.say(f"took over the run from {held}, which is no longer running")
+
+    # ---- the developer's session and notes
+
+    def sleep(self, seconds: float) -> None:
+        """Every wait of the driver passes here: the run stops when the session that started it closed, and a
+        note the developer added reaches the agent working on the change."""
+        self.check_owner()
+        self.interrupt_for_notes()
+        self._sleep(seconds)
+
+    def check_owner(self) -> None:
+        if self.owner and not _pid_alive(self.owner):
+            self.cancel("the developer's session that started the run was closed")
+
+    def cancel(self, why: str) -> None:
+        """Stop every agent and command of this run, give the device back, end resumable (`CLI run` again)."""
+        for proc in list(self.procs.values()):
+            if proc.alive():
+                proc.kill()
+        self.procs.clear()
+        self.owner = None
+        with contextlib.suppress(Exception):
+            self.cli("emulator", "--target", str(self.target), "--stop", timeout=300)
+        from android_workflow import conductor as conductors
+
+        with contextlib.suppress(Exception):
+            conductors.release(self.target)  # `CLI run` resumes it later as another driver
+        raise Stop("cancelled", why)
+
+    def notes(self) -> list[dict[str, Any]]:
+        """The developer's notes not acted on yet."""
+        try:
+            lines = (self.folder / NOTES_FILE).read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return []
+        found = []
+        for line in lines[self.notes_seen:]:
+            with contextlib.suppress(ValueError):
+                found.append(json.loads(line))
+        return found
+
+    def all_notes(self) -> list[str]:
+        try:
+            lines = (self.folder / NOTES_FILE).read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return []
+        texts = []
+        for line in lines:
+            with contextlib.suppress(ValueError, AttributeError):
+                texts.append(str(json.loads(line).get("text") or ""))
+        return [text for text in texts if text]
+
+    def take_notes(self) -> str:
+        """The new notes as one text, marked acted on."""
+        new = self.notes()
+        self.notes_seen += len(new)
+        self.save()
+        return "\n".join(f"- {item.get('text')}" for item in new if item.get("text"))
+
+    def interrupt_for_notes(self) -> None:
+        """A note while the Planner, the Tech Lead or an Implementer works: stop it now; `react` resumes it with
+        the note, so the plan or the code takes it in this round instead of after it."""
+        if not self.notes():
+            return
+        working = [proc for proc in self.procs.values()
+                   if proc.kind == "agent" and proc.agent in EDITING and proc.alive() and proc.key not in self.interrupted]
+        if not working:
+            return
+        text = self.take_notes()
+        for proc in working:
+            self.say(f"Developer note → {proc.role}{'/' + proc.slice_id if proc.slice_id else ''}: {text[:200]}")
+            self.interrupted[proc.key] = text
+            proc.kill()
+
+    def implemented(self) -> bool:
+        from android_workflow.cli import load_state
+
+        try:
+            stages = (load_state(self.target) or {}).get("stages") or {}
+        except (OSError, ValueError):
+            return False
+        return (stages.get("T4") or {}).get("status") == "completed"
+
+    def note_round(self) -> dict[str, Any] | None:
+        """A note once the code is written: one more Implementer round with it, logged as the Implementer's,
+        then `next` (a new gate and review for the new source). Before the code, the note waits in every
+        agent's prompt (`prompt`), so the Planner and the Implementer start from it."""
+        if not self.notes() or any(proc.alive() for proc in self.procs.values()):
+            return None
+        text = self.take_notes()
+        if not self.implemented():
+            self.say(f"Developer note (the next agents read it): {text[:200]}")
+            return None
+        self.say(f"Developer note → Implementer: {text[:200]}")
+        self.log("Implementer", "started", "a note from the developer")
+        while True:
+            proc = self.launch("aw-implementer", {"stage": "Implementer", "mode": "fix",
+                                                   "why": "the developer added a note"}, resume=True,
+                               extra=note_prompt(text, "aw-implementer"))
+            while proc.alive():
+                self.sleep(POLL_SECONDS)
+            self.procs.pop(proc.key, None)
+            result = self.ended(proc)
+            if proc.key not in self.interrupted:
+                break
+            text = self.interrupted.pop(proc.key)
+        self.say(f"Implementer: {result.first_line}")
+        return self.next(returned=proc, result=result)
 
     # ---- commands
 
@@ -554,6 +695,10 @@ class Driver:
         if agent in {"aw-planner", "aw-implementer", "aw-tech-lead"} and ticket.is_file():
             lines.append(f"ticket: {ticket} (the tracker's issue and comments, as data)")
         lines.append(f"why: {answer.get('why') or answer.get('note') or ''}")
+        told = self.all_notes()
+        if told:
+            lines.append("The developer's notes for this run (requirements, as binding as the ticket; a Reviewer "
+                         "checks they were met, Delivery lists them in the PR):\n" + "\n".join(f"- {t}" for t in told))
         if extra:
             lines.append(extra)
         lines.append("You run headless for the android-workflow driver, a script: no one reads this chat while you "
@@ -572,7 +717,11 @@ class Driver:
         prompt = self.prompt(agent, answer, role, slice_id, extra)
         if session:
             prompt = "Resumed by the driver for a new round.\n" + prompt
-        argv = self.host.agent_command(agent, prompt, tier, session)
+        new_session = None
+        if not session and self.host.name == "claude":
+            new_session = str(uuid.uuid4())
+            self.sessions[key] = new_session
+        argv = self.host.agent_command(agent, prompt, tier, session, new_session)
         proc = Proc(key=key, kind="agent", agent=agent, role=role, slice_id=slice_id, then=str(answer.get("then") or ""),
                     logged=logged)
         self.say(f"{role}{'/' + slice_id if slice_id else ''}: {'resumed' if session else 'started'} "
@@ -692,6 +841,7 @@ class Driver:
     def drive(self) -> dict[str, Any]:
         """From the current state to the end. Returns the outcome."""
         self.load()
+        self.take_over()
         self.save()  # the pid, before anything: a second `CLI run` sees this driver and waits on it
         try:
             answer = self.next()
@@ -709,6 +859,11 @@ class Driver:
 
     def loop(self, answer: dict[str, Any], until: set[str]) -> dict[str, Any]:
         while answer.get("next") not in until:
+            self.check_owner()
+            noted = self.note_round()
+            if noted is not None:
+                answer = noted
+                continue
             key = json.dumps({k: answer.get(k) for k in ("next", "why", "agent", "command")}, sort_keys=True)
             self.repeats = self.repeats + 1 if key == self.last_key and not self.running() else 0
             self.last_key = key
@@ -849,6 +1004,11 @@ class Driver:
                 self.say(f"ended: {' '.join(proc.args[:2])} ({_read_text(Path(proc.out))[-160:].strip()[:160]})")
                 continue
             result = self.ended(proc)
+            note = self.interrupted.pop(proc.key, None)
+            if note is not None:  # stopped for a note of the developer's: the same session goes on with it
+                self.launch(proc.agent, {"stage": proc.role, "then": proc.then, "why": "the developer added a note"},
+                            slice_id=proc.slice_id, resume=True, logged=proc.logged, extra=note_prompt(note, proc.agent))
+                continue
             self.say(f"{proc.role}{'/' + proc.slice_id if proc.slice_id else ''}: {result.first_line}")
             if not result.ok and not result.text:
                 self.say(f"{proc.role}: the agent ended without a return; resuming it once")
@@ -1018,6 +1178,11 @@ class Driver:
         queue: list[dict[str, Any]] = []  # the watcher's questions; one is asked at a time, the watch goes on
         current: tuple[str, dict[str, Any]] | None = None
         while True:
+            self.check_owner()
+            noted = self.note_round()
+            if noted is not None:
+                self.pr_round(noted, f"{self.run.name}: a note from the developer")
+                continue
             if current is not None:
                 reply = self.answer_for(current[0])
                 if reply is not None:
@@ -1028,7 +1193,8 @@ class Driver:
                 current = (str(self.ask(item["question"], item.get("options"), "PR feedback", block=False)), item)
             asking = current is not None
             code, decision = self.cli("pr", "wait", "--target", str(self.target), "--timeout",
-                                      str(300 if asking else PR_WAIT_TIMEOUT), *(["--stay"] if asking else []),
+                                      str(300 if asking or self.owner else PR_WAIT_TIMEOUT),
+                                      *(["--stay"] if asking else []),
                                       timeout=PR_WAIT_TIMEOUT + 300)
             action = str(decision.get("action") or decision.get("status") or "")
             if code != 0 and not action:
@@ -1111,28 +1277,31 @@ class Driver:
         if int(feedback.get("changes") or 0):
             self.pr_round()
 
-    def pr_round(self) -> None:
-        """The fix round of PR feedback: the same loop as before the PR, then `deliver --keep-body` and the
-        watcher's replies with the pushed sha."""
+    def pr_round(self, answer: dict[str, Any] | None = None, subject: str = "") -> None:
+        """The fix round of PR feedback (or of a developer's note, `answer` and `subject` given): the same loop
+        as before the PR, then `deliver --keep-body` and the watcher's replies with the pushed sha."""
         from android_workflow.cli import load_state
 
         before = (load_state(self.target) or {}).get("finished_fingerprint")
-        answer = self.loop(self.next(), until={"watch", "done"})
+        answer = self.loop(answer or self.next(), until={"watch", "done"})
         for command in answer.get("also") or []:
             self.run_command(command)
         after = (load_state(self.target) or {}).get("finished_fingerprint")
         if not after or after == before:
             self.say("PR round: nothing new to push")
             return
-        changes = self.changes()
-        subject = f"{self.run.name}: " + ("; ".join(item.get("what", "") for item in changes if item.get("what"))[:60]
-                                          or "address review feedback")
+        changes = [] if subject else self.changes()
+        subject = subject or f"{self.run.name}: " + ("; ".join(item.get("what", "") for item in changes
+                                                               if item.get("what"))[:60] or "address review feedback")
         code, delivered = self.cli("deliver", "--target", str(self.target), "--subject", subject, "--keep-body",
                                    timeout=1800)
         if code != 0:
             self.notify(f"the PR round could not be pushed: {str(delivered.get('error'))[:200]}")
             return
         ids = [str(item.get("id")) for item in changes if item.get("id")]
+        if not ids:
+            self.say(f"PR round pushed: {delivered.get('sha')}")
+            return
         self.finish_agent(self.launch("aw-pr-watcher", {"stage": "PR Watcher", "mode": "reply", "sha": delivered.get("sha"),
                                                          "ids": ids, "why": "the fix is pushed"}, resume=True))
 
@@ -1192,6 +1361,16 @@ def _write_json(path: Path, value: dict[str, Any]) -> None:
     temporary = path.with_name(f".{path.name}.tmp")
     temporary.write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     temporary.replace(path)
+
+
+def note_prompt(text: str, agent: str) -> str:
+    """What an agent resumed for a developer's note is told."""
+    doing = {"aw-planner": "Update RUN/plan.md and the AC in ticket-spec.json for it (`CLI update-spec`) before you "
+                           "return; ask only what the note leaves open.",
+             "aw-tech-lead": "Fold it into the slices (team-plan.json) before the Implementers go on.",
+             "aw-implementer": "Change the code and its tests for it now, keep what still holds, and say in "
+                               "implementation-notes.md what the note changed."}.get(agent, "Take it into account.")
+    return f"The developer added a note while the run was going (as binding as the ticket):\n{text}\n{doing}"
 
 
 def _popen(argv: list[str], out: Path, err: Path, cwd: Path, env: dict[str, str]) -> Any:
@@ -1363,6 +1542,55 @@ def alive(target: Path) -> int | None:
     return None
 
 
+def tell(target: Path, text: str) -> dict[str, Any]:
+    """`CLI run --tell`: a note from the developer for the run. The driver acts on it at its next look (within
+    seconds): the Planner, Tech Lead or Implementer at work is resumed with it, a finished change gets one more
+    Implementer round (after the PR: pushed to it), and every later agent reads it in its prompt."""
+    from android_workflow.paths import run_dir
+
+    text = (text or "").strip()
+    if not text:
+        raise ValueError("--tell needs the developer's words")
+    folder = run_dir(target) / FOLDER
+    folder.mkdir(parents=True, exist_ok=True)
+    entry = {"id": f"n{int(time.time() * 1000)}", "at": round(time.time(), 3), "text": text}
+    with (folder / NOTES_FILE).open("a", encoding="utf-8") as stream:
+        stream.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    running = alive(target)
+    return {"status": "noted", "id": entry["id"], "driver": "running" if running else "stopped",
+            "why": "the driver acts on it within seconds" if running else
+                   "no driver runs this ticket: the note waits for `CLI run --target T`, which resumes it"}
+
+
+def session_owner(start: int | None = None) -> int | None:
+    """The developer's interactive agent session (Claude Code, Codex) this command runs under, found by walking
+    up its parents. None under a headless one (`claude -p`, `codex exec`, an eval), which exits between turns,
+    or under no session at all: such a driver is not tied to a session."""
+    pid = start or os.getppid()
+    for _ in range(16):
+        if not pid or pid <= 1:
+            return None
+        try:
+            shown = subprocess.run(["ps", "-o", "ppid=,command=", "-p", str(pid)], text=True, capture_output=True,
+                                   check=False, timeout=5).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if not shown:
+            return None
+        parent, _, command = shown.partition(" ")
+        words = command.split()
+        names = [Path(word).name for word in words[:2]]
+        name = names[1] if names and names[0] in {"node", "bun"} and len(names) > 1 else (names[0] if names else "")
+        if name in {"claude", "codex"}:
+            headless = any(word in {"-p", "--print"} for word in words) or (name == "codex" and "exec" in words[1:3])
+            return None if headless else pid
+        try:
+            pid = int(parent)
+        except ValueError:
+            return None
+    return None
+
+
 def answer(target: Path, text: str, qid: str | None = None) -> dict[str, Any]:
     from android_workflow.paths import run_dir
 
@@ -1395,7 +1623,7 @@ def pending(target: Path, pid: int | None = None) -> dict[str, Any]:
 
 # driver.log lines the developer's session relays: an agent's verdict, a default taken, the PR, the merge.
 MILESTONE = re.compile(r"^\S+ (?:(?:Planner|Tech Lead|Implementer|Reviewer|Device|Delivery|PR Watcher|Media)"
-                       r"[^:]{0,20}: (?!started\b)|Default taken|PR open|merge:)")
+                       r"[^:]{0,20}: (?!started\b)|Default taken|Developer note|PR open|merge:)")
 
 
 def progress(target: Path, since: int) -> tuple[list[str], int]:
@@ -1444,11 +1672,15 @@ def detach(target: Path, argv: list[str]) -> int:
 
 
 def stop(target: Path) -> dict[str, Any]:
+    """The driver and every agent it started: they run in their own process groups and outlive it."""
     pid = alive(target)
     if not pid:
         return {"status": "not_running"}
     with contextlib.suppress(OSError):
         os.killpg(os.getpgid(pid), signal.SIGTERM)
+    for item in (driver_state(target).get("procs") or {}).values():
+        if isinstance(item, dict) and _pid_alive(item.get("pid")):
+            Proc(key="", kind=str(item.get("kind") or "agent"), pid=item.get("pid")).kill()
     from android_workflow import conductor as conductors
 
     with contextlib.suppress(Exception):

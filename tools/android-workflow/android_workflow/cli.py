@@ -5036,6 +5036,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     run_parser.add_argument("--limit", type=float,
                             help="--await: answer `timeout` after this many seconds (a host with no background notices)")
     run_parser.add_argument("--stop", action="store_true", help="stop the driver of this run")
+    run_parser.add_argument("--tell", metavar="TEXT",
+                            help="a note from the developer for the running ticket: the agent at work takes it now, "
+                                 "a finished change gets one more Implementer round")
+    run_parser.add_argument("--owner", type=int, help=argparse.SUPPRESS)  # the session whose closing cancels the run
     delta_parser = subparsers.add_parser("delta", help="what changed since the last review (RUN/review-delta.diff)")
     delta_parser.add_argument("--target", required=True, type=Path)
     skills_parser = subparsers.add_parser("skills", help="pick the Android skills each agent reads (RUN/skills.json)")
@@ -5754,6 +5758,8 @@ def run_command(args: Any) -> dict[str, Any]:
         return driver.pending(target)
     if args.stop:
         return driver.stop(target)
+    if args.tell is not None:
+        return driver.tell(target, args.tell)
     if args.answer is not None:
         answered = driver.answer(target, args.answer, args.question)
         if not args.await_event:
@@ -5785,7 +5791,7 @@ def run_command(args: Any) -> dict[str, Any]:
             return {"status": "running", "pid": running, "why": "a driver already drives this run"}
         return driver.Driver(target, host=driver.host_for(target, args.host), no_device=args.no_device,
                              no_watch=args.no_watch, no_commit=args.no_commit, no_push=args.no_push,
-                             no_pr=args.no_pr).drive()
+                             no_pr=args.no_pr, owner=args.owner).drive()
     running = driver.alive(target) if has_run else None
     if not running:
         argv = ["run", "--target", str(target), "--serve"]
@@ -5797,6 +5803,9 @@ def run_command(args: Any) -> dict[str, Any]:
         argv += [flag for flag, on in (("--worktree", args.worktree), ("--no-device", args.no_device),
                                        ("--no-watch", args.no_watch), ("--no-commit", args.no_commit),
                                        ("--no-push", args.no_push), ("--no-pr", args.no_pr)) if on]
+        owner = None if args.detach else driver.session_owner()
+        if owner:  # closing the developer's session (or quitting it) cancels the run
+            argv += ["--owner", str(owner)]
         if not has_run:
             workflow_root(target).mkdir(parents=True, exist_ok=True)
             log = workflow_root(target) / f"driver-{ticket_slug(args.id)}.log"

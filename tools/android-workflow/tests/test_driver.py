@@ -107,26 +107,32 @@ class DriverTest(unittest.TestCase):
         self.run_dir.mkdir(parents=True, exist_ok=True)
         self.notices: list[str] = []
         self.answers: list[str] = []
+        self.later_notes: list[str] = []  # told at the driver's first wait, as the developer would mid-run
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
 
     def sleep(self, seconds: float) -> None:
-        """Each sleep is a chance for the developer to answer the open question."""
+        """Each sleep is a chance for the developer to answer the open question, or to add a note."""
+        if self.later_notes:
+            driver.tell(self.target, self.later_notes.pop(0))
         question = self.run_dir / driver.FOLDER / driver.QUESTION_FILE
         if question.is_file() and self.answers and not (self.run_dir / driver.FOLDER / driver.ANSWER_FILE).is_file():
             driver.answer(self.target, self.answers.pop(0))
 
-    def driver(self, cli: Cli, agents: Agents) -> driver.Driver:
+    def driver(self, cli: Cli, agents: Agents, owner: int | None = None) -> driver.Driver:
         with mock.patch.object(driver, "permission_mode", return_value="auto"):
             made = driver.Driver(self.target, host=driver.Host(self.target), cli=cli, spawn_process=agents,
-                                 sleep=self.sleep, notify=self.notices.append, ticket=TICKET)
+                                 sleep=self.sleep, notify=self.notices.append, ticket=TICKET, owner=owner)
         return made
 
-    def drive(self, cli: Cli, agents: Agents) -> dict[str, Any]:
+    def drive(self, cli: Cli, agents: Agents, owner: int | None = None) -> dict[str, Any]:
         with mock.patch.object(driver, "permission_mode", return_value="auto"), \
                 mock.patch("android_workflow.conductor.hand_back"):
-            return self.driver(cli, agents).drive()
+            return self.driver(cli, agents, owner).drive()
+
+    def tell(self, text: str) -> None:
+        driver.tell(self.target, text)
 
     def test_milestones_wake_the_session(self) -> None:
         folder = self.run_dir / driver.FOLDER
@@ -340,6 +346,89 @@ class DriverTest(unittest.TestCase):
         outcome = self.drive(cli, Agents())
         self.assertEqual(outcome["status"], "stopped")
         self.assertEqual(len(cli.named("next")), driver.MAX_SAME_RESUME + 1)
+
+    # ------------------------------------------------------------------ the developer's session and notes
+
+    def test_closing_the_session_that_started_the_run_cancels_it(self) -> None:
+        cli = Cli([{"next": "spawn", "agent": "aw-implementer", "stage": "Implementer", "logged": True},
+                   {"next": "wait", "agent": "aw-implementer"}])
+        agents = Agents(ticks={"aw-implementer": 50})
+        with mock.patch.object(driver, "_pid_alive", side_effect=lambda pid: pid != 4242):
+            outcome = self.drive(cli, agents, owner=4242)
+        self.assertEqual(outcome["status"], "cancelled")
+        self.assertIn("session", outcome["why"])
+        self.assertTrue(cli.named("emulator"))  # the device goes back
+        state = json.loads((self.run_dir / driver.FOLDER / driver.STATE_FILE).read_text(encoding="utf-8"))
+        self.assertEqual(state["procs"], {})
+
+    def test_a_note_while_the_implementer_works_resumes_it_with_the_note(self) -> None:
+        cli = Cli([{"next": "spawn", "agent": "aw-implementer", "stage": "Implementer", "logged": True},
+                   {"next": "wait", "agent": "aw-implementer"},
+                   {"next": "wait", "agent": "aw-implementer"},
+                   {"next": "done", "why": "delivered"}])
+        agents = Agents(ticks={"aw-implementer": 20})
+        self.later_notes = ["the empty state keeps its old text"]
+        self.assertEqual(self.drive(cli, agents)["status"], "done")
+        implementers = [item for item in agents.launched if item["agent"] == "aw-implementer"]
+        self.assertEqual(len(implementers), 2)
+        self.assertEqual(implementers[1]["resume"], "s-aw-implementer")
+        self.assertIn("the empty state keeps its old text", implementers[1]["prompt"])
+        self.assertIn("Change the code", implementers[1]["prompt"])
+        returned = [call for call in cli.named("next") if "--returned" in call]
+        self.assertEqual(len(returned), 1)  # the stopped round is not logged as a return
+
+    def test_a_note_after_the_code_is_written_gets_one_more_implementer_round(self) -> None:
+        (self.run_dir / "run-state.json").write_text(json.dumps({"stages": {"T4": {"status": "completed"}}}),
+                                                     encoding="utf-8")
+        cli = Cli([{"next": "wait", "agent": "aw-reviewer", "why": "the Reviewer is working"},
+                   {"next": "spawn", "agent": "aw-reviewer", "stage": "Reviewer", "logged": True},
+                   {"next": "wait", "agent": "aw-reviewer"},
+                   {"next": "done", "why": "delivered"}])
+        agents = Agents()
+        self.tell("log the search query too")
+        self.assertEqual(self.drive(cli, agents)["status"], "done")
+        self.assertEqual(agents.names()[:2], ["aw-implementer", "aw-reviewer"])
+        self.assertIn("log the search query too", agents.launched[0]["prompt"])
+        started = [call for call in cli.named("log") if "Implementer" in call and "started" in call]
+        self.assertEqual(len(started), 1)
+        returned = [call for call in cli.named("next") if "--returned" in call]
+        self.assertEqual(returned[0][returned[0].index("--returned") + 1], "Implementer")
+        # every later agent reads the note as a requirement
+        self.assertIn("log the search query too", agents.launched[1]["prompt"])
+        self.assertIn("binding", agents.launched[1]["prompt"])
+
+    def test_a_note_with_no_driver_waits_for_the_next_run(self) -> None:
+        told = driver.tell(self.target, "use the existing analytics event")
+        self.assertEqual((told["status"], told["driver"]), ("noted", "stopped"))
+        with self.assertRaises(ValueError):
+            driver.tell(self.target, "  ")
+
+    def test_the_owner_is_the_interactive_session_never_a_headless_one(self) -> None:
+        def chain(table: dict[int, str]) -> Any:
+            def run(argv: list[str], **_: Any) -> Any:
+                return mock.Mock(stdout=table.get(int(argv[-1]), ""))
+            return run
+
+        interactive = {100: "  90 /bin/zsh -c python3 cli run", 90: "  80 /usr/local/bin/claude --resume abc",
+                       80: "  1 /Applications/TerminalOne.app/x"}
+        with mock.patch.object(driver.subprocess, "run", side_effect=chain(interactive)):
+            self.assertEqual(driver.session_owner(100), 90)
+        headless = {100: "  90 /bin/zsh -c x", 90: "  80 claude -p --output-format json -- prompt"}
+        with mock.patch.object(driver.subprocess, "run", side_effect=chain(headless)):
+            self.assertIsNone(driver.session_owner(100))
+        node = {100: "  90 node /opt/codex/bin/codex", 90: "  1 launchd"}
+        with mock.patch.object(driver.subprocess, "run", side_effect=chain(node)):
+            self.assertEqual(driver.session_owner(100), 100)
+        with mock.patch.object(driver.subprocess, "run", side_effect=chain({100: "  1 /sbin/launchd"})):
+            self.assertIsNone(driver.session_owner(100))
+
+    def test_a_new_driver_takes_over_the_claim_of_a_dead_one(self) -> None:
+        from android_workflow import conductor as conductors
+
+        conductors.claim(self.target, "driver-99999999")
+        with mock.patch.object(driver, "_pid_alive", side_effect=lambda pid: int(pid or 0) != 99999999):
+            self.drive(Cli([{"next": "done", "why": "delivered"}]), Agents())
+        self.assertEqual(conductors.status(self.target)["status"], "free")
 
     # ------------------------------------------------------------------ restart
 

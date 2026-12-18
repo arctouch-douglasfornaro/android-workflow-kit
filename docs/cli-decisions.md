@@ -1038,6 +1038,20 @@ process runs the watch to the merge. Three choices shaped it:
   `plan.md` over each other. `MAX_SAME_ANSWER` never fired because an agent was always running. The driver now
   waits for the running agent's return. After `MAX_SAME_RESUME` (3) resumes in a row for the same reason it
   asks the developer.
+- **The run belongs to the session that started it.** With the orchestrator gone, nothing visible was left of
+  a run once its tab closed: the driver and its headless agents went on, opened a PR, and the developer had no
+  session to iterate in. `CLI run` now finds the interactive Claude Code or Codex process among its parents and
+  hands its pid to the driver (`--owner`); every wait checks it, and a closed session cancels the run: its
+  agents' process groups are killed, the device goes back, and `CLI run --target T` resumes it. A headless
+  `claude -p` or `codex exec` exits between turns (an eval answers a question by resuming it), so it owns
+  nothing, and neither does `--detach`.
+- **A note from the developer reaches the agent that can act on it.** `CLI run --tell` appends to
+  `RUN/driver/notes.jsonl`. A headless agent cannot read a message mid-turn, so a Planner, Tech Lead or
+  Implementer at work is stopped and resumed (same session) with the note. Once the code is written, the
+  driver logs one more Implementer round itself (`started`, then `--returned`), so `next` sees new source and
+  runs the gate and the review again; after the PR the round is pushed like PR feedback. Every later prompt
+  lists all notes as requirements, so the Reviewer checks them and Delivery puts them in the PR. No model
+  routes the note: where the run is decides it.
 
 One driver per run reuses the conductor's claim (`next --conductor driver-<pid>`). A restarted driver reads
 `RUN/driver/state.json`: an agent process still alive is waited on (the agents run in their own process
