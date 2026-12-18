@@ -121,6 +121,23 @@ def _round(value: float | None, digits: int = 2) -> float | None:
     return None if value is None else round(value, digits)
 
 
+def _by_outcome(records: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Measured US$ per outcome, most runs first: a run stopped in minutes costs a fraction of a merged one,
+    so one mean over every outcome hides what a finished run costs."""
+    groups: dict[str, list[float]] = defaultdict(list)
+    for record in records:
+        groups[str(record.get("outcome"))].append(_usd(record))
+    return {outcome: {"runs": len(values), "median_usd": _round(percentile(values, 0.5)),
+                      "mean_usd": _round(sum(values) / len(values)), "p90_usd": _round(percentile(values, 0.9))}
+            for outcome, values in sorted(groups.items(), key=lambda pair: (-len(pair[1]), pair[0]))}
+
+
+def _finished(values: list[float]) -> dict[str, Any]:
+    """US$ of the runs that finished (merged, posted, completed): what one done ticket or review costs."""
+    return {"finished_runs": len(values), "finished_median_usd": _round(percentile(values, 0.5)),
+            "finished_mean_usd": _round(sum(values) / len(values)) if values else None}
+
+
 def aggregate(found: list[dict[str, Any]], labels: dict[str, dict[str, Any]] | None = None, share: bool = False,
               since_days: float | None = None, now: float | None = None) -> dict[str, Any]:
     labels = {} if share or labels is None else labels
@@ -141,6 +158,9 @@ def aggregate(found: list[dict[str, Any]], labels: dict[str, dict[str, Any]] | N
             "measured": len(flow_cost), "usd": _round(sum(flow_cost)),
             "mean_usd": _round(sum(flow_cost) / len(flow_cost)) if flow_cost else None,
             "median_usd": _round(percentile(flow_cost, 0.5)),
+            "by_outcome": _by_outcome([record for record in measured if record.get("workflow") == flow]),
+            **_finished([_usd(record) for record in measured
+                         if record.get("workflow") == flow and record.get("outcome") in SUCCESS]),
         }
 
     stage_usd: Counter = Counter()
@@ -277,6 +297,11 @@ def _table(head: list[str], rows: list[list[Any]]) -> str:
     return "\n".join(lines)
 
 
+def _outcome_rows(data: dict[str, Any]) -> list[list[Any]]:
+    return [[flow, outcome, item["runs"], _money(item["median_usd"]), _money(item["mean_usd"]), _money(item["p90_usd"])]
+            for flow, values in data["workflows"].items() for outcome, item in values.get("by_outcome", {}).items()]
+
+
 def markdown(data: dict[str, Any]) -> str:
     cost, period = data["cost"], data["period"]
     parts = [
@@ -290,6 +315,8 @@ def markdown(data: dict[str, Any]) -> str:
                  ", ".join(f"{name} {count}" for name, count in item["outcomes"].items()),
                  item["measured"], _money(item["usd"]), _money(item["median_usd"]), _money(item["mean_usd"])]
                 for flow, item in data["workflows"].items()]),
+        "## Cost by outcome",
+        _table(["Workflow", "Outcome", "Runs", "Median", "Mean", "p90"], _outcome_rows(data)),
         "## Cost",
         f"{_money(cost['usd'])} over {cost['measured']} measured runs (coverage {_share_text(cost['coverage'])}, "
         f"{cost['unmeasured']} without a cost). Orchestrator {_money(cost['orchestrator_usd'])}, "
@@ -446,7 +473,9 @@ def page(data: dict[str, Any]) -> str:
     tiles = [
         (data["runs"], "runs"),
         (_money(cost["usd"]), f"total, {cost['measured']} measured runs"),
-        (_money(cost["median_usd"]), "median per measured run"),
+        *[(_money(item["finished_median_usd"]), f"median per finished {flow} run ({item['finished_runs']})")
+          for flow, item in data["workflows"].items() if item["finished_runs"]],
+        (_money(cost["median_usd"]), "median per measured run, any workflow or outcome"),
         (_share_text(cost["coverage"]), "runs with a measured cost"),
         (_share_text(quality["device_pass_rate"]), "device checks passed"),
         (f"{data['time']['wall_minutes']['median'] or 'n/a'} min", "median run, end to end"),
@@ -476,6 +505,10 @@ def page(data: dict[str, Any]) -> str:
               ", ".join(f"{name} {count}" for name, count in item["outcomes"].items()), item["measured"],
               _money(item["usd"]), _money(item["median_usd"]), _money(item["mean_usd"])]
              for flow, item in data["workflows"].items()], numeric=(1, 2, 4, 5, 6, 7)),
+        "<h2>Cost by outcome</h2>" + _html_table(["Workflow", "Outcome", "Runs", "Median", "Mean", "p90"],
+                                                  _outcome_rows(data), numeric=(2, 3, 4, 5))
+        + '<p class="note">Runs that stop before a PR cost a fraction of a merged one: read a finished run\'s '
+          'cost from its own row.</p>',
         "<h2>Most expensive runs</h2>" + _html_table(["Run", "Workflow", "Outcome", "Day", "Cost"], top_rows,
                                                       numeric=(4,)),
         '<div class="grid"><section><h2>Cost by model</h2>' + _html_table(

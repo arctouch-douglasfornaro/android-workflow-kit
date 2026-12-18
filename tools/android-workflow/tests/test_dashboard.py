@@ -93,6 +93,28 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual({"claude-opus-5-5", "claude-sonnet-5-5"}, set(data["cost"]["by_model"]))
         self.assertEqual(30.0, data["time"]["wall_minutes"]["median"])  # 1 h minus the 30 min the host slept
 
+    def test_cost_splits_by_outcome_so_stopped_runs_do_not_hide_a_finished_one(self) -> None:
+        now = int(self.now)
+        self.put(record("m1", "development", "merged", now - DAY, 10.0),
+                 record("m2", "development", "merged", now - DAY, 12.0),
+                 record("n1", "development", "no_pr", now - DAY, 1.0),
+                 record("n2", "development", "no_pr", now - DAY, 1.2),
+                 record("n3", "development", "no_pr", now - DAY, 1.4),
+                 record("r1", "review", "posted", now - DAY, 2.0))
+        data = dashboard.build(self.store, 30, now=self.now, index_path=Path(self.temp.name) / "none.json")
+        outcomes = data["workflows"]["development"]["by_outcome"]
+        self.assertEqual(["no_pr", "merged"], list(outcomes))  # most runs first
+        self.assertEqual({"runs": 2, "median_usd": 10.0, "mean_usd": 11.0, "p90_usd": 12.0}, outcomes["merged"])
+        self.assertEqual(3, outcomes["no_pr"]["runs"])
+        self.assertEqual((2, 10.0), (data["workflows"]["development"]["finished_runs"],
+                                     data["workflows"]["development"]["finished_median_usd"]))
+        self.assertEqual(2.0, data["workflows"]["review"]["finished_median_usd"])
+        self.assertEqual(1.4, data["cost"]["median_usd"])  # every outcome: the stopped runs pull it down
+        self.assertIn("## Cost by outcome", dashboard.markdown(data))
+        page = dashboard.page(data)
+        self.assertIn("Cost by outcome", page)
+        self.assertIn("median per finished development run (2)", page)
+
     def test_matches_retro_report_totals(self) -> None:
         now = int(self.now)
         self.put(record("a", "development", "merged", now - DAY, 3.25), record("b", "review", "posted", now - DAY, 1.5),
