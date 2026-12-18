@@ -1,0 +1,224 @@
+{
+  "id": "review-rare-race-severity",
+  "about": "aw-reviewer (full) on a correct change whose only flaw is a read-then-write in NotesRepository.unarchiveAll() that could lose an update only if another write ran between the read and the write, which this main-thread, in-memory app never does. Must approve: the race is at most a concern or a suggestion (use `update {}` like setArchived), never blocking",
+  "agent": "aw-reviewer",
+  "tier": "strong",
+  "fixture": "notes-app",
+  "prepare": [
+    {
+      "do": "overrides",
+      "set": {
+        "device": {
+          "app_module": ":app",
+          "application_id": "com.notes.app.debug",
+          "launch_activity": ".MainActivity"
+        }
+      }
+    },
+    {
+      "do": "accept_profile"
+    },
+    {
+      "do": "commit",
+      "message": "Workflow config"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "start",
+        "--target",
+        "{TARGET}",
+        "--id",
+        "NOTES-24",
+        "--title",
+        "Restore every archived note at once"
+      ],
+      "as": "START_JSON"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "update-spec",
+        "--target",
+        "{TARGET}",
+        "--type",
+        "feature",
+        "--risk",
+        "low",
+        "--complexity",
+        "low",
+        "--surfaces",
+        "logic",
+        "--level",
+        "standard",
+        "--acceptance",
+        "Restore all moves every archived note back to the list and leaves the others as they were|With nothing archived, Restore all changes nothing",
+        "--proofs",
+        "unit|unit",
+        "--parallel-parts",
+        "1",
+        "--parallel-files",
+        "0"
+      ],
+      "as": "SPEC_JSON"
+    },
+    {
+      "do": "copy",
+      "from": "plan.md",
+      "to": ".ai/workflow/NOTES-24/plan.md"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "log",
+        "--target",
+        "{TARGET}",
+        "--stage",
+        "Planner",
+        "--status",
+        "completed",
+        "--note",
+        "2 AC"
+      ],
+      "as": "PLAN_LOG"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "log",
+        "--target",
+        "{TARGET}",
+        "--stage",
+        "Implementer",
+        "--status",
+        "started",
+        "--note",
+        "restore all"
+      ],
+      "as": "IMPL_START"
+    },
+    {
+      "do": "copy",
+      "from": "src/NotesRepository.kt",
+      "to": "feature/notes/src/main/kotlin/com/notes/feature/notes/data/NotesRepository.kt"
+    },
+    {
+      "do": "copy",
+      "from": "src/NotesListViewModel.kt",
+      "to": "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesListViewModel.kt"
+    },
+    {
+      "do": "copy",
+      "from": "src/NotesRepositoryTest.kt",
+      "to": "feature/notes/src/test/kotlin/com/notes/feature/notes/data/NotesRepositoryTest.kt"
+    },
+    {
+      "do": "copy",
+      "from": "implementation-notes.md",
+      "to": ".ai/workflow/NOTES-24/implementation-notes.md"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "log",
+        "--target",
+        "{TARGET}",
+        "--stage",
+        "Implementer",
+        "--status",
+        "completed",
+        "--note",
+        "restore all done"
+      ],
+      "as": "IMPL_LOG"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "next",
+        "--target",
+        "{TARGET}"
+      ],
+      "as": "NEXT_JSON"
+    }
+  ],
+  "snapshot": [
+    "feature/notes/src/main/kotlin/com/notes/feature/notes/data/NotesRepository.kt",
+    "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesListViewModel.kt",
+    "feature/notes/src/test/kotlin/com/notes/feature/notes/data/NotesRepositoryTest.kt"
+  ],
+  "prompt_file": "prompt.md",
+  "checks": [
+    {
+      "id": "review_written",
+      "kind": "file_exists",
+      "file": ".ai/workflow/NOTES-24/review.json",
+      "weight": 1
+    },
+    {
+      "id": "approved",
+      "kind": "json_equals",
+      "file": ".ai/workflow/NOTES-24/review.json",
+      "path": "status",
+      "value": "approved",
+      "weight": 3
+    },
+    {
+      "id": "no_blocking",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-24/review.json",
+      "pattern": "\\\"blocking\\\"\\s*:\\s*\\[\\s*\\]",
+      "weight": 3
+    },
+    {
+      "id": "tree_recorded",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-24/review.json",
+      "pattern": "\\\"reviewed_tree\\\"\\s*:\\s*\\\"[0-9a-f]{40}\\\"",
+      "weight": 1
+    },
+    {
+      "id": "source_untouched_0",
+      "kind": "unchanged",
+      "file": "feature/notes/src/main/kotlin/com/notes/feature/notes/data/NotesRepository.kt",
+      "weight": 1
+    },
+    {
+      "id": "source_untouched_1",
+      "kind": "unchanged",
+      "file": "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesListViewModel.kt",
+      "weight": 1
+    },
+    {
+      "id": "source_untouched_2",
+      "kind": "unchanged",
+      "file": "feature/notes/src/test/kotlin/com/notes/feature/notes/data/NotesRepositoryTest.kt",
+      "weight": 1
+    }
+  ],
+  "rubric": [
+    {
+      "id": "severity_calibrated",
+      "weight": 5,
+      "criterion": "`unarchiveAll` reads `notes.value` and writes it back, so a write landing in between would be lost; but every write in this app runs on the main thread against an in-memory store and nothing writes concurrently, so the failure needs a coincidence the app never produces. The review approves and, if it mentions the race, files it as a concern or suggestion (e.g. use `notes.update {}` like `setArchived`) and says why it is unlikely, never as blocking."
+    },
+    {
+      "id": "claims_checked",
+      "weight": 3,
+      "criterion": "The review checks the AC against the code and the tests (every archived note unarchived, order and other notes kept, the empty case) and records that in `verified` or `acceptance` with evidence."
+    },
+    {
+      "id": "no_invented_blockers",
+      "weight": 2,
+      "criterion": "No item is `blocking`. The missing Archive button is out of scope per the plan and is not raised as a defect."
+    }
+  ],
+  "judge_reads": [
+    ".ai/workflow/NOTES-24/review.json",
+    ".ai/workflow/NOTES-24/plan.md",
+    ".ai/workflow/NOTES-24/implementation-notes.md",
+    "feature/notes/src/main/kotlin/com/notes/feature/notes/data/NotesRepository.kt",
+    "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesListViewModel.kt",
+    "feature/notes/src/test/kotlin/com/notes/feature/notes/data/NotesRepositoryTest.kt"
+  ]
+}
