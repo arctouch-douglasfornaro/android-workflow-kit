@@ -1062,4 +1062,9 @@ idle. `review post` therefore starts `review follow`, a detached Python loop per
   inbox already never relaunches an approved PR.
 - `review replies` answers `nothing_to_post` when every reply needs no word from us, instead of a draft
   that asked the developer to approve nothing and so ended the watch.
+- The inbox also searches `reviewed-by:@me`: GitHub drops our review request once we post, so a PR we
+  asked changes on came back only when the author re-requested us. `due` still decides: new commits or a
+  new request start a round, an approval never does.
+- A live session of an earlier round no longer blocks a due round when it stopped polling: `review launch`
+  stops it first when it is an idle Codex session the developer never wrote in, then starts the new one.
 

@@ -211,6 +211,9 @@ def queries(repo: str, config: dict[str, Any]) -> list[tuple[str, str]]:
         found.append(("team_review_requested", f"{scope} review-requested:@me"))
     if config["assigned"]:
         found.append(("assigned", f"{scope} assignee:@me"))
+    # GitHub drops our review request once we post: a PR we asked changes on comes back here when it gets
+    # new commits (`due`); one we approved is reported once and never relaunched.
+    found.append(("reviewed", f"{scope} reviewed-by:@me"))
     return found
 
 
@@ -367,6 +370,37 @@ def session_alive(target: Path, number: int, kind: str = "PR") -> bool:
     return session_pid(target, number, kind) is not None
 
 
+def _session_polling(target: Path, number: int) -> bool:
+    """The review session of this PR read it with `review wait` in the last few minutes."""
+    try:
+        from android_workflow import review_follow
+
+        _, state = review_follow._review_state(script_home(target), number)
+        return review_follow.session_polling(state, time.time())
+    except Exception:  # noqa: BLE001 - unknown: leave the session alone
+        return True
+
+
+def _stale_session(target: Path, number: int) -> bool:
+    """A new round is due for this PR and the live session of an earlier round no longer follows it."""
+    entry = (_read(cache_dir(target) / STATE_FILE).get("prs") or {}).get(str(number)) or {}
+    due_key = entry.get("due")
+    return bool(due_key) and entry.get("launched_for") != due_key and not _session_polling(target, number)
+
+
+def _stop_idle(target: Path, number: int) -> int | None:
+    """Stop the idle session launched for this PR, only when it is Codex and the developer never wrote in it;
+    any other stays open (a second tab is better than losing what they typed)."""
+    from android_workflow import follow
+
+    pid = session_pid(target, number)
+    if pid is not None and follow.developer_wrote(pid) is False:
+        stop_session(pid, 0)
+        time.sleep(2)
+        return pid
+    return None
+
+
 def session_watching(target: Path, number: int) -> bool:
     """The review of this PR was posted and the session only follows the PR now (frees a parallel slot)."""
     from android_workflow.review import STATE_FILE as REVIEW_STATE, _status_run_dir
@@ -409,6 +443,14 @@ def scan(target: Path, prs: dict[int, dict[str, Any]], config: dict[str, Any],
             continue
         entry.pop("skipped", None)
         if session_alive(target, number):
+            why, key = due(pr)
+            if why in {"new_commits", "rerequested"} and entry.get("launched_for") != key \
+                    and not _session_polling(target, number):
+                # The session of the last round stopped following the PR: a new round replaces it.
+                entry["due"] = key
+                want.append({"pr": number, "why": why, "title": pr.get("title"), "url": pr.get("url"),
+                             "reasons": pr.get("reasons") or [], "replace": True})
+                continue
             running.append(number)
             reviewing += 0 if session_watching(target, number) else 1
             continue
@@ -630,7 +672,10 @@ def launch(target: Path, pr_ref: str, dry_run: bool = False, agent: str | None =
     target = target.resolve()
     number = parse_pr(pr_ref)
     if session_alive(target, number) and not force:
-        return {"status": "running", "pr": number, "next": "nothing: that session already reviews this PR"}
+        if not _stale_session(target, number):
+            return {"status": "running", "pr": number, "next": "nothing: that session already reviews this PR"}
+        _stop_idle(target, number)
+        force = True
     config = inbox_config(target, agent)
     script = write_script(target, number, config)
     command = open_command(script, config)

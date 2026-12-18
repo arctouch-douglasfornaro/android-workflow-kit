@@ -128,16 +128,11 @@ def session_polling(review_state: dict[str, Any], now: float) -> bool:
 def _hand_over(main: Path, number: int) -> dict[str, Any]:
     """Stop the idle Codex session launched for this PR (never one the developer wrote in), then launch a
     new review session for the new round."""
-    from android_workflow import follow, review_inbox
+    from android_workflow import review_inbox
 
-    pid = review_inbox.session_pid(main, number, "PR")
-    stopped = False
-    if pid is not None and follow.developer_wrote(pid) is False:
-        review_inbox.stop_session(pid, 0)
-        stopped = True
-        time.sleep(2)
+    stopped = review_inbox._stop_idle(main, number)
     launched = review_inbox.launch(main, str(number), force=True)
-    return {"stopped_session": pid if stopped else None, "launch": launched.get("status"),
+    return {"stopped_session": stopped, "launch": launched.get("status"),
             "error": launched.get("error")}
 
 

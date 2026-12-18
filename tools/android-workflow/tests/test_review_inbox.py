@@ -39,7 +39,9 @@ class InboxTest(unittest.TestCase):
         self.config = inbox.inbox_config(self.target)
         self.alive: set[int] = set()
         self.watching: set[int] = set()
+        self.polling: set[int] = set()
         patches = [mock.patch.object(inbox, "session_alive", side_effect=lambda _t, n: n in self.alive),
+                   mock.patch.object(inbox, "_session_polling", side_effect=lambda _t, n: n in self.polling),
                    mock.patch.object(inbox, "session_watching", side_effect=lambda _t, n: n in self.watching)]
         for patch in patches:
             patch.start()
@@ -98,7 +100,18 @@ class InboxTest(unittest.TestCase):
             inbox.launch(self.target, "1")
         self.assertEqual(self.scan(self.reviewed(1, "COMMENTED", "a" * 40, head="b" * 40))["launch"], [])  # once a round
         self.alive.add(1)
+        self.polling.add(1)
         self.assertEqual(self.scan(self.reviewed(1, "COMMENTED", "a" * 40, head="c" * 40))["launch"], [])  # its own watch
+        self.polling.discard(1)  # the session stopped polling: the new round replaces it
+        found = self.scan(self.reviewed(1, "COMMENTED", "a" * 40, head="c" * 40))
+        self.assertEqual([(i["pr"], i["why"], i.get("replace")) for i in found["launch"]], [(1, "new_commits", True)])
+        stale = mock.patch.object(inbox, "session_alive", return_value=True)
+        with stale, mock.patch.object(inbox, "session_pid", return_value=4242), \
+                mock.patch("android_workflow.follow.developer_wrote", return_value=False), \
+                mock.patch.object(inbox, "stop_session") as stop, mock.patch.object(inbox.time, "sleep"), \
+                mock.patch.object(inbox, "open_command", return_value=["true"]):
+            self.assertEqual(inbox.launch(self.target, "1")["status"], "launched")
+        stop.assert_called_once_with(4242, 0)
 
     def test_a_rerequest_on_the_same_head_launches_a_round(self) -> None:
         self.scan(pr(1))
@@ -163,9 +176,10 @@ class InboxTest(unittest.TestCase):
         self.assertEqual([i["pr"] for i in self.scan(pr(1), pr(2), pr(3))["launch"]], [3])
 
     def test_queries_follow_the_config(self) -> None:
-        self.assertEqual([r for r, _ in inbox.queries("o/r", self.config)], ["review_requested", "assigned"])
+        self.assertEqual([r for r, _ in inbox.queries("o/r", self.config)], ["review_requested", "assigned", "reviewed"])
         team = {**self.config, "team_requests": True, "assigned": False}
-        self.assertEqual([r for r, _ in inbox.queries("o/r", team)], ["review_requested", "team_review_requested"])
+        self.assertEqual([r for r, _ in inbox.queries("o/r", team)],
+                         ["review_requested", "team_review_requested", "reviewed"])
         self.assertTrue(all("repo:o/r" in q and "-author:@me" in q for _, q in inbox.queries("o/r", team)))
 
     def test_the_review_listener_reports_the_board_opt_out(self) -> None:

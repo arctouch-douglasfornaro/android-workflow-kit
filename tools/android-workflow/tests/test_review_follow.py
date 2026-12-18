@@ -43,7 +43,7 @@ class StepTests(unittest.TestCase):
         with mock.patch.object(review_inbox, "session_pid", return_value=4242), \
                 mock.patch.object(follow, "developer_wrote", return_value=False), \
                 mock.patch.object(review_inbox, "stop_session") as stop, \
-                mock.patch.object(review_follow.time, "sleep"), \
+                mock.patch.object(review_inbox.time, "sleep"), \
                 mock.patch.object(review_inbox, "launch", return_value={"status": "launched"}) as launch:
             first = self.step(state, {"state": "OPEN", "headRefOid": "B"})
             again = self.step(state, {"state": "OPEN", "headRefOid": "B"})
