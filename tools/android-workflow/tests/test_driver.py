@@ -38,8 +38,9 @@ class FakePopen:
 class Agents:
     """Fake headless agents: `replies[agent]` is a list of returns, one per launch."""
 
-    def __init__(self, replies: dict[str, list[str]] | None = None) -> None:
+    def __init__(self, replies: dict[str, list[str]] | None = None, ticks: dict[str, int] | None = None) -> None:
         self.replies = {key: list(value) for key, value in (replies or {}).items()}
+        self.ticks = ticks or {}  # agent → polls it stays running for
         self.launched: list[dict[str, Any]] = []
 
     def __call__(self, argv: list[str], out: Path, err: Path, cwd: Path, env: dict[str, str]) -> FakePopen:
@@ -60,7 +61,7 @@ class Agents:
             out.write_text(json.dumps({"result": text, "session_id": f"s-{agent}",
                                        "usage": {"input_tokens": 10, "output_tokens": 5}}), encoding="utf-8")
         err.write_text("", encoding="utf-8")
-        return FakePopen()
+        return FakePopen(self.ticks.get(agent, 0))
 
     def names(self) -> list[str]:
         return [item["agent"] for item in self.launched]
@@ -318,6 +319,27 @@ class DriverTest(unittest.TestCase):
         self.answers = ["stop"]
         outcome = self.drive(cli, Agents({"step": ["DONE: x"] * 10}))
         self.assertEqual(outcome["status"], "stopped")
+
+    def test_a_resume_asked_while_the_agent_still_runs_waits_for_it(self) -> None:
+        # `next` saw the stale missing-artifact note and asked for the Planner again while it was still on it:
+        # relaunching it looped a resume every few seconds (one Opus call each).
+        resume = {"next": "spawn", "agent": "aw-planner", "stage": "Planner", "resume": True, "logged": True,
+                  "why": "Planner returned without its artifact"}
+        cli = Cli([dict(resume), dict(resume), {"next": "done", "why": "delivered"}])
+        agents = Agents(ticks={"aw-planner": 3})
+        self.assertEqual(self.drive(cli, agents)["status"], "done")
+        self.assertEqual(agents.names().count("aw-planner"), 1)
+        returned = [call for call in cli.named("next") if "--returned" in call]
+        self.assertEqual(returned[0][returned[0].index("--returned") + 1], "Planner")
+
+    def test_resuming_an_agent_for_the_same_reason_again_and_again_asks_the_developer(self) -> None:
+        resume = {"next": "spawn", "agent": "aw-planner", "stage": "Planner", "resume": True, "logged": True,
+                  "why": "Planner returned without its artifact"}
+        cli = Cli([dict(resume) for _ in range(driver.MAX_SAME_RESUME + 1)])
+        self.answers = ["stop"]
+        outcome = self.drive(cli, Agents())
+        self.assertEqual(outcome["status"], "stopped")
+        self.assertEqual(len(cli.named("next")), driver.MAX_SAME_RESUME + 1)
 
     # ------------------------------------------------------------------ restart
 

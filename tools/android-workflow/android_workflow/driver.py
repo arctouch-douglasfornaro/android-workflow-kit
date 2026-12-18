@@ -62,6 +62,7 @@ AGENT_TIMEOUT = 4 * 3600
 STEP_TIMEOUT = 20 * 60
 PR_WAIT_TIMEOUT = 3300
 MAX_SAME_ANSWER = 6  # the same recorded answer this many times in a row with nothing running: the loop is stuck
+MAX_SAME_RESUME = 3  # an agent resumed this many times in a row for the same reason: it cannot fix it alone
 WORD = re.compile(r"^\W*([A-Z][A-Z_]{2,})\b")
 
 
@@ -370,6 +371,7 @@ class Driver:
         self.sessions: dict[str, str] = {}  # agent key → its host session id, for a resume
         self.repeats = 0
         self.last_key = ""
+        self.resumes: dict[str, tuple[str, int]] = {}  # agent key → (why of its last resume, times in a row)
         self.questions = 0
 
     # ---- files
@@ -742,11 +744,33 @@ class Driver:
             return self.next()
         if agent == "aw-delivery" and self.no_commit:
             raise Stop("done", "finish passed; --no-commit stops before Delivery")
+        key = f"{agent}#second" if answer.get("role") == "second" else agent
+        if key in self.procs and self.procs[key].alive():
+            # `next` reads the run's files, not our processes: it can ask again for the agent that is still on
+            # it (a resume for an artifact it has not written yet). Launching it again ran the same session
+            # twice and, answered at once, looped a resume every few seconds. Wait for its return instead.
+            return self.react(self.wait_any())
+        told = ""
+        if answer.get("resume"):
+            why = str(answer.get("why") or "")
+            last, times = self.resumes.get(key, ("", 0))
+            times = times + 1 if why == last else 1
+            self.resumes[key] = (why, times)
+            if times > MAX_SAME_RESUME:
+                reply = self.ask(f"{ROLES.get(agent, agent)} was resumed {times - 1} times for the same reason and "
+                                 f"did not fix it: {why[:300]}. Say how to go on, or `stop`.", why="stuck")
+                if (reply or "").strip().lower() in {"stop", "para", "pare"}:
+                    raise Stop("stopped", "the developer stopped the run")
+                self.resumes[key] = (why, 0)
+                told = f"The developer said: {reply}"
+        else:
+            self.resumes.pop(key, None)
         logged = agent not in NOT_LOGGED and answer.get("role") != "second"
         if logged and not answer.get("logged") and answer.get("stage") and agent in {"aw-setup", "aw-pr-watcher"}:
             self.log(str(answer["stage"]), "started", str(answer.get("note") or ""))
         extra = (f"The developer's delivery flags: run `CLI deliver` with {' '.join(self.deliver_flags)}."
                  if agent == "aw-delivery" and self.deliver_flags else "")
+        extra = " ".join(part for part in (extra, told) if part)
         self.launch(agent, answer, resume=bool(answer.get("resume")), logged=logged, extra=extra)
         if answer.get("with_agent"):
             other = dict(answer["with_agent"])

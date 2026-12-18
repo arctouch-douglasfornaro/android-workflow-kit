@@ -1031,6 +1031,13 @@ process runs the watch to the merge. Three choices shaped it:
   waits for `CLI run --answer`. The session that started the driver runs `CLI run` in the background and is
   woken only by a question or the end, so a run with no question costs the session two turns. In the watch,
   questions wait while `pr wait --stay` goes on, as the skill already required.
+- **A spawn for an agent that is still running waits for it.** `next` reads the run's files, not the driver's
+  processes. A `missing_artifact` note stays until `completed` is logged, so `next` asks for the same resume
+  while the resumed agent is still working. On 2026-12-18 the driver relaunched the Planner on every such
+  answer: 130 resumes of one Opus session in 35 minutes, ~65M cache-read tokens, with the copies writing
+  `plan.md` over each other. `MAX_SAME_ANSWER` never fired because an agent was always running. The driver now
+  waits for the running agent's return. After `MAX_SAME_RESUME` (3) resumes in a row for the same reason it
+  asks the developer.
 
 One driver per run reuses the conductor's claim (`next --conductor driver-<pid>`). A restarted driver reads
 `RUN/driver/state.json`: an agent process still alive is waited on (the agents run in their own process
