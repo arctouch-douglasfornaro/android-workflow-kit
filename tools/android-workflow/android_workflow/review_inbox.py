@@ -798,8 +798,10 @@ def _measure(main: Path, target: Path, number: int, kind: str) -> dict[str, Any]
         return None
 
 
-def finish(target: Path, number: int, kind: str = "PR", hand_session: bool = True) -> dict[str, Any]:
-    """The PR is merged or closed: remove its worktree and stop the session launched for it.
+def finish(target: Path, number: int, kind: str = "PR", hand_session: bool = True,
+           approved: bool = False) -> dict[str, Any]:
+    """The PR is merged or closed (or, `approved`, our review of it is an approval): remove its worktree
+    and stop the session launched for it.
 
     `kind` PR: a review session (`target` is the app's main checkout or the review worktree; its PID
     lives in the main checkout). `kind` WATCH: the PR Watcher of `/android-workflow` (`target` is the
@@ -810,8 +812,8 @@ def finish(target: Path, number: int, kind: str = "PR", hand_session: bool = Tru
     target = target.resolve()
     main = main_checkout(target)
     home = main if kind == "PR" else target
-    state = pr_state(main, number)
-    if state not in {"MERGED", "CLOSED"}:
+    state = "APPROVED" if approved and kind == "PR" else pr_state(main, number)
+    if state not in {"MERGED", "CLOSED", "APPROVED"}:
         return {"status": "open" if state == "OPEN" else "unknown", "pr": number, "state": state,
                 "next": "nothing removed: the PR is still open, keep following it" if state == "OPEN"
                 else "GitHub did not answer: nothing removed, try again later"}
@@ -821,11 +823,18 @@ def finish(target: Path, number: int, kind: str = "PR", hand_session: bool = Tru
         pid = agent_session([target, main])
     config = inbox_config(main)
     measured = _measure(main, target, number, kind)
+    if approved:  # the PR stays open: its follower ends with this cleanup
+        from android_workflow import review_follow
+
+        if review_follow.running(main, number):
+            review_follow.stop(main, number)
     if kind == "WATCH":  # the run may live in the main checkout, which the cleanup keeps: record it here
         from android_workflow.retro import auto_capture
 
         auto_capture(target, outcome=state.lower(), workflow="development")
-    removed = cleanup(main, pr=number, force=True)
+    # An approval leaves the PR open: its worktree goes too (its run is archived in the main checkout).
+    removed = cleanup(main, scope="all", pr=number, force=True) if state == "APPROVED" else \
+        cleanup(main, pr=number, force=True)
     for name in (f"{kind}-{number}.sh", f"{kind}-{number}.pid"):
         (launch_dir(home) / name).unlink(missing_ok=True)
     (launch_dir(main) / f"{kind}-{number}.sh").unlink(missing_ok=True)  # write_script keeps it in the main checkout

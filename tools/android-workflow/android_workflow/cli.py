@@ -5132,7 +5132,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     pr_parser.add_argument("--section", help='body: the heading whose section to replace, e.g. "## Analytics events"')
     pr_parser.add_argument("--file", type=Path, help="body: the markdown that becomes that section")
     review_parser = subparsers.add_parser("review", help="Android Review: review an open PR, post one review after the OK")
-    review_parser.add_argument("review_action", choices=("start", "next", "ci", "draft", "edit", "shown", "post", "answer", "device", "ticket", "wait", "replies", "reply", "status", "inbox", "launch", "finish", "measure", "stats", "second", "release"))
+    review_parser.add_argument("review_action", choices=("start", "next", "ci", "draft", "edit", "shown", "post", "answer", "device", "ticket", "wait", "replies", "reply", "status", "inbox", "launch", "finish", "measure", "stats", "second", "release", "follow"))
     review_parser.add_argument("--target", required=True, type=Path,
                                help="start / status / inbox / launch / finish: the app's main checkout; every other action: the review worktree")
     review_parser.add_argument("--pr", help="start / status / launch / finish: PR number, URL or branch name")
@@ -5152,6 +5152,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     review_parser.add_argument("--once", action="store_true",
                                help="inbox: look once and launch what it finds; the listener then keeps going with --wait")
     review_parser.add_argument("--timeout", type=float, default=540)
+    review_parser.add_argument("--approved", action="store_true",
+                               help="finish: our review approved the open PR: remove its worktree and close its session")
+    review_parser.add_argument("--follow", choices=("run", "start", "stop", "status"), default="run", dest="follow_action",
+                               help="follow: run the loop (default; what `review post` starts detached), start it "
+                                    "detached, stop it, or show its state")
     review_parser.add_argument("--drop", action="append", default=[], help="edit: a comment id to drop (repeatable)")
     review_parser.add_argument("--set", action="append", nargs=2, metavar=("ID", "TEXT"), default=[],
                                help="edit: new text for a comment (repeatable)")

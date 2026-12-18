@@ -1267,14 +1267,25 @@ def threads_to_resolve(context: dict[str, Any], review: dict[str, Any]) -> list[
 
 
 def _done(state: dict[str, Any], context: dict[str, Any], why: str) -> dict[str, Any]:
+    events = [p.get("event") for p in state.get("posted") or [] if isinstance(p, dict) and p.get("event")]
+    if events and events[-1] == "APPROVE":
+        # An approval ends our part: the follower removes the worktree and closes a launched session.
+        return _answer("done", why, posted=(state.get("posted") or [None])[-1],
+                       also=["CLI emulator --target TARGET --stop"],
+                       then="approved: no watch. End the run with its one-line summary; within about 2 minutes "
+                            "the follower removes the review worktree and closes this session if it was launched "
+                            f"(CLI review finish --target {state.get('main') or 'MAIN'} --pr {context['number']} "
+                            "--approved does it now)",
+                       tell=f"PR #{context['number']} approved: stopping here, and its review worktree is removed.")
     return _answer("done", why, posted=(state.get("posted") or [None])[-1],
                    also=["CLI emulator --target TARGET --stop"],
                    then=f"CLI review wait --target TARGET now, and again after every answer until it says merged "
                         f"or closed: the review is not over while the PR is open (new commits → CLI review start "
                         f"--target {state.get('main')} --pr {context['number']}; replies → aw-pr-watcher mode "
                         f"review, then CLI review replies). Never end the turn in between unless --no-watch.",
-                   tell=f"Watching PR #{context['number']} until it is merged or closed; only stopping this session "
-                        f"ends the watch (then /android-review {context['number']} again picks it up, or CLI review "
+                   tell=f"Watching PR #{context['number']} until we approve it or it is merged or closed. If this "
+                        f"session stops, a background follower still starts a new review round on new commits "
+                        f"(or /android-review {context['number']} again picks it up, or CLI review "
                         f"status --target {state.get('main') or 'MAIN'} --pr {context['number']} says whether our "
                         f"comments were addressed).")
 
@@ -2713,7 +2724,19 @@ def post(target: Path, draft_id: str) -> dict[str, Any]:
                  at=float(entry["at"]))
     _log_posted(agent_dir, f"review posted: {value['event']}, {len(value['comments'])} comment(s)"
                 + (f", {len(replied)} reply(ies) in others' threads" if replied else ""))
+    entry["follow"] = _start_follow(target, int(value["pr"]))
     return {"status": "posted", **entry}
+
+
+def _start_follow(target: Path, number: int) -> dict[str, Any]:
+    """The detached follower (review_follow.py): new commits after a COMMENT or REQUEST_CHANGES start a
+    new round even when this session stopped; an APPROVE removes the worktree and closes the session."""
+    try:
+        from android_workflow import review_follow
+
+        return review_follow.start(target, number)
+    except Exception as error:  # noqa: BLE001 - the in-session watch still runs
+        return {"status": "failed", "error": str(error)[:300]}
 
 
 def _log_posted(agent_dir: Path, note: str) -> None:
@@ -2996,7 +3019,9 @@ def wait(target: Path, timeout: float = 540, interval: float = 60, stay: bool = 
         watching = state.setdefault("watch", {})
         if not watching.get("started_at"):  # the first wait after the post starts the clock
             watching["started_at"] = time.time()
-            _write(agent_dir / STATE_FILE, state)
+        # The follower (review_follow.py) leaves a PR to a session that polled it recently.
+        watching["last_poll"] = time.time()
+        _write(agent_dir / STATE_FILE, state)
         pr = fetch_pr(env, repo, int(context["number"]))
         _record_manual(agent_dir, pr, state)
         if pr.get("state") != "OPEN":
@@ -3096,6 +3121,11 @@ def replies(target: Path, drop: list[str] | None = None, set_text: list[list[str
         value["skipped"].pop(item_id, None)
         value["ask_user"].pop(item_id, None)
     value["id"] = _replies_id(value)
+    if not (value["replies"] or value.get("resolve") or value["ask_user"]):
+        # Every answer needs no word from us: nothing to show or post, and the watch goes on.
+        _write(agent_dir / REPLIES_DRAFT, value)
+        return {"status": "nothing_to_post", "skipped": len(value["skipped"]),
+                "next": "tell the developer in one line what the replies said, then CLI review wait --target TARGET"}
     full = post_mode(target, _read(agent_dir / STATE_FILE)) == "full"
     auto = bool(value["replies"] or value.get("resolve")) and full and not value.get("edited")
     if not auto:
@@ -3421,6 +3451,22 @@ def dispatch(target: Path, args: Any) -> tuple[dict[str, Any], int]:
         return ticket(target, args.skip), 0
     if action == "wait":
         return wait(target, timeout=args.timeout, stay=bool(getattr(args, "stay", False))), 0
+    if action == "follow":
+        from android_workflow import review_follow
+
+        if not args.pr:
+            raise ValueError("follow requires --pr")
+        number = parse_pr(args.pr)
+        chosen = getattr(args, "follow_action", "run")
+        if chosen == "start":
+            return review_follow.start(target, number), 0
+        if chosen == "stop":
+            return review_follow.stop(target, number), 0
+        if chosen == "status":
+            main = review_follow._main(target)
+            return {**review_follow._read(review_follow.state_path(main, number)),
+                    "running": review_follow.running(main, number) is not None}, 0
+        return review_follow.run(target, number), 0
     if action == "release":
         from android_workflow import follow
 
@@ -3443,7 +3489,7 @@ def dispatch(target: Path, args: Any) -> tuple[dict[str, Any], int]:
     if action == "finish":
         from android_workflow import review_inbox
 
-        result = review_inbox.finish(target, parse_pr(args.pr), "PR")
+        result = review_inbox.finish(target, parse_pr(args.pr), "PR", approved=bool(getattr(args, "approved", False)))
         return result, 0 if result["status"] in {"finished", "open"} else 1
     if action == "measure":
         from android_workflow import precision

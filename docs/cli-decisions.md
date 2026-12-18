@@ -1044,3 +1044,22 @@ The agents run on the agent that started `CLI run` unless `--host`, `ANDROID_WOR
 `--host codex`. On Codex the sandbox is set with `-c sandbox_mode="workspace-write"`, not a flag:
 codex-cli 0.179 dropped `--full-auto`, which made both driver runs of 2026-12-18 fall back to the session
 loop, and `codex exec resume` takes no `--sandbox`.
+
+## A follower process keeps a reviewed PR followed after its session stops
+
+A review session followed its PR only while the model kept calling `review wait`. Codex and Claude Code
+sessions ended their turn after posting a REQUEST_CHANGES, after summarizing replies, or to ask the
+developer about one, and the author's next commits were never reviewed; the sessions stayed open but
+idle. `review post` therefore starts `review follow`, a detached Python loop per PR with no model:
+
+- It defers to a live session: `review wait` stamps `watch.last_poll`, and a PR polled in the last
+  5 minutes is left to that session.
+- New commits on a head we have not reviewed start a new round in a new tab (`review launch --force`).
+  The idle session launched for that PR is stopped first only when it is Codex and its transcript shows
+  the developer never wrote in it; any other session stays (a second tab beats losing their words).
+- Our part ends with an approval: after a 2-minute grace for the session's summary, `review finish
+  --approved` removes the worktree (the run is archived first) and closes the launched session. The
+  inbox already never relaunches an approved PR.
+- `review replies` answers `nothing_to_post` when every reply needs no word from us, instead of a draft
+  that asked the developer to approve nothing and so ended the watch.
+

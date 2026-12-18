@@ -1686,6 +1686,33 @@ class ReplyWatchTests(unittest.TestCase):
         self.assertEqual(items[0]["conversation"][0], {"author": "bob", "ours": True, "body": "cache() is never invalidated"})
         self.assertEqual(review.reply_inbox(pr, "bob", handled={"c2", "p1", "p2"}, since=None), [])
 
+    def test_replies_that_need_no_answer_keep_the_watch_going(self) -> None:
+        with Project(self.CHANGE) as project:
+            worktree = FlowTests().run_to_draft(project, {"status": "approved", "blocking": []})
+            agent_dir = review.agent_dir_for(worktree)
+            state = read_json(agent_dir / review.STATE_FILE)
+            state["posted"] = [{"head": project.head, "draft_id": "x", "event": "COMMENT", "at": 1_700_000_000}]
+            (agent_dir / review.STATE_FILE).write_text(json.dumps(state))
+            pr = fake_pr(project.head, id="PR_node", reviewThreads={"nodes": [
+                thread("T1", ("c1", "bob", "nit: name"), ("c2", "alice", "Thanks, renamed."))]})
+            with mock.patch.object(review, "fetch_pr", return_value=pr):
+                waited = review.wait(worktree, timeout=0)
+            self.assertEqual(waited["status"], "replies")
+            self.assertTrue(read_json(agent_dir / review.STATE_FILE)["watch"]["last_poll"])
+            (agent_dir / review.REPLIES_FILE).write_text(json.dumps({"skipped": [{"id": "R1", "reason": "a thanks"}]}))
+            out = review.replies(worktree)
+        self.assertEqual(out["status"], "nothing_to_post")
+        self.assertIn("CLI review wait", out["next"])
+
+    def test_done_after_an_approval_ends_the_watch_and_after_changes_keeps_it(self) -> None:
+        context = {"number": 7}
+        approved = review._done({"main": "/app", "posted": [{"event": "APPROVE"}]}, context, "posted")
+        self.assertIn("no watch", approved["then"])
+        self.assertIn("--approved", approved["then"])
+        changes = review._done({"main": "/app", "posted": [{"event": "REQUEST_CHANGES"}]}, context, "posted")
+        self.assertIn("CLI review wait", changes["then"])
+        self.assertIn("background follower", changes["tell"])
+
     def test_replies_are_posted_only_with_the_approved_batch_and_never_twice(self) -> None:
         with Project(self.CHANGE) as project:
             worktree = FlowTests().run_to_draft(project, {"status": "approved", "blocking": []})
@@ -1919,7 +1946,7 @@ class StatusTests(unittest.TestCase):
         done = review._done({"main": "/app", "posted": []}, {"number": 7}, "posted")
         self.assertTrue(done["then"].startswith("CLI review wait --target TARGET now"))
         self.assertIn("until it says merged or closed", done["then"])
-        self.assertIn("Watching PR #7 until it is merged or closed", done["tell"])
+        self.assertIn("Watching PR #7 until we approve it or it is merged or closed", done["tell"])
         self.assertIn("/android-review 7", done["tell"])
         self.assertIn("CLI review status --target /app --pr 7", done["tell"])
 

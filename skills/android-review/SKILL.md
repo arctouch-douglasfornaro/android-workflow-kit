@@ -131,11 +131,16 @@ CLI review finish --target MAIN --pr N                                   (merged
      --draft-id <id>` (it resolves the threads and posts no review).
    - `done`: run `also` (gives the device back), tell the developer its `tell` line in one message and
      go straight into step 4 in the same turn unless `--no-watch`. `done` is not the end of the run: the
-     run ends when the PR is merged or closed or the developer says stop. A `done` whose `why` says "no
+     run ends when we approve, when the PR is merged or closed, or when the developer says stop. After
+     an APPROVE its `then` says so: no watch; the follower removes the review worktree and closes a
+     launched session about 2 minutes later. A `done` whose `why` says "no
      new review" means the round was quiet with nothing to resolve: say so in one line and keep watching.
    - Any other answer: as `orchestrator.md` → The loop says (and log each returned agent's `completed`).
-4. **Watch** (default; skipped with `--no-watch`): a loop that runs until the PR is merged or closed or
-   the developer says stop, a launched session included. Only when the autopilot follows PRs itself
+4. **Watch** (default; skipped with `--no-watch`; never after an APPROVE): a loop that runs until the PR
+   is merged or closed or the developer says stop, a launched session included. `review post` also
+   starts a detached follower for the PR (`CLI review follow`, no model): when this session stops
+   polling, new commits still start a new review round in a new tab, so a stopped watch never leaves a
+   COMMENT or REQUEST_CHANGES unfollowed. Only when the autopilot follows PRs itself
    (`autopilot.follow: supervisor`, off by default) does it take the PR from you: `review wait` reads once and, with nothing to do, answers `handoff` →
    `CLI review release --target WT`, then end the turn with its `tell` line (a tab the autopilot or a
    listener launched closes; the autopilot opens a new one when replies or new commits arrive). While a
@@ -150,7 +155,8 @@ CLI review finish --target MAIN --pr N                                   (merged
      next `wait`, judged on the new head.
    - `replies` (someone answered a thread we opened or replied in, or @mentioned us after the review):
      spawn `aw-pr-watcher` mode `review` (reads `RUN/review-inbox.json`, writes
-     `RUN/review-replies.json`), then `CLI review replies --target WT`. Print `RUN/review-replies.md`
+     `RUN/review-replies.json`), then `CLI review replies --target WT` (`nothing_to_post`: say what the
+     replies said in one line and wait again). Print `RUN/review-replies.md`
      **as is**. With `auto: true` (`review.post_mode: full`) post it right away with the command in its
      `next` and tell the developer what went out; otherwise ask: post, edit, or stop. Its `ask_user` items are the developer's call: their
      answer → `--set R1 "text"`, nothing to say → `--drop R1`. Items marked *Then resolve the thread*

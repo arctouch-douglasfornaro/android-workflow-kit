@@ -317,6 +317,16 @@ class AgentAndFinishTest(unittest.TestCase):
         cleanup.assert_not_called()
         stop.assert_not_called()
 
+    def test_finish_after_our_approval_removes_the_open_prs_worktree(self) -> None:
+        removed = {"removed": [{"path": "/wt/PR-42"}], "kept": [], "failed": []}
+        with mock.patch.object(inbox, "pr_state") as state, \
+                mock.patch("android_workflow.cleanup.cleanup", return_value=removed) as cleanup, \
+                mock.patch.object(inbox, "stop_session"):
+            result = inbox.finish(self.target, 42, approved=True)
+        state.assert_not_called()  # the PR stays open: our approval is the reason
+        self.assertEqual((result["status"], result["state"]), ("finished", "approved"))
+        self.assertEqual(cleanup.call_args.kwargs["scope"], "all")
+
     def test_finish_removes_the_worktree_and_stops_only_the_launched_session(self) -> None:
         sleeper = subprocess.Popen(["sleep", "30"])
         self.addCleanup(sleeper.wait)
