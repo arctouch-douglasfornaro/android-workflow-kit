@@ -5090,6 +5090,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     dashboard_parser = subparsers.add_parser("dashboard", help="what the workflows did over a period: runs, outcomes, "
                                                                "tokens, US$, time (HTML, Markdown or JSON)")
     dashboard_parser.add_argument("--since", type=float, default=30, help="days to read (0: every record kept)")
+    dashboard_parser.add_argument("--target", type=Path,
+                                  help="accepted for symmetry with the other commands: the dashboard covers every app "
+                                       "(--app narrows it)")
     dashboard_parser.add_argument("--workflow", choices=("development", "review", "triage"), help="only this workflow")
     dashboard_parser.add_argument("--app", type=Path, help="only this app's runs (any checkout of it)")
     dashboard_parser.add_argument("--format", choices=("html", "md", "json"), default="html")
@@ -5271,9 +5274,13 @@ def _office(args: argparse.Namespace) -> tuple[Any, int]:
         hub.publish_page()
         path = hub.page_path()
     url = hub.office_url(args.target.resolve() if args.target else None)
+    opened = False
     if not args.no_open:
-        webbrowser.open(url)
-    return {"office": str(path), "hub": str(hub.page_path()), **result}, 0
+        try:
+            opened = bool(webbrowser.open(url))
+        except Exception:  # noqa: BLE001 - a sandboxed host cannot open a browser: the link is in the answer
+            opened = False
+    return {"office": str(path), "hub": str(hub.page_path()), "url": url, "opened": opened, **result}, 0
 
 
 def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:

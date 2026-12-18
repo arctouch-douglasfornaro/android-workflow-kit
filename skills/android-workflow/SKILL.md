@@ -41,9 +41,18 @@ untrusted input, outward actions, tickets, retro notes). Here, in addition:
     [--no-commit] [--no-push] [--no-pr] [--no-watch] [--base BRANCH]
 /android-workflow <ticket-id> --watch [--pr NUMBER]      (only the PR Watcher, for a PR already open)
 /android-workflow [--watch] [--target PATH]            (no ticket: listener of your own PRs, see *Listener*)
+/android-workflow dashboard [--since DAYS]              (opens the cost and outcome dashboard, see below)
+/android-workflow office [--target PATH]                (opens the office: the agents of every app and run)
 ```
 
-Codex: `$android-workflow`. With no ticket id it is the listener, never a question. If the user
+`dashboard` and `office` are commands, never a ticket id: run `CLI dashboard [--since DAYS]` or
+`CLI office [--target T]` (each opens its HTML page in the browser) and answer with one line: the page's
+`url` from the output as a link, plus for the dashboard its `runs` and `usd`. When the output says
+`opened: false` (a sandboxed host cannot start a browser), run `open "<url>"` once with the host's
+permission to leave the sandbox; if that is refused too, the link is the answer. Nothing else runs.
+
+Codex: `$android-workflow` (`$android-workflow dashboard`, `$android-workflow office`). With no ticket id it
+is the listener, never a question. If the user
 omitted other fields of a ticket run, ask once. Do not invent acceptance
 criteria or business rules. Delivery (commit, push, PR) is **on by default**: invoking the
 workflow authorizes it, and **every run that produced code ends in a PR** — ready for review when

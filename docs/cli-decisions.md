@@ -1039,9 +1039,12 @@ is resumed with its session id. `pr finish --keep-session` removes the worktree 
 session in the checkout: the driver is not that session, and the developer may be talking in it.
 `orchestrator.mode: llm` keeps the old loop.
 
-The driver opens the office in the browser once per run, right after `start` (marker `RUN/driver/office-opened`;
-`ANDROID_WORKFLOW_NO_OPEN` turns it off), and `CLI run` returns `office_message`: the session that starts the
-driver never sees `start`'s output, so it could not paste the office link the way the session loop did.
+`CLI run` returns `office_message`: the session that starts the driver never sees `start`'s output, so it
+could not paste the office link the way the session loop did. Nothing opens a browser by itself; the
+developer opens a page with `/android-workflow office` or `/android-workflow dashboard`, which run
+`CLI office` and `CLI dashboard` and return the page's `url` and whether it `opened` (a sandboxed Codex
+session cannot start a browser, so the link is the fallback). `CLI dashboard` takes `--target` like every
+other command, because `$android-workflow dashboard` in Codex passed it and failed on the unknown flag.
 
 The agents run on the agent that started `CLI run` unless `--host`, `ANDROID_WORKFLOW_DRIVER_HOST` or
 `orchestrator.host` says otherwise: a ticket started from Codex fell back to Claude when the session forgot

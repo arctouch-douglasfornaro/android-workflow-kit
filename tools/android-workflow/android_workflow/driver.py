@@ -1222,37 +1222,8 @@ def prestart(target: Path, ticket: str, title: str, *, worktree: bool = False, l
     if code != 0:
         raise Stop("blocked", f"start refused: {str(started.get('error'))[:300]}")
     say(f"started {ticket} in {target}" + (f" · {started.get('office_message')}" if started.get("office_message") else ""))
-    open_office(target)
     return target
 
-
-OFFICE_OPENED = "office-opened"
-NO_OPEN_ENVS = ("ANDROID_WORKFLOW_NO_OPEN", "ANDROID_WORKFLOW_NO_WATCH")
-
-
-def open_office(target: Path) -> bool:
-    """Open the office at this run in the browser, once per run: the session that started the driver never
-    sees `start`'s output, so it cannot paste the office link the way the session loop did."""
-    if any(os.environ.get(name) for name in NO_OPEN_ENVS):
-        return False
-    try:
-        from android_workflow.paths import run_dir
-
-        marker = run_dir(target) / FOLDER / OFFICE_OPENED
-        if marker.exists():
-            return False
-        import webbrowser
-
-        from android_workflow.hub import office_url
-        from android_workflow.office import render
-
-        render(target)
-        opened = webbrowser.open(office_url(target))
-        marker.parent.mkdir(parents=True, exist_ok=True)
-        marker.write_text(str(int(time.time())), encoding="utf-8")
-        return bool(opened)
-    except Exception:  # noqa: BLE001 - the office is a view: the run goes on without it
-        return False
 
 
 def _setup_agent(target: Path, entry: dict[str, Any], host: Host,

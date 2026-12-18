@@ -544,10 +544,15 @@ def run(args: Any) -> tuple[dict[str, Any], int]:
     temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     temporary.write_text(render(data, fmt), encoding="utf-8")
     os.replace(temporary, path)
+    url = path.resolve().as_uri()
+    opened = False
     if fmt == "html" and not getattr(args, "no_open", False):
         import webbrowser
 
-        webbrowser.open(path.resolve().as_uri())
-    return {"dashboard": str(path), "format": fmt, "mode": data["mode"], "runs": data["runs"],
+        try:
+            opened = bool(webbrowser.open(url))
+        except Exception:  # noqa: BLE001 - a sandboxed host cannot open a browser: the link is in the answer
+            opened = False
+    return {"dashboard": str(path), "url": url, "opened": opened, "format": fmt, "mode": data["mode"], "runs": data["runs"],
             "named": data["named"], "usd": data["cost"]["usd"], "measured": data["cost"]["measured"],
             "period": data["period"]}, 0
