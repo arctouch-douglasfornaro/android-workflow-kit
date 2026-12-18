@@ -135,6 +135,11 @@ device APK build never build in the same checkout at once.
   `review.approve_with_concerns: false` makes concerns `COMMENT` again). `review.max_event: "COMMENT"`
   caps what the CLI picks: `REQUEST_CHANGES` is then only the developer's `edit --event`. Own PR →
   always `COMMENT` (GitHub's rule). `review.allow_approve: false` → `COMMENT` instead of approve.
+  `review.allow_request_changes: false` (a team that never blocks a colleague's PR) → `COMMENT` instead of
+  `REQUEST_CHANGES`, and `edit --event REQUEST_CHANGES` is refused. The words follow the event: the first line
+  reads "A few things I'd fix before this merges." and a blocker is labelled **Before merging:** instead of
+  **Blocking:**; the config reason stays in the draft's `reasons` for the developer, never in the body. Under
+  `post_mode: default` that COMMENT still waits for the OK, as the REQUEST_CHANGES it replaces would.
   `edit --event` rewrites the body's generated first line to match the new event.
 - **Quiet delta round**: we already approved an earlier head and the delta Reviewer, the media and
   CI found nothing new (every earlier thread addressed, no device needed) → no CI wait and no second
@@ -195,7 +200,7 @@ device APK build never build in the same checkout at once.
   skipped items are handled; `ask_user` items stay open until the developer answers.
 
 Config, per project in `.ai/android-workflow.json`:
-`{"review": {"max_inline_comments": 10, "allow_approve": true, "media_max_mb": 100,
+`{"review": {"max_inline_comments": 10, "allow_approve": true, "allow_request_changes": true, "media_max_mb": 100,
 "nits_inline": true, "approve_with_concerns": true, "max_event": null, "auto_post": true, "post_mode": "default",
 "panel": "auto", "panel_threshold": 4}}` (`panel` and `panel_threshold` also apply to android-workflow).
 

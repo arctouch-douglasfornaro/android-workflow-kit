@@ -58,6 +58,9 @@ COPY_DIR = "copy-diff"
 DEFAULT_REVIEW = {
     "max_inline_comments": 10,
     "allow_approve": True,
+    # False: the CLI never requests changes; a review that would is posted as a COMMENT worded as advice
+    # ("Before merging:" instead of "Blocking:") and still waits for the OK under post_mode default.
+    "allow_request_changes": True,
     "media_max_mb": 100,
     "nits_inline": True,
     # Concerns alone approve (posted as comments): what developers did by hand on every run that had them.
@@ -90,6 +93,9 @@ RISK_CODE = re.compile(r"@(Module|Provides|Binds|InstallIn|Component|Subcomponen
 MAX_INLINE_LIMIT = 15
 EVENTS = ("APPROVE", "COMMENT", "REQUEST_CHANGES")
 SEVERITY_ORDER = {"blocking": 0, "concern": 1, "nit": 2}
+# The reason a review that would request changes became a COMMENT; the developer sees it, the author never does.
+NO_REQUEST_CHANGES = "requesting changes is turned off (review.allow_request_changes)"
+BLOCKING_LABEL = {True: "**Blocking:** ", False: "**Before merging:** "}
 
 # Hosts the PR's attachments may live on. Anything else in the PR text is never fetched.
 AUTH_MEDIA_HOSTS = {"github.com"}
@@ -168,7 +174,14 @@ def _answer(next_step: str, why: str, **fields: Any) -> dict[str, Any]:
 
 
 def review_config(target: Path) -> dict[str, Any]:
-    overrides = _read(target / ".ai" / "android-workflow.json").get("review") or {}
+    from android_workflow.review_rules import main_checkout
+
+    overrides: dict[str, Any] = {}
+    # A review worktree's copy can predate a key set later in the main checkout: the worktree's own value wins.
+    for folder in dict.fromkeys([main_checkout(target), Path(target).resolve()]):
+        section = _read(folder / ".ai" / "android-workflow.json").get("review")
+        if isinstance(section, dict):
+            overrides.update(section)
     config = {**DEFAULT_REVIEW, **{key: value for key, value in overrides.items() if key in DEFAULT_REVIEW}}
     try:
         config["max_inline_comments"] = max(1, min(MAX_INLINE_LIMIT, int(config["max_inline_comments"])))
@@ -1509,7 +1522,9 @@ def _decide(target: Path, record: bool, no_device: bool) -> dict[str, Any]:
                        + "; print the draft, then post it",
                        command=f"CLI review post --target TARGET --draft-id {draft['id']}",
                        show=f"RUN/{DRAFT_MD}", draft_id=draft["id"], then="CLI review next --target TARGET")
-    if (mode == "default" and draft.get("event") in {"APPROVE", "COMMENT"} and gaps == [] and not mine):
+    # A COMMENT that stands in for REQUEST_CHANGES (review.allow_request_changes false) waits like one.
+    if (mode == "default" and draft.get("event") in {"APPROVE", "COMMENT"} and gaps == [] and not mine
+            and NO_REQUEST_CHANGES not in (draft.get("reasons") or [])):
         return _answer("post", f"{draft['event']} with every check done (device, each AC), comments and nits included: posted without "
                                "asking; print the draft, then post it",
                        command=f"CLI review post --target TARGET --draft-id {draft['id']}",
@@ -1806,11 +1821,11 @@ def _suggestion_block(replacement: str) -> str:
     return f"{fence}suggestion\n{replacement}{chr(10) if replacement else ''}{fence}"
 
 
-def _comment_body(item: dict[str, Any]) -> str:
+def _comment_body(item: dict[str, Any], request_changes: bool = True) -> str:
     text = item["problem"].strip()
     fix = item["fix"].strip()
     if item["severity"] == "blocking":
-        body = f"**Blocking:** {text}"
+        body = f"{BLOCKING_LABEL[request_changes]}{text}"
     elif item["severity"] == "nit":
         body = text if text.lower().startswith("nit:") else f"nit: {text}"
     else:
@@ -1826,7 +1841,7 @@ def _comment_body(item: dict[str, Any]) -> str:
 
 def verdict(findings: list[dict[str, Any]], device: str | None, acceptance: list[dict[str, Any]],
             context: dict[str, Any], allow_approve: bool, approve_with_concerns: bool = False,
-            max_event: str | None = None) -> tuple[str, list[str]]:
+            max_event: str | None = None, allow_request_changes: bool = True) -> tuple[str, list[str]]:
     """The event, by rule: approve with comments unless the PR itself introduces a blocker. Changes are
     requested only for a blocking finding, a device FAIL, or an unmet AC the PR claims (never a
     PR-template item, never a failure the base has too); an AC waiting for an answer comments; concerns
@@ -1834,7 +1849,8 @@ def verdict(findings: list[dict[str, Any]], device: str | None, acceptance: list
     never change it. CI never changes it: its state is in the
     body. A BLOCKED or PARTIAL device, or an unproven claim, does not hold the approval: the body says what
     could not be verified, and `unchecked` keeps such a draft for the developer's OK.
-    `max_event` caps what the CLI picks by itself (`edit --event` still goes higher)."""
+    `max_event` caps what the CLI picks by itself (`edit --event` still goes higher);
+    `allow_request_changes: false` turns REQUEST_CHANGES into COMMENT and nothing goes higher."""
     reasons: list[str] = []
     blocking = [f for f in findings if f["severity"] == "blocking"]
     if blocking:
@@ -1869,6 +1885,9 @@ def verdict(findings: list[dict[str, Any]], device: str | None, acceptance: list
         reasons.append(f"capped at {max_event} by review.max_event (would be {event}: "
                        f"`CLI review edit --event {event}` posts that)")
         event = max_event
+    if event == "REQUEST_CHANGES" and not allow_request_changes:
+        reasons.append(NO_REQUEST_CHANGES)
+        event = "COMMENT"
     return event, reasons
 
 
@@ -1883,10 +1902,13 @@ def headline(event: str | None, counts: dict[str, int], reasons: list[str]) -> s
             text += f" {nits} optional nit(s)" + (", none blocking." if not concerns else ".")
         return text
     if event == "COMMENT":
-        text = "A few points to look at." if concerns or counts.get("blocking") else "No problems found in the code."
+        if counts.get("blocking"):
+            text = "A few things I'd fix before this merges."
+        else:
+            text = "A few points to look at." if concerns else "No problems found in the code."
     else:
         text = "Changes needed before this can merge."
-    shown = [r for r in reasons if r != "chosen by the developer"]
+    shown = [r for r in reasons if r not in {"chosen by the developer", NO_REQUEST_CHANGES}]
     return text + (f" ({'; '.join(shown)})" if shown else "")
 
 
@@ -2182,7 +2204,8 @@ def draft(target: Path, allow_quiet: bool = True) -> dict[str, Any]:
     if device == "fail" and failing and failing <= device_on_base(report):
         device_for_verdict = "pass"  # every failing scenario fails on the base too: not this PR's doing
     event, reasons = verdict(findings, device_for_verdict, acceptance, context, bool(config["allow_approve"]),
-                             bool(config["approve_with_concerns"]), config.get("max_event"))
+                             bool(config["approve_with_concerns"]), config.get("max_event"),
+                             bool(config["allow_request_changes"]))
 
     gaps = unchecked(device_needed, waived, carried, device, device_for_verdict,
                      acceptance, findings, state)
@@ -2263,7 +2286,8 @@ def draft(target: Path, allow_quiet: bool = True) -> dict[str, Any]:
         for item in overflow:
             where = f"`{item['path']}:{item['line']}` — " if item["path"] and item["line"] else \
                 (f"`{item['path']}` — " if item["path"] else "")
-            prefix = {"blocking": "**Blocking:** ", "concern": "", "nit": "nit: "}[item["severity"]]
+            prefix = {"blocking": BLOCKING_LABEL[bool(config["allow_request_changes"])], "concern": "",
+                      "nit": "nit: "}[item["severity"]]
             text = item["problem"]
             text = text[4:].lstrip() if item["severity"] == "nit" and text.lower().startswith("nit:") else text
             lines.append(f"- {where}{prefix}{text}" + (f" Suggestion: {item['fix']}" if item["fix"] else ""))
@@ -2279,7 +2303,8 @@ def draft(target: Path, allow_quiet: bool = True) -> dict[str, Any]:
     comments = []
     for index, item in enumerate(inline, start=1):
         comment = {"id": f"C{index}", "path": item["path"], "line": item["line"], "side": "RIGHT",
-                   "severity": item["severity"], "finding": item["id"], "body": _comment_body(item)}
+                   "severity": item["severity"], "finding": item["id"],
+                   "body": _comment_body(item, bool(config["allow_request_changes"]))}
         applied = item.get("applied_suggestion")
         if applied:
             comment["suggestion"] = True
@@ -2483,6 +2508,8 @@ def edit(target: Path, drop: list[str] | None = None, event: str | None = None,
         context = _read(agent_dir / CONTEXT_FILE)
         if context.get("own_pr") and event != "COMMENT":
             raise ValueError("GitHub only allows COMMENT on your own PR")
+        if event == "REQUEST_CHANGES" and not review_config(target)["allow_request_changes"]:
+            raise ValueError("review.allow_request_changes is false for this repository: post a COMMENT")
         # The generated first line follows the event (an APPROVE never opens with "A few points to look at").
         old_first = value.get("headline")
         if body is None and old_first and value["body"].startswith(old_first):

@@ -192,6 +192,7 @@ Every key of `.ai/android-workflow.json` (all may be left out; Setup writes the 
 | `review.inbox.drafts` | `false` | `review inbox`: start draft PRs too |
 | `review.inbox.author_associations` | `["OWNER", "MEMBER", "COLLABORATOR"]` | `review inbox`: authors whose PRs are built automatically; others are only reported |
 | `review.inbox.skip_authors` | `["dependabot", "renovate", "github-actions"]` | `review inbox`: authors never started (bots always skipped) |
+| `review.allow_request_changes` | `true` | `review draft`: `false` never requests changes; a review that would is posted as a COMMENT worded as advice (blockers labelled "Before merging:"), still waits for the OK under `post_mode: default`, and `review edit --event REQUEST_CHANGES` is refused |
 | `review.post_mode` | `default` (`manual` when `review.auto_post` is `false`) | `review next`, `review replies`: `default` posts a clean APPROVE/COMMENT by itself; `full` posts every draft (REQUEST_CHANGES and unchecked items too) and every reply batch the agent proposed (a possible security finding included), holding only what the developer edited after being asked; `manual` always waits for the OK |
 | `review.inbox.post_mode` | unset (`review.post_mode`) | the same choice for the sessions `review inbox` launched |
 | `review.inbox.auto_post` | `true` | `review inbox`: a session the inbox launched may post a clean APPROVE/COMMENT by itself; `false`: it always waits for the OK in its tab |

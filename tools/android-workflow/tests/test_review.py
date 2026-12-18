@@ -185,6 +185,11 @@ class PureRuleTests(unittest.TestCase):
         self.assertEqual(capped[0], "COMMENT")
         self.assertIn("edit --event REQUEST_CHANGES", capped[1][-1])
         self.assertEqual(review.verdict([nit], None, [], {}, True, max_event="COMMENT")[0], "APPROVE")
+        # review.allow_request_changes false: a COMMENT instead, and the developer sees why
+        softened = review.verdict([blocking], "fail", [], {}, True, allow_request_changes=False)
+        self.assertEqual(softened, ("COMMENT", ["1 blocking finding(s)", "the device check failed",
+                                                review.NO_REQUEST_CHANGES]))
+        self.assertEqual(review.verdict([nit], None, [], {}, True, allow_request_changes=False)[0], "APPROVE")
         self.assertEqual(review.verdict([], None, [], {}, False)[0], "COMMENT")
         self.assertEqual(review.verdict([blocking], None, [], {"own_pr": True}, True)[0], "COMMENT")
         # approve_with_concerns: concerns ride along an approval
@@ -1157,6 +1162,26 @@ class AutoPostTests(unittest.TestCase):
         with Project({REPO: "package com.example\n\nclass ProfileRepository\n"}) as project:
             out = self.drafted(project, secret)  # default still asks
         self.assertEqual(out["next"]["next"], "ask_user")
+
+    def test_without_request_changes_a_blocker_is_a_comment_worded_as_advice_that_still_asks(self) -> None:
+        blocking = {"status": "changes_requested", "blocking": [
+            {"id": "B1", "file": REPO, "line": 3, "problem": "crashes on null", "fix": "guard"}]}
+        with Project({REPO: "package com.example\n\nclass ProfileRepository\n"}) as project:
+            out = self.drafted(project, blocking, config={"allow_request_changes": False})
+            worktree = out["worktree"]
+            saved = read_json(review.agent_dir_for(worktree) / review.DRAFT_FILE)
+            self.assertEqual(out["draft"]["event"], "COMMENT")
+            self.assertEqual(out["next"]["next"], "ask_user")  # it stands in for REQUEST_CHANGES: still asks
+            self.assertTrue(saved["body"].startswith("A few things I'd fix before this merges. (1 blocking finding(s))"))
+            self.assertNotIn("allow_request_changes", saved["body"])
+            self.assertNotIn("Blocking", saved["body"] + "".join(c["body"] for c in saved["comments"]))
+            self.assertTrue(saved["comments"][0]["body"].startswith("**Before merging:** crashes on null"))
+            with self.assertRaisesRegex(ValueError, "allow_request_changes is false"):
+                review.edit(worktree, event="REQUEST_CHANGES")
+            review.edit(worktree, event="COMMENT")  # the developer may still edit the event otherwise
+        with Project({REPO: "package com.example\n\nclass ProfileRepository\n"}) as project:
+            out = self.drafted(project, blocking, config={"allow_request_changes": False, "post_mode": "full"})
+        self.assertEqual((out["draft"]["event"], out["next"]["next"]), ("COMMENT", "post"))
 
     def test_the_agents_own_correction_keeps_the_draft_posting_by_itself(self) -> None:
         blocking = {"status": "changes_requested", "blocking": [

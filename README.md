@@ -320,6 +320,8 @@ runs the device on the base APK and on the PR head. Then it shows the review it 
 (verdict, at most 10 inline comments, `nit:` for non-blocking ones) and posts it by itself when it
 is an APPROVE or COMMENT with every check done (CI, device, each acceptance criterion). A
 REQUEST_CHANGES, or anything left unchecked, waits for **your OK**
+(`"review": {"allow_request_changes": false}` never requests changes: that review goes out as a COMMENT
+worded as advice, its blockers marked "Before merging:", and still waits for your OK)
 (`"review": {"post_mode": "manual"}` always asks; `"full"` posts every review and every proposed
 reply by itself, a possible security finding included, holding only a draft you edited after it asked you).
 With `attribution` on for the project, the review body ends with the host's `Generated with` line.
