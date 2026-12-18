@@ -129,12 +129,15 @@ def command_template(config: dict[str, Any]) -> str:
     return AGENTS[agent]["command"] if agent in AGENTS else str(custom or "")
 
 SEARCH_QUERY = """
-query($q: String!) {
-  viewer { login }
+query($q: String!, $me: String!) {
   search(query: $q, type: ISSUE, first: 50) {
     nodes { ... on PullRequest {
       number title url isDraft isCrossRepository authorAssociation headRefOid updatedAt
       author { __typename login }
+      reviews(last: 30, author: $me) { nodes { state body submittedAt author { login } commit { oid } } }
+      timelineItems(last: 20, itemTypes: [REVIEW_REQUESTED_EVENT]) { nodes { ... on ReviewRequestedEvent {
+        createdAt requestedReviewer { __typename ... on User { login } }
+      } } }
     } }
   }
 }
@@ -215,15 +218,74 @@ def search(env: dict[str, str], repo: str, config: dict[str, Any]) -> dict[int, 
     from android_workflow.watch import _graphql
 
     prs: dict[int, dict[str, Any]] = {}
+    viewer = viewer_login(env)
     for reason, query in queries(repo, config):
-        data = _graphql(env, SEARCH_QUERY, q=query)
+        data = _graphql(env, SEARCH_QUERY, q=query, me=viewer)
         for node in ((data.get("search") or {}).get("nodes")) or []:
             if not node or not node.get("number"):
                 continue
+            node = {**node}
+            node.update(since_our_review(node, viewer))
             entry = prs.setdefault(int(node["number"]), {**node, "reasons": []})
             if reason not in entry["reasons"]:
                 entry["reasons"].append(reason)
     return prs
+
+
+_VIEWERS: dict[str, str] = {}
+
+
+def viewer_login(env: dict[str, str]) -> str:
+    """The login the inbox searches as (read once per account)."""
+    from android_workflow.watch import _graphql
+
+    key = json.dumps(env, sort_keys=True)
+    if key not in _VIEWERS:
+        _VIEWERS[key] = str((_graphql(env, "query { viewer { login } }").get("viewer") or {}).get("login") or "")
+    return _VIEWERS[key]
+
+
+def since_our_review(node: dict[str, Any], viewer: str) -> dict[str, Any]:
+    """Our latest review round of this PR (`our_review`: state, commit, at; None when we never reviewed it)
+    and when our review was last requested (`requested_at`), read from the search node. Both drive `due`.
+
+    A round is an approval, a change request, a dismissal or a COMMENT review with a body: a reply in a
+    thread is also a COMMENTED review, empty, and is not a round. `state` is APPROVED while our latest
+    approval or change request is an approval (a later COMMENT round does not take it back)."""
+    # `reviews` filtered by author, not `latestReviews`: GitHub leaves out of `latestReviews` a reviewer
+    # whose review is requested again, the very case this reads.
+    mine = [r for r in ((node.pop("reviews", None) or {}).get("nodes") or [])
+            if r and (r.get("author") or {}).get("login") == viewer and r.get("state") != "PENDING"]
+    rounds = [r for r in mine if r.get("state") != "COMMENTED" or str(r.get("body") or "").strip()]
+    last = max(rounds, key=lambda r: str(r.get("submittedAt") or ""), default=None)
+    verdicts = [r for r in rounds if r.get("state") in {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}]
+    verdict = max(verdicts, key=lambda r: str(r.get("submittedAt") or ""), default=None)
+    asked = [str(e.get("createdAt")) for e in ((node.pop("timelineItems", None) or {}).get("nodes") or [])
+             if e and e.get("createdAt") and (e.get("requestedReviewer") or {}).get("login") == viewer]
+    state = "APPROVED" if verdict and verdict.get("state") == "APPROVED" else (last or {}).get("state")
+    return {"our_review": {"state": state, "commit": (last.get("commit") or {}).get("oid"),
+                           "at": last.get("submittedAt")} if last else None,
+            "requested_at": max(asked, default=None)}
+
+
+def due(pr: dict[str, Any]) -> tuple[str | None, str | None]:
+    """Whether a PR we already reviewed needs a new round, from GitHub alone (the inbox need not have been
+    polling when our review went out or when it was asked again): (why, key) or (None, None).
+    `approved`: our latest review approves it, nothing to do. `new_commits`: the head moved past the commit
+    we reviewed. `rerequested`: our review was asked again after we posted it. The key names the round, so
+    one round launches once."""
+    mine = pr.get("our_review")
+    if not mine:
+        return None, None
+    head, asked = pr.get("headRefOid"), pr.get("requested_at")
+    key = f"{head}|{asked or ''}"
+    if mine.get("state") == "APPROVED":
+        return "approved", key
+    if head and mine.get("commit") and head != mine["commit"]:
+        return "new_commits", key
+    if asked and mine.get("at") and str(asked) > str(mine["at"]):
+        return "rerequested", key
+    return None, None
 
 
 def skip_reason(pr: dict[str, Any], config: dict[str, Any]) -> str | None:
@@ -320,8 +382,10 @@ def scan(target: Path, prs: dict[int, dict[str, Any]], config: dict[str, Any],
          now: float | None = None) -> dict[str, Any]:
     """Compare what GitHub lists now with the inbox state; return what to launch, queue, skip, or leave.
 
-    A PR is launched the first time it is listed, and again only when it left the list (our review
-    removed the request) and came back (re-requested) while no session of it is alive."""
+    A PR is launched the first time it is listed. Once we reviewed it, a new round is launched (no session
+    of it alive) when GitHub shows something new since our latest review: commits past the reviewed one,
+    or our review requested again after it (`due`); never while our latest review approves it. Without
+    that data (an older search), only a PR seen leaving the list and coming back is launched again."""
     now = time.time() if now is None else now
     path = cache_dir(target) / STATE_FILE
     state = _read(path)
@@ -347,6 +411,21 @@ def scan(target: Path, prs: dict[int, dict[str, Any]], config: dict[str, Any],
         if session_alive(target, number):
             running.append(number)
             reviewing += 0 if session_watching(target, number) else 1
+            continue
+        why, key = due(pr)
+        if why == "approved":
+            if entry.get("approved_for") != key:  # reported once per head and request
+                entry["approved_for"] = key
+                mine = pr.get("our_review") or {}
+                skipped.append({"pr": number, "title": pr.get("title"), "url": pr.get("url"),
+                                "why": f"already approved by us on {str(mine.get('commit') or '?')[:7]}: no new "
+                                       f"review (/android-review {number} starts one)"})
+            continue
+        if why:
+            entry["due"] = key
+            if entry.get("launched_for") != key:  # set by launch: a queued or failed launch is retried
+                want.append({"pr": number, "why": why, "title": pr.get("title"), "url": pr.get("url"),
+                             "reasons": pr.get("reasons") or []})
             continue
         if not entry.get("launched_at"):
             want.append({"pr": number, "why": "new", "title": pr.get("title"), "url": pr.get("url"),
@@ -565,7 +644,7 @@ def launch(target: Path, pr_ref: str, dry_run: bool = False, agent: str | None =
     path = cache_dir(target) / STATE_FILE
     state = _read(path)
     entry = state.setdefault("prs", {}).setdefault(str(number), {"first_seen": time.time()})
-    entry.update({"launched_at": time.time(), "launched_head": entry.get("head"),
+    entry.update({"launched_at": time.time(), "launched_head": entry.get("head"), "launched_for": entry.get("due"),
                   "launches": int(entry.get("launches") or 0) + 1, "present": True})
     entry.pop("relaunch", None)
     _write(path, state)

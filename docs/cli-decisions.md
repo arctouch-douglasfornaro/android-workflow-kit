@@ -220,6 +220,16 @@ no ledger (from before it existed) gets one round rebuilt from review.json and t
   are reported once, never launched (launching builds the PR's code locally). `review finish` / `pr
   finish` stop a session by the PID its launcher recorded only when that process is older than the PID
   file (a reused PID is not ours); a session started by hand has no PID file and is never stopped.
+- **New round from the inbox** (`review_inbox.due`): a PR we already reviewed gets a new session (none
+  alive) when GitHub shows something new since our latest review round: the head moved past the commit
+  we reviewed, or our review was requested again after it. Read from GitHub on every poll, not from the
+  inbox having seen the PR leave the list and come back: an assigned or team-requested PR never leaves
+  it, and a listener that was off (autopilot started daily) missed the gap, so those PRs were never
+  reviewed again. Never while our latest approval or change request is an approval (reported once per
+  head and request; `/android-review N` starts one by hand); a dismissed approval counts as none. The
+  query uses `reviews(author:)`, not `latestReviews`, which leaves out a reviewer whose review is asked
+  again; an empty COMMENTED review is a thread reply, not a round. Each round launches once (head and
+  request time recorded at launch), so a session the developer stopped is not reopened for the same round.
 - **Worktree**: the PR head is always checked out in its own worktree, never in the developer's checkout.
 
 ## android-workflow: Concurrency and devices

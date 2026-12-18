@@ -81,6 +81,69 @@ class InboxTest(unittest.TestCase):
         self.assertEqual(len(self.scan(pr(1))["launch"]), 1)
         self.assertEqual(len(self.scan(pr(1))["launch"]), 1)  # launch never ran: still due
 
+    def reviewed(self, number: int, state: str, commit: str, at: str = "2026-12-01T10:00:00Z",
+                 requested_at: str | None = None, head: str = "a" * 40) -> dict:
+        return pr(number, headRefOid=head, requested_at=requested_at,
+                  our_review={"state": state, "commit": commit, "at": at})
+
+    def test_new_commits_after_our_review_launch_a_round_even_if_the_pr_never_left_the_list(self) -> None:
+        # Assigned (or listener off while our review went out): the PR never left the list.
+        self.scan(pr(1))
+        self.launched(1)
+        self.assertEqual(self.scan(self.reviewed(1, "CHANGES_REQUESTED", "a" * 40))["launch"], [])
+        found = self.scan(self.reviewed(1, "CHANGES_REQUESTED", "a" * 40, head="b" * 40))
+        self.assertEqual([(i["pr"], i["why"]) for i in found["launch"]], [(1, "new_commits")])
+        self.assertEqual(len(self.scan(self.reviewed(1, "COMMENTED", "a" * 40, head="b" * 40))["launch"]), 1)  # retried
+        with mock.patch.object(inbox, "open_command", return_value=["true"]):
+            inbox.launch(self.target, "1")
+        self.assertEqual(self.scan(self.reviewed(1, "COMMENTED", "a" * 40, head="b" * 40))["launch"], [])  # once a round
+        self.alive.add(1)
+        self.assertEqual(self.scan(self.reviewed(1, "COMMENTED", "a" * 40, head="c" * 40))["launch"], [])  # its own watch
+
+    def test_a_rerequest_on_the_same_head_launches_a_round(self) -> None:
+        self.scan(pr(1))
+        self.launched(1)
+        found = self.scan(self.reviewed(1, "COMMENTED", "a" * 40, requested_at="2026-12-02T09:00:00Z"))
+        self.assertEqual([(i["pr"], i["why"]) for i in found["launch"]], [(1, "rerequested")])
+        older = self.reviewed(2, "COMMENTED", "a" * 40, requested_at="2026-11-30T09:00:00Z")
+        self.scan(pr(2))
+        self.launched(2)
+        self.assertEqual(self.scan(older)["launch"], [])  # the request our review already answered
+
+    def test_a_pr_we_approved_is_reported_once_and_not_reviewed_again(self) -> None:
+        self.scan(pr(1))
+        self.launched(1)
+        approved = self.reviewed(1, "APPROVED", "a" * 40, head="b" * 40, requested_at="2026-12-02T09:00:00Z")
+        found = self.scan(approved)
+        self.assertEqual((found["launch"], [i["pr"] for i in found["skipped"]]), ([], [1]))
+        self.assertIn("already approved", found["skipped"][0]["why"])
+        self.assertEqual(self.scan(approved)["skipped"], [])
+        self.assertEqual([i["pr"] for i in self.scan(self.reviewed(1, "DISMISSED", "a" * 40, head="b" * 40))["launch"]],
+                         [1])  # a dismissed approval is no approval
+
+    def test_the_search_node_gives_our_latest_review_and_request(self) -> None:
+        node = {"reviews": {"nodes": [
+                    {"state": "APPROVED", "submittedAt": "2026-12-01T00:00:00Z", "author": {"login": "other"},
+                     "commit": {"oid": "x"}},
+                    {"state": "CHANGES_REQUESTED", "submittedAt": "2026-12-02T00:00:00Z", "author": {"login": "me"},
+                     "commit": {"oid": "y"}},
+                    {"state": "COMMENTED", "body": "", "submittedAt": "2026-12-02T05:00:00Z",
+                     "author": {"login": "me"}, "commit": {"oid": "z"}}]},
+                "timelineItems": {"nodes": [
+                    {"createdAt": "2026-12-03T00:00:00Z", "requestedReviewer": {"__typename": "User", "login": "me"}},
+                    {"createdAt": "2026-12-04T00:00:00Z", "requestedReviewer": {"__typename": "Team"}}]}}
+        self.assertEqual(inbox.since_our_review(node, "me"),
+                         {"our_review": {"state": "CHANGES_REQUESTED", "commit": "y", "at": "2026-12-02T00:00:00Z"},
+                          "requested_at": "2026-12-03T00:00:00Z"})
+        self.assertEqual(inbox.since_our_review({}, "me"), {"our_review": None, "requested_at": None})
+        approved_then_comment = {"reviews": {"nodes": [
+            {"state": "APPROVED", "body": "", "submittedAt": "2026-12-01T00:00:00Z", "author": {"login": "me"},
+             "commit": {"oid": "x"}},
+            {"state": "COMMENTED", "body": "one more nit", "submittedAt": "2026-12-02T00:00:00Z",
+             "author": {"login": "me"}, "commit": {"oid": "y"}}]}}
+        self.assertEqual(inbox.since_our_review(approved_then_comment, "me")["our_review"],
+                         {"state": "APPROVED", "commit": "y", "at": "2026-12-02T00:00:00Z"})
+
     def test_untrusted_or_draft_prs_are_reported_once_and_never_launched(self) -> None:
         found = self.scan(pr(1, isCrossRepository=True), pr(2, authorAssociation="NONE"), pr(3, isDraft=True),
                           pr(4, author={"__typename": "Bot", "login": "dependabot"}))
