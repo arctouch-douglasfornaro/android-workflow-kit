@@ -5040,6 +5040,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                             help="a note from the developer for the running ticket: the agent at work takes it now, "
                                  "a finished change gets one more Implementer round")
     run_parser.add_argument("--owner", type=int, help=argparse.SUPPRESS)  # the session whose closing cancels the run
+    watch_parser = subparsers.add_parser(
+        "watch", help="draw a driven run live in this terminal (each stage, what its agent does, a spinner): "
+                      "reads a local file, costs no tokens")
+    watch_parser.add_argument("--target", type=Path, help="the app checkout (default: the latest run on this machine)")
+    watch_parser.add_argument("--id", help="the ticket to watch (default: the latest live run under --target)")
+    watch_parser.add_argument("--once", action="store_true", help="print the run so far and return")
     delta_parser = subparsers.add_parser("delta", help="what changed since the last review (RUN/review-delta.diff)")
     delta_parser.add_argument("--target", required=True, type=Path)
     skills_parser = subparsers.add_parser("skills", help="pick the Android skills each agent reads (RUN/skills.json)")
@@ -5784,6 +5790,9 @@ def run_command(args: Any) -> dict[str, Any]:
                                          host=driver.host_for(target, args.host))
             except driver.Stop as stop:
                 write_json(pointer, {"ended": stop.status, "why": stop.why})
+                from android_workflow.live_feed import Feed
+
+                Feed(ticket_slug(args.id), main=driver.main_of(args.target.resolve())).emit("finish", f"{stop.status}: {stop.why}")
                 return {"status": stop.status, "why": stop.why}
             write_json(pointer, {"target": str(target)})
         running = driver.alive(target)
@@ -5839,13 +5848,18 @@ def run_command(args: Any) -> dict[str, Any]:
             time.sleep(3)
     if not has_run:
         # The run exists now: wake the session once, so the developer gets the office link right away.
-        return {**started, "event": "started", "since": 0}
+        return {**started, "event": "started", "since": 0,
+                "watch": f"python3 ~/.ai/bin/android-workflow watch --target {shlex.quote(str(target))}"}
     return {**started, **driver.await_event(target, seen=args.seen, pid=started.get("pid"), limit=args.limit,
                                             since=args.since)}
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    if args.command == "watch":  # a drawing for the developer's terminal, not JSON for an agent
+        from android_workflow import live_feed
+
+        return live_feed.watch(args.id, args.target.resolve() if args.target else None, once=args.once)
     from android_workflow import toolenv
 
     toolenv.prepare(args.target.resolve() if getattr(args, "target", None) else None)

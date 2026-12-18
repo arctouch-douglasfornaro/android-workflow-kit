@@ -67,6 +67,7 @@ MAX_SAME_ANSWER = 6  # the same recorded answer this many times in a row with no
 EDITING = frozenset({"aw-planner", "aw-tech-lead", "aw-implementer"})  # a note reaches them while they work
 MAX_SAME_RESUME = 3  # an agent resumed this many times in a row for the same reason: it cannot fix it alone
 WORD = re.compile(r"^\W*([A-Z][A-Z_]{2,})\b")
+AGENT_LINE = re.compile(r"^(?:Setup|Planner|Tech Lead|Implementer|Reviewer|Device|Delivery|PR Watcher|Media)(?:/\S+)?: ")
 
 
 class Stop(Exception):
@@ -273,8 +274,10 @@ class Host:
     def agent_command(self, agent: str, prompt: str, tier: str, session: str | None,
                       new_session: str | None = None) -> list[str]:
         model = CLAUDE_MODELS.get(tier, "sonnet")
-        base = ["claude", "-p", "--output-format", "json", "--model", model, "--permission-mode",
-                permission_mode(self.target), "--strict-mcp-config"]
+        # stream-json: the driver reads what the agent does while it works (`live_feed.py`); the last line is the
+        # same result object `--output-format json` prints.
+        base = ["claude", "-p", "--output-format", "stream-json", "--verbose", "--model", model,
+                "--permission-mode", permission_mode(self.target), "--strict-mcp-config"]
         if agent.startswith("aw-"):
             base += ["--agent", agent]
         if session:
@@ -290,7 +293,8 @@ class Host:
                 permission_mode(self.target), *terminal_mcp_args(), "--", prompt]
 
     def result(self, out: Path, err: Path, returncode: int | None) -> Result:
-        answer = parse_json(_read_text(out))
+        raw = _read_text(out)
+        answer = _stream_result(raw) or parse_json(raw)
         text = str(answer.get("result") or "")
         usage = answer.get("usage") or {}
         tokens = sum(int(usage.get(key) or 0) for key in ("input_tokens", "output_tokens", "cache_read_input_tokens",
@@ -319,17 +323,50 @@ class CodexHost(Host):
         model = ["-m", CODEX_STANDARD] if tier == "standard" else []
         flags = [*CODEX_SANDBOX, *model]
         if session:
-            return ["codex", "exec", "resume", *flags, session, prompt]
-        return ["codex", "exec", "-C", str(self.target), *flags, pointer + prompt]
+            return ["codex", "exec", "resume", "--json", *flags, session, prompt]
+        return ["codex", "exec", "--json", "-C", str(self.target), *flags, pointer + prompt]
 
     def step_command(self, prompt: str, model: str) -> list[str]:
-        return ["codex", "exec", "-C", str(self.target), *CODEX_SANDBOX, prompt]
+        return ["codex", "exec", "--json", "-C", str(self.target), *CODEX_SANDBOX, prompt]
 
     def result(self, out: Path, err: Path, returncode: int | None) -> Result:
+        events = _json_lines(_read_text(out))
+        if events:  # `codex exec --json`: the thread id, the last message, the usage
+            session = next((str(e["thread_id"]) for e in events if e.get("type") == "thread.started"
+                            and e.get("thread_id")), None)
+            messages = [str((e.get("item") or {}).get("text") or "") for e in events
+                        if e.get("type") == "item.completed" and (e.get("item") or {}).get("type") == "agent_message"]
+            usage = next((e.get("usage") or {} for e in reversed(events) if e.get("type") == "turn.completed"), {})
+            tokens = sum(int(usage.get(key) or 0) for key in ("input_tokens", "output_tokens")) or None
+            failed = any(e.get("type") in {"turn.failed", "error"} for e in events)
+            last = messages[-1] if messages else _read_text(err)[-600:]
+            return Result(last, session, tokens, returncode in (0, None) and bool(messages) and not failed)
         text = _read_text(out).strip()
         found = re.search(r"session id: ([0-9a-f-]{36})", _read_text(err))
         last = text.split("\n\n")[-1] if text else _read_text(err)[-600:]
         return Result(last, found.group(1) if found else None, None, returncode in (0, None) and bool(text))
+
+
+def _json_lines(text: str) -> list[dict[str, Any]]:
+    """The JSON objects of a JSONL stream (an agent's events); empty when the text is not one."""
+    found = []
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        with contextlib.suppress(ValueError):
+            value = json.loads(line)
+            if isinstance(value, dict) and "type" in value:
+                found.append(value)
+    return found
+
+
+def _stream_result(text: str) -> dict[str, Any]:
+    """The `result` event of `claude -p --output-format stream-json` (its last line)."""
+    for event in reversed(_json_lines(text)):
+        if event.get("type") == "result":
+            return event
+    return {}
 
 
 def _read_text(path: Path) -> str:
@@ -393,6 +430,11 @@ class Driver:
         self.notes_seen = 0  # lines of RUN/driver/notes.jsonl already acted on
         self.interrupted: dict[str, str] = {}  # agent key → the note it was stopped for, resumed with it
         self.questions = 0
+        self._feed: Any = None
+        self._tails: dict[str, Any] = {}  # agent key → the tail of its output stream (`live.follow`)
+        import threading
+
+        self._pump_lock = threading.Lock()
 
     # ---- files
 
@@ -408,13 +450,62 @@ class Driver:
         path.mkdir(parents=True, exist_ok=True)
         return path
 
-    def say(self, line: str) -> None:
-        """One line per stage in RUN/driver/driver.log (the office shows the agents themselves)."""
+    def say(self, line: str, kind: str = "log", role: str | None = None, text: str | None = None) -> None:
+        """One line per stage in RUN/driver/driver.log (the office shows the agents themselves), and the same
+        event in the live feed the developer's terminal draws (`CLI watch`, the status bar)."""
         stamp = time.strftime("%H:%M:%S")
         with contextlib.suppress(OSError, FileNotFoundError):
             with (self.folder / LOG_FILE).open("a", encoding="utf-8") as stream:
                 stream.write(f"{stamp} {line}\n")
         print(f"{stamp} {line}", file=sys.stderr, flush=True)
+        self.live(kind, line if text is None else text, role)
+
+    @property
+    def feed(self) -> Any:
+        if self._feed is None:
+            from android_workflow.live_feed import Feed
+
+            with contextlib.suppress(Exception):
+                self._feed = Feed(self.run.name, self.target, main=self.main)
+        return self._feed
+
+    def live(self, kind: str, text: str = "", role: str | None = None) -> None:
+        if kind == "log" and AGENT_LINE.match(text):
+            return  # an agent's start or end: the feed has it as its own event
+        with contextlib.suppress(Exception):
+            if self.feed is not None:
+                self.feed.emit(kind, text, role)
+
+    def pump(self, only: list[Proc] | None = None) -> None:
+        """What each working agent did since the last look, from its output stream, into the live feed."""
+        from android_workflow.live_feed import follow
+
+        with self._pump_lock:
+            try:
+                procs = only if only is not None else list(self.procs.values())
+            except RuntimeError:  # the table changed while copied: the next second reads it
+                return
+            for proc in procs:
+                if proc.kind != "agent" or not proc.out:
+                    continue
+                label = proc.role + (f"/{proc.slice_id}" if proc.slice_id else "")
+                with contextlib.suppress(Exception):
+                    self._tails[proc.key] = follow(Path(proc.out),
+                                                   lambda text, label=label: self.live("action", text, label),
+                                                   self._tails.get(proc.key))
+
+    def pumping(self) -> Callable[[], None]:
+        """A thread that pumps every second while the driver runs; returns its stop."""
+        import threading
+
+        done = threading.Event()
+
+        def loop() -> None:
+            while not done.wait(1.0):
+                self.pump()
+
+        threading.Thread(target=loop, name="live-feed", daemon=True).start()
+        return done.set
 
     def save(self, **extra: Any) -> None:
         with contextlib.suppress(OSError, FileNotFoundError):
@@ -724,8 +815,11 @@ class Driver:
         argv = self.host.agent_command(agent, prompt, tier, session, new_session)
         proc = Proc(key=key, kind="agent", agent=agent, role=role, slice_id=slice_id, then=str(answer.get("then") or ""),
                     logged=logged)
-        self.say(f"{role}{'/' + slice_id if slice_id else ''}: {'resumed' if session else 'started'} "
-                 f"({tier}) — {str(answer.get('why') or answer.get('note') or '')[:120]}")
+        label = role + (f"/{slice_id}" if slice_id else "")
+        why = str(answer.get('why') or answer.get('note') or '')[:120]
+        self.say(f"{label}: {'resumed' if session else 'started'} ({tier}) — {why}", kind="start", role=label,
+                 text=("resumed · " if session else "") + why)
+        self._tails.pop(key, None)
         return self.start_proc(proc, argv)
 
     def ended(self, proc: Proc) -> Result:
@@ -734,6 +828,11 @@ class Driver:
         if result.session:
             self.sessions[proc.key] = result.session
             self.save()
+        if proc.kind == "agent":
+            self.pump([proc])  # its last actions, before its end
+            with self._pump_lock:
+                self._tails.pop(proc.key, None)
+            self.live("end", result.first_line, proc.role + (f"/{proc.slice_id}" if proc.slice_id else ""))
         return result
 
     # ---- the developer
@@ -761,7 +860,7 @@ class Driver:
             conductors.hand_back(self.target, "ASK", question)
         if self._notify is not None:
             self._notify(question)
-        self.say(f"ASK {qid}: {question[:200]}")
+        self.say(f"ASK {qid}: {question[:200]}", kind="question", text=question[:300])
         if not block:
             return qid
         return self.await_answer(qid)
@@ -786,7 +885,8 @@ class Driver:
             return None
         path.unlink(missing_ok=True)
         self.clear_question()
-        self.say(f"answer {qid}: {str(value.get('answer'))[:200]}")
+        self.say(f"answer {qid}: {str(value.get('answer'))[:200]}", kind="answer",
+                 text=str(value.get('answer'))[:200])
         return str(value.get("answer") or "")
 
     def clear_question(self) -> None:
@@ -843,6 +943,7 @@ class Driver:
         self.load()
         self.take_over()
         self.save()  # the pid, before anything: a second `CLI run` sees this driver and waits on it
+        stop_pumping = self.pumping()
         try:
             answer = self.next()
             answer = self.loop(answer, until={"watch", "done"})
@@ -854,8 +955,10 @@ class Driver:
             raise Stop("done", "the run is delivered")
         except Stop as stop:
             self.save(ended=stop.status, why=stop.why)
-            self.say(f"END {stop.status}: {stop.why}")
+            self.say(f"END {stop.status}: {stop.why}", kind="finish", text=f"{stop.status}: {stop.why}")
             return {"status": stop.status, "why": stop.why, "run": str(self.run)}
+        finally:
+            stop_pumping()
 
     def loop(self, answer: dict[str, Any], until: set[str]) -> dict[str, Any]:
         while answer.get("next") not in until:
@@ -1389,7 +1492,18 @@ def prestart(target: Path, ticket: str, title: str, *, worktree: bool = False, l
              say: Callable[[str], None] = lambda line: print(line, file=sys.stderr, flush=True)) -> Path:
     """Workspace, Setup, the ticket's text and `start`: what the session did before the loop. Returns the
     final TARGET (a worktree when one was made). Raises `Stop` when the developer must act first."""
+    from android_workflow.live_feed import Feed
     from android_workflow.paths import ticket_slug, workflow_root
+
+    feed = Feed(ticket_slug(ticket), target, main=main_of(target))
+    feed.reset()  # a new run of this ticket: its terminal view starts over
+    printed = say
+
+    def say(line: str) -> None:  # noqa: F811 - the same line, also in the live feed
+        printed(line)
+        feed.emit("log", line)
+
+    say(f"{ticket}: preparing the workspace")
 
     def run(args: list[str], timeout: float = 1800) -> tuple[int, dict[str, Any]]:
         if cli is not None:
@@ -1431,7 +1545,7 @@ def prestart(target: Path, ticket: str, title: str, *, worktree: bool = False, l
             break
         say(f"Setup: {', '.join(str(entry.get('steps')) for entry in blocking)}")
         for entry in blocking:
-            _setup_agent(target, entry, host or host_for(target), run)
+            _setup_agent(target, entry, host or host_for(target), run, feed)
     run_folder = workflow_root(target) / ticket_slug(ticket)
     run_folder.mkdir(parents=True, exist_ok=True)
     found: dict[str, Any] = {}
@@ -1467,8 +1581,17 @@ def prestart(target: Path, ticket: str, title: str, *, worktree: bool = False, l
 
 
 
+def main_of(target: Path) -> Path:
+    """The main checkout of `target` (itself when it is one, or no git checkout at all)."""
+    with contextlib.suppress(Exception):
+        from android_workflow.review_rules import main_checkout
+
+        return Path(main_checkout(target))
+    return target
+
+
 def _setup_agent(target: Path, entry: dict[str, Any], host: Host,
-                 run: Callable[[list[str], float], tuple[int, dict[str, Any]]]) -> None:
+                 run: Callable[[list[str], float], tuple[int, dict[str, Any]]], feed: Any = None) -> None:
     run(["log", "--target", str(target), "--stage", "Setup", "--status", "started", "--note",
          f"setup: {entry.get('steps')}"], 120)
     prompt = "\n".join([f"TARGET={target}", "CLI=python3 ~/.ai/bin/android-workflow", "AW_STAGE=Setup", "AW_DRIVER=1",
@@ -1480,8 +1603,23 @@ def _setup_agent(target: Path, entry: dict[str, Any], host: Host,
     out, err = folder / f"setup-{int(time.time())}.out", folder / f"setup-{int(time.time())}.err"
     popen = _popen(host.agent_command("aw-setup", prompt, str(entry.get("tier") or "strong"), None), out, err, target,
                    {**os.environ, "AW_STAGE": "Setup", "AW_DRIVER": "1"})
-    popen.wait(timeout=AGENT_TIMEOUT)
+    if feed is None:
+        popen.wait(timeout=AGENT_TIMEOUT)
+    else:
+        from android_workflow.live_feed import follow
+
+        feed.emit("start", f"learns the project: {entry.get('steps')}", "Setup")
+        tail, deadline = None, time.monotonic() + AGENT_TIMEOUT
+        while popen.poll() is None:
+            tail = follow(out, lambda text: feed.emit("action", text, "Setup"), tail)
+            if time.monotonic() > deadline:
+                popen.kill()
+                break
+            time.sleep(1.0)
+        follow(out, lambda text: feed.emit("action", text, "Setup"), tail)
     result = host.result(out, err, popen.returncode)
+    if feed is not None:
+        feed.emit("end", result.first_line, "Setup")
     run(["log", "--target", str(target), "--stage", "Setup", "--status", "completed", "--note", result.first_line,
          *(["--tokens", str(result.tokens)] if result.tokens else [])], 120)
 

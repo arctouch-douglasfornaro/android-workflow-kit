@@ -108,8 +108,11 @@ class DriverTest(unittest.TestCase):
         self.notices: list[str] = []
         self.answers: list[str] = []
         self.later_notes: list[str] = []  # told at the driver's first wait, as the developer would mid-run
+        self.live = mock.patch.dict("os.environ", {"ANDROID_WORKFLOW_LIVE_DIR": str(self.target / "_live")})
+        self.live.start()
 
     def tearDown(self) -> None:
+        self.live.stop()
         self.tmp.cleanup()
 
     def sleep(self, seconds: float) -> None:
@@ -202,6 +205,42 @@ class DriverTest(unittest.TestCase):
         self.assertIn(f"RUN={self.run_dir}", prompt)
         self.assertIn("AW_STAGE=Implementer", prompt)
         self.assertIn("AW_DRIVER=1", prompt)
+
+    def test_the_live_feed_shows_each_stage_and_what_its_agent_did(self) -> None:
+        class Streaming(Agents):
+            """Agents that print `claude -p --output-format stream-json`: a tool call, then the result."""
+
+            def __call__(self, argv, out, err, cwd, env):
+                popen = super().__call__(argv, out, err, cwd, env)
+                if "--agent" in argv:
+                    result = json.loads(out.read_text(encoding="utf-8"))
+                    tool = {"type": "assistant", "message": {"content": [
+                        {"type": "tool_use", "name": "Edit", "input": {"file_path": "/app/src/Login.kt"}},
+                        {"type": "tool_use", "name": "Bash", "input": {"command": "./gradlew :app:test"}}]}}
+                    out.write_text(json.dumps(tool) + "\n" + json.dumps({"type": "result", **result}) + "\n",
+                                   encoding="utf-8")
+                return popen
+
+        cli = Cli([{"next": "spawn", "agent": "aw-implementer", "stage": "Implementer", "logged": True},
+                   {"next": "wait", "agent": "aw-implementer"},
+                   {"next": "done", "why": "end"}])
+        agents = Streaming({"aw-implementer": ["READY: 2 files"]})
+        self.drive(cli, agents)
+        from android_workflow import live_feed
+
+        feed = live_feed.Feed(ticket_slug(TICKET), main=self.target)
+        events = [json.loads(line) for line in feed.events_path.read_text(encoding="utf-8").splitlines()]
+        kinds = [(event["kind"], event.get("role"), event["text"]) for event in events
+                 if event["kind"] in {"start", "action", "end", "finish"}]
+        self.assertEqual(kinds[0][:2], ("start", "Implementer"))
+        self.assertIn(("action", "Implementer", "edits Login.kt"), kinds)
+        self.assertIn(("action", "Implementer", "runs `./gradlew :app:test`"), kinds)
+        self.assertIn(("end", "Implementer", "READY: 2 files"), kinds)
+        self.assertEqual(kinds[-1][0], "finish")
+        self.assertFalse([event for event in events if event["kind"] == "log"
+                          and event["text"].startswith("Implementer:")], "a start or end is shown once")
+        self.assertEqual(feed.status()["state"], "ended")
+        self.assertEqual(feed.status()["target"], str(self.target))
 
     def test_a_fix_round_resumes_the_same_implementer(self) -> None:
         cli = Cli([
@@ -508,6 +547,13 @@ class DriverTest(unittest.TestCase):
 
 
 class HelpersTest(unittest.TestCase):
+    def setUp(self) -> None:
+        live = tempfile.TemporaryDirectory()
+        self.addCleanup(live.cleanup)
+        patch = mock.patch.dict("os.environ", {"ANDROID_WORKFLOW_LIVE_DIR": live.name})
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def test_command_args(self) -> None:
         target = Path("/app")
         self.assertEqual(driver.command_args("CLI gate --target TARGET", target), ["gate", "--target", "/app"])
@@ -537,6 +583,8 @@ class HelpersTest(unittest.TestCase):
             argv = driver.Host(Path("/app")).agent_command("aw-planner", "hi", "strong", None)
             resumed = driver.Host(Path("/app")).agent_command("aw-implementer", "go", "standard", "s1")
         self.assertEqual(argv[:2], ["claude", "-p"])
+        self.assertEqual(argv[argv.index("--output-format") + 1], "stream-json")
+        self.assertIn("--verbose", argv)  # `-p` refuses stream-json without it
         self.assertIn("opus", argv)
         self.assertEqual(argv[argv.index("--agent") + 1], "aw-planner")
         self.assertEqual(argv[argv.index("--permission-mode") + 1], "auto")
@@ -554,6 +602,28 @@ class HelpersTest(unittest.TestCase):
             self.assertIn('sandbox_mode="workspace-write"', argv)
         resumed = host.agent_command("aw-implementer", "go", "standard", "s1")
         self.assertEqual(resumed[:3], ["codex", "exec", "resume"])
+        for argv in (host.agent_command("aw-planner", "hi", "strong", None), resumed, host.step_command("hi", "x")):
+            self.assertIn("--json", argv, "the driver reads the agent's events while it works")
+
+    def test_agent_results_from_the_event_streams(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out, err = Path(tmp) / "out", Path(tmp) / "err"
+            err.write_text("", encoding="utf-8")
+            out.write_text("\n".join(json.dumps(event) for event in [
+                {"type": "system", "subtype": "init", "session_id": "s-9"},
+                {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Read", "input": {}}]}},
+                {"type": "result", "subtype": "success", "result": "DONE: plan", "session_id": "s-9",
+                 "usage": {"input_tokens": 4, "output_tokens": 6}, "total_cost_usd": 0.01}]) + "\n", encoding="utf-8")
+            got = driver.Host(Path(tmp)).result(out, err, 0)
+            self.assertEqual((got.text, got.session, got.tokens, got.ok, got.cost_usd), ("DONE: plan", "s-9", 10, True, 0.01))
+            out.write_text("\n".join(json.dumps(event) for event in [
+                {"type": "thread.started", "thread_id": "th-1"},
+                {"type": "item.completed", "item": {"type": "agent_message", "text": "I'll look.", "phase": "commentary"}},
+                {"type": "item.started", "item": {"type": "command_execution", "command": "/bin/zsh -lc ls"}},
+                {"type": "item.completed", "item": {"type": "agent_message", "text": "READY: 3 AC", "phase": "final_answer"}},
+                {"type": "turn.completed", "usage": {"input_tokens": 50, "output_tokens": 7}}]) + "\n", encoding="utf-8")
+            got = driver.CodexHost(Path(tmp)).result(out, err, 0)
+            self.assertEqual((got.text, got.session, got.tokens, got.ok), ("READY: 3 AC", "th-1", 57, True))
 
     def test_steps_load_the_terminal_mcp_server(self) -> None:
         env = {"TERMINAL_ONE_HOOK_URL": "http://127.0.0.1:5000/agent/hook", "TERMINAL_ONE_MCP_TOKEN": "t"}

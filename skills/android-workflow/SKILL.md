@@ -184,15 +184,17 @@ tracker itself. Its answer:
 - Otherwise the driver (a script, `driver.py`) runs everything in *Execute* by itself, from the workspace
   to the merge: the agents run headless, the CLI decides every step, and no turn of yours is spent on the
   loop. Run the command in the background (Claude Code: `run_in_background`) and end your turn with one line.
-  The task's end wakes you with an `event`; after `started` and `progress`, run `CLI run --target T --await
-  --since <its since>` in the background again, so the tab shows the run. After a `question` start no wait:
-  ask, end your turn, and let the `--answer` command below wait:
-  - `started`: the run exists; paste its `office_message` and its `target` (the worktree the run works in).
-  - `progress`: write its `lines` as they are, one bullet each (an agent's verdict, a default the CLI took
-    for a question, the PR link, the merge), nothing else.
+  The task's end wakes you with an `event`; after `started`, run `CLI run --target T --await` in the
+  background again (no `--since`: the developer follows the run in `CLI watch` and the status bar, which
+  cost no tokens, so you wake only for a question or the end). After a `question` start no wait: ask, end
+  your turn, and let the `--answer` command below wait:
+  - `started`: the run exists; paste its `office_message` and its `target` (the worktree the run works in),
+    and one line with its `watch` command (to follow the run live in another terminal).
+  - `progress` (only when you passed `--since`): write its `lines` as they are, one bullet each, then
+    `--await` again.
   - `question`: ask the developer its `question.question` once, word for word, with its `options` as the
     choices (AskUserQuestion when the host has it). Then run `CLI run --target T --answer "<their reply,
-    verbatim>" --since <the last since>` in the background the same way. Never answer for the developer.
+    verbatim>"` in the background the same way. Never answer for the developer.
   - `ended`: say its `ended` and `why` in one line (`merged`, `closed`, `ready`, `done`, `needs_user`,
     `blocked`, `stopped`) with the office link; a `blocked` or `needs_user` says what the developer does.
   - `stopped` (the driver died): run `CLI run --target T` again; it resumes where the run is.

@@ -1108,3 +1108,23 @@ idle. `review post` therefore starts `review follow`, a detached Python loop per
 - A live session of an earlier round no longer blocks a due round when it stopped polling: `review launch`
   stops it first when it is an idle Codex session the developer never wrote in, then starts the new one.
 
+## A driven run shows itself in the terminal, not through the session
+
+When the loop moved to `driver.py`, the agents stopped being the session's subagents, so Claude Code no
+longer listed "Planner", "Implementer"… under the prompt. Waking the session on each milestone
+(`--since`) put the stages back in the tab, but every wake was a model turn over the session's context.
+The run now writes a feed no model reads:
+
+- The agents run with an event stream (`claude -p --output-format stream-json --verbose`, `codex exec
+  --json`); a thread of the driver reads it every second and appends what the agent does (`runs`, `edits`,
+  `reads`, `searches`) to `~/.cache/android-workflow/live/<key>.jsonl`. Its last line is the same
+  result object as before, so session ids, tokens and cost still come from it.
+- The feed lives in the machine's state folder, not in RUN: Setup runs before the run folder exists, and
+  a worktree changes TARGET mid-start. The key is the ticket slug plus a hash of the main checkout:
+  the first eval run put three clones of one ticket in one feed.
+- `CLI watch` draws it with a spinner in any terminal, whatever the host. `bin/aw-statusline` gives Claude
+  Code's status bar one line; Claude Code redraws that bar on its own events, so the bar shows the step,
+  not an animation. Codex has no command status line, so there only `watch` shows it.
+- The session wakes only for a question or the end; `--since` stays for a host that wants milestones.
+- The feed keeps a short form of each command with values of names like `*TOKEN*`, `*SECRET*` or
+  `*PASSWORD*` masked, and nothing of the agents' text.
