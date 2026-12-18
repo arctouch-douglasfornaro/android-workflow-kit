@@ -407,5 +407,30 @@ class HelpersTest(unittest.TestCase):
         self.assertIn("sonnet", resumed)
 
 
+    def test_codex_commands_use_sandbox_config(self) -> None:
+        host = driver.CodexHost(Path("/app"))
+        for argv in (host.agent_command("aw-planner", "hi", "strong", None),
+                     host.agent_command("aw-implementer", "go", "standard", "s1"),
+                     host.step_command("hi", "x")):
+            self.assertNotIn("--full-auto", argv)
+            self.assertNotIn("--sandbox", argv)
+            self.assertIn('sandbox_mode="workspace-write"', argv)
+        resumed = host.agent_command("aw-implementer", "go", "standard", "s1")
+        self.assertEqual(resumed[:3], ["codex", "exec", "resume"])
+
+    def test_driver_host_follows_the_running_agent(self) -> None:
+        with mock.patch.object(driver, "config", return_value={}), \
+                mock.patch.dict("os.environ", {"ANDROID_WORKFLOW_DRIVER_HOST": ""}), \
+                mock.patch("android_workflow.cli.agent_host", return_value="codex"):
+            self.assertEqual(driver.host_for(Path("/app")).name, "codex")
+        with mock.patch.object(driver, "config", return_value={}), \
+                mock.patch.dict("os.environ", {"ANDROID_WORKFLOW_DRIVER_HOST": ""}), \
+                mock.patch("android_workflow.cli.agent_host", return_value="cursor"):
+            self.assertEqual(driver.host_for(Path("/app")).name, "claude")
+        with mock.patch.object(driver, "config", return_value={"host": "claude"}), \
+                mock.patch.dict("os.environ", {"ANDROID_WORKFLOW_DRIVER_HOST": ""}), \
+                mock.patch("android_workflow.cli.agent_host", return_value="codex"):
+            self.assertEqual(driver.host_for(Path("/app")).name, "claude")
+
 if __name__ == "__main__":
     unittest.main()

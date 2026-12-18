@@ -1033,3 +1033,9 @@ group, so they outlive the driver), one whose stage `next` still waits for is lo
 is resumed with its session id. `pr finish --keep-session` removes the worktree without stopping the
 session in the checkout: the driver is not that session, and the developer may be talking in it.
 `orchestrator.mode: llm` keeps the old loop.
+
+The agents run on the agent that started `CLI run` unless `--host`, `ANDROID_WORKFLOW_DRIVER_HOST` or
+`orchestrator.host` says otherwise: a ticket started from Codex fell back to Claude when the session forgot
+`--host codex`. On Codex the sandbox is set with `-c sandbox_mode="workspace-write"`, not a flag:
+codex-cli 0.179 dropped `--full-auto`, which made both driver runs of 2026-12-18 fall back to the session
+loop, and `codex exec resume` takes no `--sandbox`.

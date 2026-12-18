@@ -264,6 +264,12 @@ class Host:
         return Result(text, answer.get("session_id"), tokens, ok, answer.get("total_cost_usd"))
 
 
+# Config keys, not `--full-auto` or `--sandbox`: codex-cli 0.179 dropped `--full-auto`, and `codex exec resume`
+# takes no `--sandbox`, while `-c` works on both.
+CODEX_SANDBOX = ["--skip-git-repo-check", "-c", 'sandbox_mode="workspace-write"',
+                 "-c", "sandbox_workspace_write.network_access=true"]
+
+
 class CodexHost(Host):
     name = "codex"
 
@@ -273,13 +279,13 @@ class CodexHost(Host):
             pointer = (f"Read `{AGENTS_DIR / (agent + '.md')}` and act exactly as that role: it is the "
                        "agent the workflow spawned.\n\n")
         model = ["-m", CODEX_STANDARD] if tier == "standard" else []
-        flags = ["--skip-git-repo-check", "--full-auto", "-c", "sandbox_workspace_write.network_access=true", *model]
+        flags = [*CODEX_SANDBOX, *model]
         if session:
             return ["codex", "exec", "resume", *flags, session, prompt]
         return ["codex", "exec", "-C", str(self.target), *flags, pointer + prompt]
 
     def step_command(self, prompt: str, model: str) -> list[str]:
-        return ["codex", "exec", "-C", str(self.target), "--skip-git-repo-check", "--full-auto", prompt]
+        return ["codex", "exec", "-C", str(self.target), *CODEX_SANDBOX, prompt]
 
     def result(self, out: Path, err: Path, returncode: int | None) -> Result:
         text = _read_text(out).strip()
@@ -296,7 +302,14 @@ def _read_text(path: Path) -> str:
 
 
 def host_for(target: Path, name: str | None = None) -> Host:
-    chosen = (name or os.environ.get("ANDROID_WORKFLOW_DRIVER_HOST") or config(target).get("host") or "claude").lower()
+    """`--host`, else ANDROID_WORKFLOW_DRIVER_HOST, else `orchestrator.host`, else the agent running this command
+    (a run started from Codex stays on Codex), else Claude."""
+    from android_workflow.cli import agent_host
+
+    detected = agent_host()
+    detected = detected if detected in {"claude", "codex"} else None
+    chosen = (name or os.environ.get("ANDROID_WORKFLOW_DRIVER_HOST") or config(target).get("host") or detected
+              or "claude").lower()
     if chosen == "codex":
         return CodexHost(target)
     if chosen != "claude":
