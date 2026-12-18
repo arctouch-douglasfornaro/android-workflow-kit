@@ -5,6 +5,10 @@ The CLI and the agents are fakes: the CLI answers from a script, an agent "runs"
 what it logs, which commands it runs, what it asks the developer, and that it never stops before the merge."""
 from __future__ import annotations
 
+import os
+
+os.environ["ANDROID_WORKFLOW_NO_OPEN"] = "1"
+
 import json
 import tempfile
 import unittest
@@ -431,6 +435,20 @@ class HelpersTest(unittest.TestCase):
                 mock.patch.dict("os.environ", {"ANDROID_WORKFLOW_DRIVER_HOST": ""}), \
                 mock.patch("android_workflow.cli.agent_host", return_value="codex"):
             self.assertEqual(driver.host_for(Path("/app")).name, "claude")
+
+    def test_the_office_opens_once_per_run(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.dict(os.environ, {"ANDROID_WORKFLOW_NO_OPEN": "", "ANDROID_WORKFLOW_NO_WATCH": ""}), \
+                mock.patch("android_workflow.paths.run_dir", return_value=Path(tmp)), \
+                mock.patch("android_workflow.office.render"), \
+                mock.patch("android_workflow.hub.office_url", return_value="file:///office.html#run=x"), \
+                mock.patch("webbrowser.open", return_value=True) as opened:
+            self.assertTrue(driver.open_office(Path("/app")))
+            self.assertFalse(driver.open_office(Path("/app")))
+        opened.assert_called_once_with("file:///office.html#run=x")
+        with mock.patch("webbrowser.open") as never:
+            self.assertFalse(driver.open_office(Path("/app")))  # ANDROID_WORKFLOW_NO_OPEN
+        never.assert_not_called()
 
 if __name__ == "__main__":
     unittest.main()

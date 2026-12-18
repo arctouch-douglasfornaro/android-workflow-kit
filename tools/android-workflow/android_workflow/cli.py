@@ -5715,7 +5715,7 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
     raise ValueError(f"unknown command: {args.command}")
 
 
-OFFICE_URL_COMMANDS = {"start", "status", "office"}
+OFFICE_URL_COMMANDS = {"start", "status", "office", "run"}
 
 
 def refresh_office(target: Path) -> None:
