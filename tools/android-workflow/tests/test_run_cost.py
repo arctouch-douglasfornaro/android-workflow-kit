@@ -141,6 +141,22 @@ class RunCostTests(unittest.TestCase):
         self.session([user(self.now - 100, "cat /elsewhere/app/.ai/workflow/TICK-1/plan.md"), request(self.now - 90, OPUS)])
         self.assertIsNone(self.cost())
 
+    def test_a_session_that_only_reads_the_run_is_not_its_orchestrator(self) -> None:
+        quoted = {"type": "user", "timestamp": iso(self.now - 95), "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "t1", "content": "<command-name>/android-workflow</command-name>"}]}}
+        self.session([user(self.now - 100, f"why is {self.target}/.ai/workflow/TICK-1 slow?"), quoted,
+                      request(self.now - 90, OPUS)])
+        self.assertIsNone(self.cost())
+
+    def test_the_drivers_setup_before_the_run_counts_as_setup(self) -> None:
+        prompt = user(self.now - 900, f"TARGET={self.target}\nCLI=python3 ~/.ai/bin/android-workflow\n"
+                                      "AW_STAGE=Setup\nAW_DRIVER=1\nLearn the project.")
+        self.session([prompt, request(self.now - 890, OPUS), request(self.now - 700, OPUS)])
+        later = user(self.now + 600, f"TARGET={self.target}\nAW_STAGE=Setup\nAW_DRIVER=1\nLearn it again.")
+        self.session([later, request(self.now + 610, OPUS)])
+        cost = self.cost()
+        self.assertEqual(cost["stages"]["T0"]["requests"], 2)
+
     def test_kit_folders_are_not_runs(self) -> None:
         self.session([user(self.now - 100, f"ls {self.target}/.ai/workflow/_cache"), request(self.now - 90, OPUS)])
         self.assertIsNone(self.cost())
@@ -197,7 +213,8 @@ class RunCostTests(unittest.TestCase):
             "T3": {"tokens": 1234, "attempts": 1, "status": "completed"}}}), encoding="utf-8")
         self.subagent("aw-planner", self.run, [request(self.now - 100, OPUS)])
         self.subagent("aw-media", self.run, [request(self.now - 100, SONNET)])
-        self.session([user(self.now - 90, f"{self.target}/.ai/workflow/TICK-1"), request(self.now - 80, OPUS)])
+        self.session([user(self.now - 95, "/android-workflow TICK-1"),
+                      user(self.now - 90, f"{self.target}/.ai/workflow/TICK-1"), request(self.now - 80, OPUS)])
         retro.capture(self.target, agent_dir=self.run)
         metrics = json.loads((self.run / "stage-metrics.json").read_text())
         self.assertEqual(metrics["stages"]["T3"]["tokens"], 1234)  # the existing figure does not change

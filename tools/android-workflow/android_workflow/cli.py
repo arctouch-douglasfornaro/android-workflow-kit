@@ -3085,7 +3085,11 @@ def update_spec(target: Path, args: argparse.Namespace) -> dict[str, Any]:
     if asked:
         require_question_defaults(target, asked)
         known = spec.setdefault("business_questions", [])
-        known.extend(normalize_question(text, len(known) + index) for index, text in enumerate(asked, 1))
+        seen = {" ".join(str(item.get("question") or "").lower().split()) for item in known if isinstance(item, dict)}
+        fresh = [text for text in dict.fromkeys(asked) if " ".join(text.lower().split()) not in seen]
+        base = len(known)  # read once: the ids run on (business-4 after three), never skipping
+        now = round(time.time(), 3)
+        known.extend({**normalize_question(text, base + index), "at": now} for index, text in enumerate(fresh, 1))
         spec["replan"] = True  # the plan waits on the answers: the Planner runs again once they are in
     errors = validate_artifact("ticket-spec.json", spec)
     if errors:

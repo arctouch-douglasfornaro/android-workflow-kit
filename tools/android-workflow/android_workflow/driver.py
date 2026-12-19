@@ -1129,6 +1129,16 @@ class Driver:
                 answer = self.next(returned=proc, result=result)
         return answer or self.next()
 
+    def planner_recorded_questions(self, proc: Proc) -> bool:
+        """Whether ticket-spec.json holds a business question recorded during this Planner round."""
+        from android_workflow.paths import run_dir
+
+        with contextlib.suppress(OSError, ValueError):
+            spec = json.loads((run_dir(self.target) / "ticket-spec.json").read_text(encoding="utf-8"))
+            return any(isinstance(item, dict) and float(item.get("at") or 0) >= proc.started - 5
+                       for item in spec.get("business_questions") or [])
+        return False
+
     def on_return(self, proc: Proc, result: Result) -> dict[str, Any] | None:
         """The first words the session acted on itself (SKILL.md, Execute 4)."""
         word = result.word
@@ -1141,6 +1151,10 @@ class Driver:
             answer = self.next(returned=proc, result=result)
             if answer.get("next") == "ask_user":
                 return answer
+            if self.planner_recorded_questions(proc):
+                # The Planner recorded its questions itself (`update-spec --question`) and the CLI took their
+                # defaults: a step asked to record them again wrote each one a second time, reworded.
+                return self.next()
             code, _ = self.step({"next": "planner_needs_input", "return": result.text,
                                  "why": "the Planner asks business questions: record them with `CLI update-spec "
                                         "--question`, then ask the developer (reply ASK) and `CLI resume` each answer"})

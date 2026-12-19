@@ -1144,3 +1144,19 @@ a session parked in `run --await` has none, so it showed "Planner" while the Rev
   cursor in `RUN/driver/await-cursor.json` keeps a resumed session or a new wait from relaying a line
   twice. `full` relays every timestamped driver.log line (not the agents' actions: those would be
   hundreds of turns), at most 16 per wake with `skipped` counting the rest.
+
+## A run's cost is its own sessions, and a question is recorded once
+
+- The orchestrator's cost is a session that started the workflow itself: the developer's
+  `/android-workflow` prompt or the model's Skill call for it, read from the transcript's structure (a tool
+  result quoting one does not count). Before, any session that named `.ai/workflow/<run>` was billed, and
+  a long session debugging a run once tripled its cost.
+- The driver's Setup runs before the run folder exists, so its prompt names no RUN: it is matched by
+  `AW_STAGE=Setup` and `TARGET=`, its requests counted as T0 from `PRE_START_SECONDS` before the start to
+  a minute after.
+- `run_cost` stops after `COST_BUDGET_SECONDS` and says `incomplete`: `finish` and `retro` wait on it, and
+  a slow transcript scan once held `finish` for its whole 30-minute timeout.
+- `update-spec --question` numbers new questions from the count before the call (business-4 after three;
+  the ids used to skip) and drops one whose text is already recorded. When the Planner returns
+  NEEDS_INPUT after recording its questions and the CLI took their defaults, the driver no longer starts
+  a step to record them: that step wrote each one again, reworded.

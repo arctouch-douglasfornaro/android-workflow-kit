@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from typing import Any
@@ -377,6 +378,31 @@ class DriverTest(unittest.TestCase):
         self.assertEqual(agents.names(), ["step"])
         self.assertIn('"something_new"', agents.launched[0]["prompt"])
         self.assertIn("AW_DRIVER=step", agents.launched[0]["prompt"])
+
+    def test_questions_the_planner_recorded_are_not_recorded_again(self) -> None:
+        run_dir = self.run_dir
+
+        class Recording(Agents):
+            def __call__(self, argv, out, err, cwd, env):  # type: ignore[no-untyped-def]
+                if "aw-planner" in argv:  # the Planner records its questions, as aw-planner.md says
+                    (run_dir / "ticket-spec.json").write_text(json.dumps({"business_questions": [
+                        {"id": "business-1", "question": "Which label? (default: Star)", "answer": "Star",
+                         "at": time.time()}]}), encoding="utf-8")
+                return super().__call__(argv, out, err, cwd, env)
+
+        def run(recorded: bool) -> list[str]:
+            cli = Cli([{"next": "spawn", "agent": "aw-planner", "stage": "Planner", "logged": True},
+                       {"next": "wait", "agent": "aw-planner"},
+                       {"next": "spawn", "agent": "aw-implementer", "stage": "Implementer", "logged": True},
+                       {"next": "done", "why": "end"}])
+            kind = Recording if recorded else Agents
+            agents = kind({"aw-planner": ["NEEDS_INPUT: Which label? (default: Star)"]})
+            (run_dir / "ticket-spec.json").unlink(missing_ok=True)
+            self.drive(cli, agents)
+            return agents.names()
+
+        self.assertNotIn("step", run(recorded=True))
+        self.assertIn("step", run(recorded=False))
 
     def test_a_step_that_needs_the_developer_asks_then_runs_again(self) -> None:
         cli = Cli([{"next": "update_spec", "why": "express", "command": 'CLI update-spec --target TARGET --acceptance "a|b"'},

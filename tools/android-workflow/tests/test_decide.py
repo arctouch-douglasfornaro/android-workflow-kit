@@ -802,6 +802,18 @@ class RunTests(unittest.TestCase):
         state = read_json(self.rundir / "run-state.json")
         self.assertEqual([item["answer"] for item in state["assumed"]], ["Star", "415"])
 
+    def test_a_question_recorded_twice_is_kept_once_and_ids_never_skip(self) -> None:
+        self.start("--risk", "medium", title="Make the profile title bigger")
+        self.assertEqual(self.next()["agent"], "aw-planner")
+        cli("update-spec", "--target", self.target, "--acceptance", "a", "--surfaces", "domain",
+            "--question", "Which label?|Which set?|Which tab?")
+        cli("update-spec", "--target", self.target, "--acceptance", "a", "--surfaces", "domain",
+            "--question", "which  label?|Which color?")
+        known = read_json(self.rundir / "ticket-spec.json")["business_questions"]
+        self.assertEqual([(item["id"], item["question"]) for item in known],
+                         [("business-1", "Which label?"), ("business-2", "Which set?"), ("business-3", "Which tab?"),
+                          ("business-4", "Which color?")])
+
     def test_questions_ask_still_accepts_a_question_without_a_default(self) -> None:
         self.start("--risk", "medium", title="Make the profile title bigger")
         self.assertEqual(self.next()["agent"], "aw-planner")

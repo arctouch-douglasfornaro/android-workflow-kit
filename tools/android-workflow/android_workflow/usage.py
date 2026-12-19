@@ -349,6 +349,10 @@ DEFAULT_PRICES: dict[str, dict[str, float]] = {
 ORCHESTRATOR = "orchestrator"
 DRIVER_AGENT = "AW_DRIVER=1"  # the first prompt of an agent the driver started headless (`driver.py`)
 DRIVER_STEP = "AW_DRIVER=step"  # one step of the driver's cheap model
+# The skill invoked as a slash command, or loaded through the Skill tool: what makes a session an orchestrator.
+WORKFLOW_SKILL = re.compile(rb'<command-(?:name|message)>/?android-workflow</command-|"skill":\s*"android-workflow"')
+SETUP_STAGE = "AW_STAGE=Setup"
+COST_BUDGET_SECONDS = 90.0  # `finish` and `retro` wait on this: past it the cost is kept as measured so far
 RUN_NAME = re.compile(r"\.ai/workflow/([A-Za-z0-9][A-Za-z0-9_.-]*)")
 ROOT_STOP = set(" \t\r\n\"'=`(")
 ROOT_MAX = 4096
@@ -381,6 +385,7 @@ class Session:
     requests: dict[str, tuple[float, str, dict[str, int]]] = field(default_factory=dict)  # id -> (when, model, tokens)
     mentions: list[tuple[float, str]] = field(default_factory=list)  # (when, run folder named)
     roots: set[str] = field(default_factory=set)  # the app folders those mentions were under
+    workflow: bool = False  # the session loaded the android-workflow skill: an orchestrator, not a bystander
     offset: int = 0
     size: int = 0
     mtime: float = 0.0
@@ -452,6 +457,29 @@ def claude_tokens(usage: dict[str, Any]) -> dict[str, int]:
     }
 
 
+def _runs_workflow(raw: bytes) -> bool:
+    """A transcript line where the session itself starts the workflow: the developer's `/android-workflow`
+    (a prompt, not a tool's output that quotes one) or the model's Skill call for it."""
+    try:
+        obj = json.loads(raw)
+    except ValueError:
+        return False
+    message = obj.get("message") if isinstance(obj, dict) and isinstance(obj.get("message"), dict) else {}
+    content = message.get("content")
+    if obj.get("type") == "user":
+        if isinstance(content, list):
+            if any(isinstance(block, dict) and block.get("type") == "tool_result" for block in content):
+                return False
+            content = " ".join(str(block.get("text") or "") for block in content if isinstance(block, dict))
+        return isinstance(content, str) and (content.lstrip().startswith("/android-workflow")
+                                             or bool(WORKFLOW_SKILL.search(content.encode("utf-8"))))
+    if obj.get("type") == "assistant" and isinstance(content, list):
+        return any(isinstance(block, dict) and block.get("type") == "tool_use" and block.get("name") == "Skill"
+                   and isinstance(block.get("input"), dict) and block["input"].get("skill") == "android-workflow"
+                   for block in content)
+    return False
+
+
 def _session(path: Path) -> Session:
     key = str(path)
     item = _SESSIONS.get(key)
@@ -475,6 +503,8 @@ def _session(path: Path) -> Session:
     if end < 0:
         return item
     for raw in chunk[:end].splitlines():
+        if not item.workflow and b"android-workflow" in raw:
+            item.workflow = _runs_workflow(raw)
         if item.first_prompt is not None and b'"usage"' not in raw and b".ai/workflow/" not in raw:
             continue  # tool output and text with nothing to count: not worth parsing
         try:
@@ -595,11 +625,18 @@ def _codex_spend(target: Path, since: float) -> Iterable[tuple[str, dict[str, in
                            "cache_read": cached, "output": own("output_tokens")}
 
 
-def run_cost(target: Path, run: Path, since: float, prices: dict[str, dict[str, float]] | None = None) -> dict[str, Any] | None:
+def run_cost(target: Path, run: Path, since: float, prices: dict[str, dict[str, float]] | None = None,
+             budget: float = COST_BUDGET_SECONDS) -> dict[str, Any] | None:
     """What the run cost the host so far, per stage and for the orchestrator: tokens by kind, requests,
-    model and US$. None when no transcript of the run was found (or `ANDROID_WORKFLOW_NO_USAGE`)."""
+    model and US$. None when no transcript of the run was found (or `ANDROID_WORKFLOW_NO_USAGE`).
+    The orchestrator is a session that loaded the android-workflow skill: another session that only
+    names the run (a developer debugging it) is not the run's cost. Setup, which runs before the run
+    folder exists, counts from `PRE_START_SECONDS` before the start. Past `budget` seconds the transcripts
+    left are skipped and the result says `incomplete`."""
     if os.environ.get("ANDROID_WORKFLOW_NO_USAGE"):
         return None
+    deadline = time.monotonic() + budget
+    incomplete = False
     prices = DEFAULT_PRICES if prices is None else prices
     try:
         target = target.resolve()
@@ -607,6 +644,9 @@ def run_cost(target: Path, run: Path, since: float, prices: dict[str, dict[str, 
         pass
     stages: dict[str, dict[str, Any]] = {}
     for path in _recent("projects/*/*/subagents/*.jsonl", since):
+        if time.monotonic() > deadline:
+            incomplete = True
+            break
         prompt = _first_prompt(path)
         if prompt is None or not _names_run(prompt, target, run):
             continue  # another run's agent: never parsed past its first prompt
@@ -615,7 +655,18 @@ def run_cost(target: Path, run: Path, since: float, prices: dict[str, dict[str, 
         for when, model, tokens in item.requests.values():
             if when >= since:
                 _add(stages, stage, "claude", model, tokens)
-    for path in _recent("projects/*/*.jsonl", since):
+    for path in _recent("projects/*/*.jsonl", since - PRE_START_SECONDS):
+        if time.monotonic() > deadline:
+            incomplete = True
+            break
+        if _names(path, SETUP_STAGE) and _names(path, f"TARGET={target}"):
+            prompt = _first_prompt(path)
+            if prompt and DRIVER_AGENT in prompt and SETUP_STAGE in prompt and f"TARGET={target}\n" in prompt + "\n":
+                item = _session(path)  # the driver's Setup: before the run folder exists, so no RUN= in it
+                for when, model, tokens in item.requests.values():
+                    if since - PRE_START_SECONDS <= when <= since + 60:  # this run's Setup, not a later run's
+                        _add(stages, "T0", "claude", model, tokens)
+                continue
         if not _names(path, f".ai/workflow/{run.name}"):
             continue  # a session that never names the run: searched, never parsed
         prompt = _first_prompt(path)
@@ -634,6 +685,8 @@ def run_cost(target: Path, run: Path, since: float, prices: dict[str, dict[str, 
                     _add(stages, ORCHESTRATOR, "claude", model, tokens)
             continue
         item = _session(path)
+        if not item.workflow:
+            continue  # it names the run but never ran the workflow: someone reading or debugging it
         if not item.mentions or not ({str(target), str(run.parent.parent.parent)} & item.roots):
             continue  # a session that never names this app's run folder (another app's run of the same name)
         for _, model, tokens in _orchestrator_requests(item, run, since):
@@ -664,6 +717,8 @@ def run_cost(target: Path, run: Path, since: float, prices: dict[str, dict[str, 
         "processed_tokens": processed,
         "cost_usd": round(total_usd, 4),
     }
+    if incomplete:
+        result["incomplete"] = True  # the budget ran out: some transcripts were not read
     if unpriced:
         result["unpriced"] = sorted(unpriced)  # their tokens are counted, their US$ is not in `cost_usd`
     return result
