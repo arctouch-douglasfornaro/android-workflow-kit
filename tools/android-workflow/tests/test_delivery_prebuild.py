@@ -23,7 +23,7 @@ import unittest
 from pathlib import Path
 
 from android_workflow.cli import finish_run, main, read_json, run
-from android_workflow.delivery import deliver, pull_request_disclosures, stage_plan
+from android_workflow.delivery import add_paths, deliver, pull_request_disclosures, stage_plan
 from android_workflow.paths import run_dir
 from android_workflow.prebuild import current_status, start_prebuild, wait_prebuild
 from tests.test_workflow import AndroidProject, approve_review, fake_gradle_project, implement
@@ -144,6 +144,29 @@ class DeliverTests(unittest.TestCase):
         self.assertTrue(result["committed"])
         self.assertFalse(result["pushed"])
         self.assertNotIn("user/D-1-change", refs)
+
+    def test_an_app_in_a_subfolder_of_the_repository_is_staged(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp)
+            app = repo / "games/one"
+            (app / "src").mkdir(parents=True)
+            (app / "src/Old.kt").write_text("class Old\n", encoding="utf-8")
+            git(repo, "init", "-q")
+            git(repo, "add", "-A")
+            git(repo, "commit", "-qm", "base")
+            (app / "src/Old.kt").write_text("class Old2\n", encoding="utf-8")
+            (app / "src/New.kt").write_text("class New\n", encoding="utf-8")
+            (app / ".ai").mkdir()
+            (app / ".ai/android-workflow.json").write_text("{}\n", encoding="utf-8")
+            (app / ".ai/project-profile.md").write_text("profile\n", encoding="utf-8")
+            (repo / "scripts").mkdir()
+            (repo / "scripts/other.js").write_text("x\n", encoding="utf-8")
+            paths, left_out = stage_plan(app)
+            add_paths(app, paths)
+            staged = git(repo, "diff", "--cached", "--name-only").splitlines()
+        self.assertEqual(paths, ["games/one/src/New.kt", "games/one/src/Old.kt"])
+        self.assertEqual(sorted(staged), paths)
+        self.assertEqual(left_out, ["scripts/other.js"])
 
     def test_a_deletion_already_staged_is_delivered(self) -> None:
         with AndroidProject() as root:

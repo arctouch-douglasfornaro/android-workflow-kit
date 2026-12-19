@@ -64,18 +64,26 @@ def stage_plan(target: Path) -> tuple[list[str], list[str]]:
 
     include: list[str] = []
     left_out: list[str] = []
+    # git gives paths from the repository's top; an app in a subfolder judges them from its own folder,
+    # and a change outside it (another app, a script at the top) is never part of this run.
+    prefix = git(target, "rev-parse", "--show-prefix").stdout.strip()
     tracked_changes = set(git(target, "diff", "--name-only", "HEAD").stdout.splitlines())
+    tracked_here = {name[len(prefix):] for name in tracked_changes if name.startswith(prefix)}
     for name in git_status_paths(target):
-        path = Path(name)
+        if not name.startswith(prefix):
+            left_out.append(name)
+            continue
+        rel = name[len(prefix):]
+        path = Path(rel)
         if (
-            (name.startswith(EXCLUDED_PREFIXES) and is_workflow_file(name, tracked_changes))
+            (rel.startswith(EXCLUDED_PREFIXES) and is_workflow_file(rel, tracked_here))
             or path.name in EXCLUDED_NAMES
-            or name.endswith(EXCLUDED_SUFFIXES)
-            or BASELINE_NAME_PATTERN.search(name)
+            or rel.endswith(EXCLUDED_SUFFIXES)
+            or BASELINE_NAME_PATTERN.search(rel)
             or ("build" in path.parts[:-1] and "src" not in path.parts)
         ):
             continue
-        if name in tracked_changes or (target / name).exists() is False:
+        if name in tracked_changes or (target / rel).exists() is False:
             include.append(name)
         elif path.suffix in UNTRACKED_SOURCE_SUFFIXES or "src" in path.parts:
             include.append(name)
@@ -625,6 +633,28 @@ def normalize_checklist(body: str, template: str, ticket_id: str | None, visual:
     return "\n".join(out) + ("\n" if body.endswith("\n") else ""), notes
 
 
+
+def add_paths(target: Path, paths: list[str]) -> None:
+    """Stage `paths` (relative to the repository's top, as git diff and status give them) from `target`,
+    which may be an app in a subfolder of a larger repository."""
+    # A deletion already staged (`git rm`) is gone from disk and from the index: naming it again
+    # makes `git add` fail with "pathspec did not match", so only the rest is added.
+    staged_deleted = set(git(target, "diff", "--cached", "--name-only", "--diff-filter=D").stdout.splitlines())
+    to_add = [path for path in paths if path not in staged_deleted]
+    # A tracked file under a path the developer's own excludes ignore (`.git/info/exclude`) makes a plain
+    # `git add` fail; update mode stages tracked files without the ignore check.
+    tracked = set(git(target, "diff", "--name-only", "HEAD").stdout.splitlines())
+    for mode, group in (("-u", [p for p in to_add if p in tracked]), ("-A", [p for p in to_add if p not in tracked])):
+        if not group:
+            continue
+        # The paths are relative to the repository's top (git diff/status), and git reads a pathspec
+        # relative to its working directory: `:(top)` keeps them right for an app in a subfolder.
+        added = git(target, "add", mode, "--pathspec-from-file=-", "--pathspec-file-nul",
+                    stdin="\0".join(f":(top){path}" for path in group))
+        if added.returncode != 0:
+            raise ValueError(f"git add failed: {tail(added.stderr, 6)}")
+
+
 def deliver(
     target: Path,
     subject: str | None = None,
@@ -755,19 +785,7 @@ def deliver(
         return result
 
     if paths:
-        # A deletion already staged (`git rm`) is gone from disk and from the index: naming it again
-        # makes `git add` fail with "pathspec did not match", so only the rest is added.
-        staged_deleted = set(git(target, "diff", "--cached", "--name-only", "--diff-filter=D").stdout.splitlines())
-        to_add = [path for path in paths if path not in staged_deleted]
-        # A tracked file under a path the developer's own excludes ignore (`.git/info/exclude`) makes a plain
-        # `git add` fail; update mode stages tracked files without the ignore check.
-        tracked = set(git(target, "diff", "--name-only", "HEAD").stdout.splitlines())
-        for mode, group in (("-u", [p for p in to_add if p in tracked]), ("-A", [p for p in to_add if p not in tracked])):
-            if not group:
-                continue
-            added = git(target, "add", mode, "--pathspec-from-file=-", "--pathspec-file-nul", stdin="\0".join(group))
-            if added.returncode != 0:
-                raise ValueError(f"git add failed: {tail(added.stderr, 6)}")
+        add_paths(target, paths)
         staged = set(git(target, "diff", "--cached", "--name-only").stdout.splitlines())
         stray = sorted(staged - set(paths))
         if stray:

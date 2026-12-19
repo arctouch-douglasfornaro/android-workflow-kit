@@ -349,7 +349,27 @@ DEFAULT_PRICES: dict[str, dict[str, float]] = {
 ORCHESTRATOR = "orchestrator"
 DRIVER_AGENT = "AW_DRIVER=1"  # the first prompt of an agent the driver started headless (`driver.py`)
 DRIVER_STEP = "AW_DRIVER=step"  # one step of the driver's cheap model
-RUN_MENTION = re.compile(r"(?:([^\s\"'=`(]+)/)?\.ai/workflow/([A-Za-z0-9][A-Za-z0-9_.-]*)")
+RUN_NAME = re.compile(r"\.ai/workflow/([A-Za-z0-9][A-Za-z0-9_.-]*)")
+ROOT_STOP = set(" \t\r\n\"'=`(")
+ROOT_MAX = 4096
+
+
+def run_mentions(text: str) -> list[tuple[str, str]]:
+    """Each `<root>/.ai/workflow/<name>` in `text` as (root, name), root "" when the path starts at `.ai`.
+    The root is read backwards from each mention: a regex with an optional root prefix tried at every
+    position went quadratic on a transcript line holding a base64 screenshot (minutes per line)."""
+    found = []
+    for match in RUN_NAME.finditer(text):
+        start = match.start()
+        if start == 0 or text[start - 1] != "/":
+            found.append(("", match.group(1)))
+            continue
+        end = start - 1
+        begin = end
+        while begin > 0 and end - begin < ROOT_MAX and text[begin - 1] not in ROOT_STOP:
+            begin -= 1
+        found.append((text[begin:end], match.group(1)))
+    return found
 PRE_START_SECONDS = 1800  # the orchestrator's turns before `start` (reading the ticket) belong to the run
 
 
@@ -469,7 +489,7 @@ def _session(path: Path) -> Session:
             item.first_prompt = _text(message.get("content"))
         if when is not None and b".ai/workflow/" in raw:
             named = set()
-            for root, name in RUN_MENTION.findall(raw.decode("utf-8", "replace")):
+            for root, name in run_mentions(raw.decode("utf-8", "replace")):
                 if name.startswith("_"):  # `_cache`, `_base`: the kit's own folders, not a run
                     continue
                 if root:

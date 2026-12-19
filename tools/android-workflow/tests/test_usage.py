@@ -274,3 +274,15 @@ class DriverSessionTests(HostTests):
         stages = cost["stages"] if "stages" in cost else cost
         self.assertEqual(stages["T4"]["requests"], 2)
         self.assertEqual(stages["orchestrator"]["requests"], 1)
+
+
+class RunMentionTests(unittest.TestCase):
+    def test_mentions_keep_their_root_and_a_huge_token_stays_fast(self) -> None:
+        from android_workflow.usage import run_mentions
+
+        self.assertEqual(run_mentions('cat /a/b/.ai/workflow/D-1/plan.md; R=.ai/workflow/D-2 "(/c/.ai/workflow/D-4)"'),
+                         [("/a/b", "D-1"), ("", "D-2"), ("/c", "D-4")])
+        started = time.monotonic()
+        self.assertEqual(run_mentions("A" * 2_000_000 + " /u/.ai/workflow/D-3"), [("/u", "D-3")])
+        self.assertEqual(run_mentions("/" * 200_000 + "x"), [])
+        self.assertLess(time.monotonic() - started, 2)
