@@ -1,0 +1,6 @@
+{
+  "name": "aw-live",
+  "version": "0.1.0",
+  "description": "Live view of the android-workflow run of this folder: a pane and the status line, read from the driver's local feed, no model tokens",
+  "types": "./types/index.d.ts"
+}

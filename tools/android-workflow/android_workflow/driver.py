@@ -1764,22 +1764,73 @@ MILESTONE = re.compile(r"^\S+ (?:(?:Planner|Tech Lead|Implementer|Reviewer|Devic
                        r"[^:]{0,20}: (?!started\b)|Default taken|Developer note|PR open|merge:)")
 
 
-def progress(target: Path, since: int) -> tuple[list[str], int]:
-    """The milestone lines of `RUN/driver/driver.log` after line `since`, and the log's line count."""
+# Every step of the driver (`full`): a timestamped line, not the JSON a command's end continues with.
+STEP_LINE = re.compile(r"^\d\d:\d\d:\d\d ")
+PROGRESS_MODES = ("silent", "milestones", "full")
+CURSOR_FILE = "await-cursor.json"
+
+
+def progress_mode(target: Path) -> str:
+    """`orchestrator.progress`: what wakes the developer's session while the driver runs. `silent` (default,
+    zero tokens: a question or the end; the developer follows the run in `CLI watch` or the aw-live mod),
+    `milestones` (an agent's verdict, a default taken, the PR, the merge) or `full` (every step of driver.log). The project's config wins over the developer's
+    (`~/.config/android-workflow/config.json`); `ANDROID_WORKFLOW_PROGRESS` wins over both."""
+    from android_workflow.autonomy import user_config_path
+
+    chosen = os.environ.get("ANDROID_WORKFLOW_PROGRESS") or config(target).get("progress")
+    if not chosen:
+        with contextlib.suppress(OSError, ValueError, AttributeError):
+            chosen = (json.loads(user_config_path().read_text(encoding="utf-8")).get("orchestrator") or {}).get("progress")
+    chosen = str(chosen or "silent").lower()
+    if chosen not in PROGRESS_MODES:
+        raise ValueError(f"orchestrator.progress {chosen!r}: use silent, milestones or full")
+    return chosen
+
+
+def progress(target: Path, since: int, mode: str = "milestones") -> tuple[list[str], int]:
+    """The lines of `RUN/driver/driver.log` after line `since` that `mode` relays, and the log's line count."""
     from android_workflow.paths import run_dir
 
     try:
         lines = (run_dir(target) / FOLDER / LOG_FILE).read_text(encoding="utf-8").splitlines()
     except OSError:
         return [], since
-    return [line[:240] for line in lines[since:] if MILESTONE.match(line)], len(lines)
+    pattern = STEP_LINE if mode == "full" else MILESTONE
+    return [line[:240] for line in lines[since:] if pattern.match(line)], len(lines)
+
+
+def _cursor(target: Path) -> Path:
+    from android_workflow.paths import run_dir
+
+    return run_dir(target) / FOLDER / CURSOR_FILE
+
+
+def read_cursor(target: Path) -> int:
+    """The driver.log line count the session already relayed (0: nothing yet)."""
+    with contextlib.suppress(OSError, ValueError, TypeError, AttributeError):
+        return max(int(json.loads(_cursor(target).read_text(encoding="utf-8")).get("since") or 0), 0)
+    return 0
+
+
+def write_cursor(target: Path, since: int) -> None:
+    with contextlib.suppress(OSError):
+        _cursor(target).parent.mkdir(parents=True, exist_ok=True)
+        _cursor(target).write_text(json.dumps({"since": since}), encoding="utf-8")
 
 
 def await_event(target: Path, seen: str | None = None, sleep: Callable[[float], None] = time.sleep,
                 limit: float | None = None, pid: int | None = None, since: int | None = None) -> dict[str, Any]:
     """Block until the driver asks a question (other than `seen`), ends, or dies: the session's background
-    task. With `since` (a driver.log line count) a milestone after it also wakes the session (`progress`),
-    so its tab shows the run: a run whose questions all took defaults never woke it before the merge."""
+    task. `orchestrator.progress` also wakes it on the run's progress (`progress`, its `lines`), so its tab
+    shows the run: `milestones` or `full` lines of driver.log after the last ones relayed (a cursor
+    in RUN/driver, so a new session or a restarted wait never repeats them); `silent` (default) never. An explicit
+    `since` (a driver.log line count) starts there instead, with milestones unless the mode is `full`."""
+    mode = progress_mode(target)
+    tracked = since is None
+    if tracked:
+        since = None if mode == "silent" else read_cursor(target)
+    elif mode == "silent":
+        mode = "milestones"
     start = time.monotonic()
     while True:
         now = pending(target, pid)
@@ -1789,9 +1840,13 @@ def await_event(target: Path, seen: str | None = None, sleep: Callable[[float], 
         if now["driver"] != "running":
             return {"event": now["driver"], **now}
         if since is not None:
-            lines, count = progress(target, since)
+            lines, count = progress(target, since, mode)
             if lines:
-                return {"event": "progress", "lines": lines[-8:], "since": count, **now}
+                keep = 16 if mode == "full" else 8
+                if tracked:
+                    write_cursor(target, count)
+                return {"event": "progress", "lines": lines[-keep:], "skipped": max(len(lines) - keep, 0),
+                        "since": count, **now}
         if limit is not None and time.monotonic() - start >= limit:
             return {"event": "timeout", **now}
         sleep(POLL_SECONDS)

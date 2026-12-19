@@ -148,7 +148,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # Who runs a ticket's loop: `driver` (`CLI run`, driver.py: code, headless agents, a cheap model only for
     # judgment steps) or `llm` (the session loops on `next`); `model`: the conductor subagent of the `llm` loop.
     "orchestrator": {"mode": "driver", "model": "inherit", "step_model": "sonnet", "permission_mode": "auto",
-                     "host": "claude"},
+                     "host": "claude", "progress": "silent"},
     # `autopilot start`: how much runs at once and how often it looks (autopilot.py, DEFAULTS).
     "autopilot": dict(AUTOPILOT_DEFAULTS),
 }

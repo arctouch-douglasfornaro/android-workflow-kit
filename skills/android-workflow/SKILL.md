@@ -185,13 +185,14 @@ tracker itself. Its answer:
   to the merge: the agents run headless, the CLI decides every step, and no turn of yours is spent on the
   loop. Run the command in the background (Claude Code: `run_in_background`) and end your turn with one line.
   The task's end wakes you with an `event`; after `started`, run `CLI run --target T --await` in the
-  background again (no `--since`: the developer follows the run in `CLI watch` and the status bar, which
-  cost no tokens, so you wake only for a question or the end). After a `question` start no wait: ask, end
+  background again (no `--since`: the CLI wakes you as `orchestrator.progress` says; by default only for a
+  question or the end, while the developer follows the run in the aw-live pane or `CLI watch`, at no token
+  cost). After a `question` start no wait: ask, end
   your turn, and let the `--answer` command below wait:
   - `started`: the run exists; paste its `office_message` and its `target` (the worktree the run works in),
     and one line with its `watch` command (to follow the run live in another terminal).
-  - `progress` (only when you passed `--since`): write its `lines` as they are, one bullet each, then
-    `--await` again.
+  - `progress` (`orchestrator.progress` is `milestones` or `full`): write its `lines` as they are, one bullet
+    each, then `--await` again.
   - `question`: ask the developer its `question.question` once, word for word, with its `options` as the
     choices (AskUserQuestion when the host has it). Then run `CLI run --target T --answer "<their reply,
     verbatim>"` in the background the same way. Never answer for the developer.

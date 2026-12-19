@@ -6,6 +6,7 @@ what it logs, which commands it runs, what it asks the developer, and that it ne
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -152,7 +153,35 @@ class DriverTest(unittest.TestCase):
                              ["Planner: DO", "Default tak", "PR open: wa"])
             self.assertEqual(driver.await_event(self.target, since=5, limit=0, sleep=lambda _: None)["event"],
                              "timeout")
+            # No `since`, default `silent`: only a question or the end wakes the session.
             self.assertEqual(driver.await_event(self.target, limit=0, sleep=lambda _: None)["event"], "timeout")
+            # `milestones`: the session's cursor (RUN/driver) starts at 0, relays once, then waits.
+            with mock.patch.dict(os.environ, {"ANDROID_WORKFLOW_PROGRESS": "milestones"}):
+                got = driver.await_event(self.target, limit=0, sleep=lambda _: None)
+                self.assertEqual((got["event"], len(got["lines"]), got["skipped"]), ("progress", 3, 0))
+                self.assertEqual(driver.await_event(self.target, limit=0, sleep=lambda _: None)["event"], "timeout")
+
+    def test_progress_mode_picks_what_wakes_the_session(self) -> None:
+        folder = self.run_dir / driver.FOLDER
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / driver.LOG_FILE).write_text("\n".join([
+            "10:00:00 Planner: started (strong) — plan", "10:01:00 ended: emulator --target (x", '  "status": "ready"',
+            "})", "10:04:00 Planner: DONE. Plan written.", "10:04:01 step (sonnet): planner_done"]) + "\n",
+            encoding="utf-8")
+        wait = lambda: driver.await_event(self.target, limit=0, sleep=lambda _: None)  # noqa: E731
+        with mock.patch.object(driver, "pending", return_value={"driver": "running", "pid": 1}):
+            with mock.patch.dict(os.environ, {"ANDROID_WORKFLOW_PROGRESS": "silent"}):
+                self.assertEqual(wait()["event"], "timeout")
+                self.assertEqual(driver.read_cursor(self.target), 0)
+            with mock.patch.dict(os.environ, {"ANDROID_WORKFLOW_PROGRESS": "full"}):
+                got = wait()
+                self.assertEqual([line[9:16] for line in got["lines"]],
+                                 ["Planner", "ended: ", "Planner", "step (s"])
+                self.assertEqual(driver.read_cursor(self.target), 6)
+                self.assertEqual(wait()["event"], "timeout")
+            with mock.patch.dict(os.environ, {"ANDROID_WORKFLOW_PROGRESS": "loud"}):
+                with self.assertRaises(ValueError):
+                    wait()
 
     def test_a_default_the_cli_took_goes_in_the_log(self) -> None:
         made = self.driver(Cli([]), Agents({}))

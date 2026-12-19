@@ -123,4 +123,36 @@ settings.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encod
 print(f"claude: allowed the workflow commands and installed the agents' Bash guard in {settings}")
 PY
 
+# Claude Code: load the aw-live mod (a pane and the status line showing the driven run of the session's
+# folder, read from the driver's local feed, no model tokens) in every session, through the env block.
+python3 - "$BACKUP" "$KIT/claude-mods/aw-live" <<'PY'
+import json
+import shutil
+import sys
+from pathlib import Path
+
+settings = Path.home() / ".claude" / "settings.json"
+mod = sys.argv[2]
+try:
+    data = json.loads(settings.read_text(encoding="utf-8")) if settings.exists() else {}
+except ValueError:
+    print(f"claude: {settings} is not valid JSON; add {mod} to env.CLAUDE_CODE_PLUGIN_DIRS by hand")
+    raise SystemExit(0)
+env = data.setdefault("env", {}) if isinstance(data, dict) else None
+if not isinstance(env, dict):
+    print(f"claude: env in {settings} is not an object; add {mod} to env.CLAUDE_CODE_PLUGIN_DIRS by hand")
+    raise SystemExit(0)
+dirs = [item for item in str(env.get("CLAUDE_CODE_PLUGIN_DIRS") or "").split(":") if item]
+if mod in dirs:
+    print("claude: aw-live mod already loaded")
+    raise SystemExit(0)
+if settings.exists():
+    backup = Path(sys.argv[1]) / ".claude"
+    backup.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(settings, backup / "settings.json")
+env["CLAUDE_CODE_PLUGIN_DIRS"] = ":".join([*dirs, mod])
+settings.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+print(f"claude: the aw-live mod loads in every session ({settings} env.CLAUDE_CODE_PLUGIN_DIRS)")
+PY
+
 echo "done: Claude Code, Codex, Cursor and Gemini now read the android-workflow kit from $KIT"

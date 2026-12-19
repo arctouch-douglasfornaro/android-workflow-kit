@@ -1128,3 +1128,19 @@ The run now writes a feed no model reads:
 - The session wakes only for a question or the end; `--since` stays for a host that wants milestones.
 - The feed keeps a short form of each command with values of names like `*TOKEN*`, `*SECRET*` or
   `*PASSWORD*` masked, and nothing of the agents' text.
+
+## The run's progress: a pane in Claude Code, a config for the chat
+
+The status bar froze on the step it last drew: Claude Code redraws it on the session's own events, and
+a session parked in `run --await` has none, so it showed "Planner" while the Reviewer worked.
+
+- `claude-mods/aw-live` is a Claude Code mod: a pane that opens when a run of the session's folder
+  starts, and a status line entry, both redrawn every second from the live feed by the mod's own code
+  (`$.fs.read`, `$.clock.every`), no model call. `link.sh` loads it through `env.CLAUDE_CODE_PLUGIN_DIRS`.
+  Nothing in it depends on the terminal that hosts Claude Code; Codex has no panes or custom status line,
+  so there `CLI watch` in another terminal remains the view.
+- `orchestrator.progress` (`silent` default, `milestones`, `full`) replaces the choice between `--since`
+  and no `--since` in SKILL.md: the CLI reads it in `--await`, so the instructions do not branch. A
+  cursor in `RUN/driver/await-cursor.json` keeps a resumed session or a new wait from relaying a line
+  twice. `full` relays every timestamped driver.log line (not the agents' actions: those would be
+  hundreds of turns), at most 16 per wake with `skipped` counting the rest.
