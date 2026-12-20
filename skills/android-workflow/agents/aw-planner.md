@@ -150,7 +150,14 @@ renders from these by code; with no render probe in the module it is the device 
 `video` for anything that happens over time: a tap and its result, navigation, a dialog or sheet
 opening, scrolling, typing, loading, an error and its retry, an animation, rotation, a permission.
 `still` only for the look of one state reached without interaction worth showing (a label, a color,
-an icon, a layout). `events` for what cannot be seen (analytics, a log line, audio). `none` for an AC a
+an icon, a layout). `events` for what cannot be seen (analytics, a log line, audio), and for what the
+app leaves in the system: a notification posted, an alarm or a background job (WorkManager) scheduled,
+a row in its database. Name that check in the AC table (`notification:<text>`, `alarm[:<text>]`,
+`job[:<text>]`, `db:<file>:<select …>`; with `run jobs` when the work must run now): the Device stage
+writes it as the flow's `# aw-probe` and the CLI reads it with adb. The CLI already keeps only the app's
+own records, so the text is never the package: it is the most specific thing the AC promises (the
+notification's title the flow sets, the alarm's action or tag, the worker's class or tag), and a `db`
+query selects the row and column the AC names (`select reminder_at from notes where title = 'Pay rent'`). `none` for an AC a
 unit test or a render proves. An `interaction` AC keeps `video`: the device records it when no render
 probe passed in its module. On doubt between video and still, `video`: a reviewer understands a
 behavior from a clip, not from two stills. `update-spec` answers `evidence_warnings` for a behavior AC

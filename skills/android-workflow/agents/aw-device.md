@@ -86,6 +86,14 @@ Flows live in `RUN/media/flows/`, one per behavior in the plan's recipe (`<surfa
   aw-events-fields: <json fields to keep>`. The CLI reads logcat while the flow runs, keeps only the
   matching lines in `<flow>-events.txt` and counts them (`replay.json` → `events`); never clear or dump
   logcat yourself for it.
+- **An AC about what the app leaves in the system** (a notification posted, an alarm or a WorkManager job
+  scheduled, a row in its database) is `# aw-probe: <check>` in the flow's yaml, one line per check, as
+  the plan's AC table names it: `notification:<text>`, `alarm[:<text>]`, `job[:<text>]` or
+  `db:<file>:<select …>`; `# aw-probe-run-jobs` forces the app's jobs to run first and `# aw-probe-wait: N`
+  polls up to N seconds (default 10). The CLI runs that flow alone and checks right after it passes on
+  the `after` build (`replay.json` → `probes`, `<flow>/probes.json`); never dump notifications, alarms
+  or the database yourself for it. Driving by hand, `CLI device probe --target TARGET --serial SERIAL
+  --check <check>` answers the same.
 - **What Maestro cannot do goes in `<flow>.sh`** next to `<flow>.yaml` (network off at a marker, a
   permission, a debug toggle); a `.sh` runs alone, outside the single call, so use one only for that. It runs instead of the yaml with `AW_SERIAL`, `AW_MAESTRO`, `AW_OUT`,
   `AW_FLOW`, `AW_PHASE`, and runs Maestro itself: `"$AW_MAESTRO" --device "$AW_SERIAL" test
@@ -176,7 +184,9 @@ the setting only when an AC is about what happens when it changes at runtime.
      replay again.
    - A failed flow's `cause`: `step`/`timeout` (the screen is not what the flow expects: the change or
      the flow is wrong), `events` (the flow ran but its `aw-events` count is off, or the pattern is
-     unfilled: check the pattern against `<flow>-events.txt` before calling it a FAIL), `flow` (refused
+     unfilled: check the pattern against `<flow>-events.txt` before calling it a FAIL), `probe` (the
+     flow ran but an `aw-probe` check found nothing: `probes` has each check's detail; a wrong text or
+     query is the flow's to fix, a missing record is a FAIL), `flow` (refused
      before running, the reason says what to fix in it), `app_crash`, or
      `device` (Maestro's driver or adb). Only device errors: replay
      once more, never a FAIL. `flaky` (failed then passed with nothing changed): its captures count,
@@ -200,7 +210,9 @@ the setting only when an AC is about what happens when it changes at runtime.
    a PASS. An AC with nothing to see (an analytics event, audio, a log line) is proved by the
    flow's `# aw-events` lines (pattern = the profile's event source plus the event name;
    `aw-events-count: 1` for "exactly once"); the replay counts it (`replay.json` → `events`). Never the
-   full logcat (user ids, tokens): name the source and pattern in the report. A
+   full logcat (user ids, tokens): name the source and pattern in the report. A notification, alarm,
+   job or database AC is proved by the flow's `# aw-probe` checks (`replay.json` → `probes`): cite each
+   check and its result in the report, never the full dump. A
    performance ticket (`RUN/ticket-spec.json` → `perf.level` 1 or more; the replay's flows carry `perf`: the
    CLI ran each flow alone several times with the Compose trace, frame stats and memory): run `CLI perf
    report --target TARGET` after the replays and paste its table under Evidence as it is, its

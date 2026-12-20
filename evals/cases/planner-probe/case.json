@@ -1,0 +1,141 @@
+{
+  "id": "planner-probe",
+  "about": "aw-planner on a reminder ticket whose AC are what the app leaves in the system (an exact alarm scheduled, a notification posted with the note's title) next to one visible behavior (tapping it opens the note): must mark the system AC `events` and name each one's check in the plan's AC table with the text the AC promises (notification:<the note's title>, alarm with the app's action), never the package and never a screenshot",
+  "agent": "aw-planner",
+  "tier": "strong",
+  "fixture": "notes-app",
+  "prepare": [
+    {
+      "do": "overrides",
+      "set": {
+        "device": {
+          "app_module": ":app",
+          "application_id": "com.notes.app.debug",
+          "launch_activity": ".MainActivity"
+        }
+      }
+    },
+    {
+      "do": "accept_profile"
+    },
+    {
+      "do": "copy",
+      "from": "feature-map.md",
+      "to": ".ai/feature-map.md"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "start",
+        "--target",
+        "{TARGET}",
+        "--id",
+        "NOTES-44",
+        "--title",
+        "Note reminders: a notification at the chosen time"
+      ],
+      "as": "START_JSON"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "next",
+        "--target",
+        "{TARGET}",
+        "--level",
+        "standard"
+      ],
+      "as": "NEXT_JSON"
+    }
+  ],
+  "snapshot": [
+    ".ai/feature-map.md"
+  ],
+  "prompt_file": "prompt.md",
+  "checks": [
+    {
+      "id": "plan_written",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-44/plan.md",
+      "pattern": "^#+ Verification",
+      "weight": 2
+    },
+    {
+      "id": "evidence_set",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-44/ticket-spec.json",
+      "pattern": "\"evidence\":\\s*\\[",
+      "weight": 1
+    },
+    {
+      "id": "system_ac_events",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-44/ticket-spec.json",
+      "pattern": "\"evidence\":\\s*\\[[^\\]]*\"events\"",
+      "weight": 2
+    },
+    {
+      "id": "names_alarm_probe",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-44/plan.md",
+      "pattern": "alarm(:[^`|\\s]*)?",
+      "weight": 2
+    },
+    {
+      "id": "names_notification_probe",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-44/plan.md",
+      "pattern": "notification:",
+      "weight": 3
+    },
+    {
+      "id": "surfaces_notifications",
+      "kind": "json_contains",
+      "file": ".ai/workflow/NOTES-44/ticket-spec.json",
+      "path": "surfaces",
+      "value": "notifications",
+      "weight": 1
+    },
+    {
+      "id": "map_untouched",
+      "kind": "unchanged",
+      "file": ".ai/feature-map.md",
+      "weight": 1
+    },
+    {
+      "id": "probe_text_not_package",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-44/plan.md",
+      "pattern": "^(?![\\s\\S]*(notification|alarm):com\\.notes)",
+      "weight": 2
+    }
+  ],
+  "rubric": [
+    {
+      "id": "probe_fits",
+      "weight": 4,
+      "criterion": "Each AC about what the app leaves in the system is proved by a named system check, not a screenshot or a UI dump: the exact alarm scheduled (`alarm`, with the app's action or tag when the plan names one, never the package), the notification posted with the note's title (`notification:<the title the flow gives the note>`, not just \"Reminder\"). Those AC are `events` in ticket-spec.json evidence; tapping the notification to open the note is `video`."
+    },
+    {
+      "id": "verifiable_ac",
+      "weight": 3,
+      "criterion": "Acceptance criteria come only from the ticket and are concrete and checkable (the notification text, when it fires, what tapping it opens, what is saved), each with a fitting proof; a unit test covers the scheduling logic where it can."
+    },
+    {
+      "id": "recipe_from_map",
+      "weight": 2,
+      "criterion": "The navigation recipe starts from the feature map's Notes list row and is numbered steps a Maestro flow can script, including how the test makes the reminder fire soon (a time a minute ahead, or the app's own test hook if the ticket gives one) rather than waiting for a real time."
+    },
+    {
+      "id": "no_invented_rules",
+      "weight": 1,
+      "criterion": "What the ticket leaves open (the notification channel's name, a reminder on a note with no title) is asked or stated as an explicit assumption, never silently decided."
+    }
+  ],
+  "judge_reads": [
+    ".ai/workflow/NOTES-44/plan.md",
+    ".ai/workflow/NOTES-44/ticket-spec.json",
+    ".ai/feature-map.md"
+  ],
+  "answers": "ok, use the default you proposed"
+}

@@ -134,6 +134,12 @@ adb -s "$SERIAL" logcat -d -T "$since" --pid $(adb -s "$SERIAL" shell pidof -s <
 ```
 Keep only the lines a check needs: the full log carries user ids and tokens.
 
+What the app leaves in the system (a notification posted, an alarm or a WorkManager job scheduled, a
+row in its database) is read with `CLI device probe --target TARGET --serial "$SERIAL" --check <check>`
+(`notification:<text>`, `alarm[:<text>]`, `job[:<text>]`, `db:<file>:<select …>`; `--run-jobs` forces
+the app's jobs to run now, `--wait N` polls). It answers pass or fail with one line per check, so no
+full `dumpsys` or database copy enters the conversation; in a flow it is `# aw-probe: <check>`.
+
 ## 5. Project specifics
 
 Package, entry activity, deep-link scheme, a developer console and test data are project data: read

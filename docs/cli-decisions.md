@@ -1160,3 +1160,23 @@ a session parked in `run --await` has none, so it showed "Planner" while the Rev
   the ids used to skip) and drops one whose text is already recorded. When the Planner returns
   NEEDS_INPUT after recording its questions and the CLI took their defaults, the driver no longer starts
   a step to record them: that step wrote each one again, reworded.
+
+## The Device stage reads what the app leaves in the system
+
+A screenshot cannot prove that a reminder alarm is scheduled, that a notification has the right text,
+that a WorkManager job is queued or that a row reached the database, and those are the surfaces
+(`notifications`, `workmanager`, `room_migration`) where a device check proved least. `probe.py` reads
+them with adb and answers pass or fail per check:
+
+- `dumpsys notification --noredact` (a record whose `pkg=` is the app and that shows the text),
+  `dumpsys alarm` (an `Alarm{… <app>}` record), `dumpsys jobscheduler` (`JOB #…: … <app>/…`), and the
+  database copied with `run-as` (plus its WAL and SHM) and queried read-only; a query must be a SELECT
+  or WITH. The package is matched exactly: an app id that is a prefix of another's never matches it.
+- `--run-jobs` forces the app's jobs (`cmd jobscheduler run -f <app> <id>`), so work waiting for a
+  constraint or a period runs while the Device stage looks.
+- In a flow it is `# aw-probe:` lines, like `# aw-events`: the replay runs that flow alone (in a batch
+  the state after the call is the last flow's, not this one's) and checks right after it passes on the
+  `after` build, so a fix round re-checks it with no agent turn. On the base build it is not run: the
+  change is not there to find.
+- Only one line per check reaches the agent: the full dumps carry other apps' notifications and the
+  database carries user data.

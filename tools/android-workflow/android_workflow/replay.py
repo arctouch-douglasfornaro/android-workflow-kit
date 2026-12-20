@@ -29,6 +29,7 @@ to `<flow>-events.txt`; a count off fails the flow with cause `events`.
 from __future__ import annotations
 
 import hashlib
+import contextlib
 import json
 import os
 import re
@@ -577,6 +578,62 @@ EVENTS_RE = re.compile(r"^\s*#\s*aw-events(?:-(tag|count|fields))?\s*:[ \t]*(.*?
 LOGCAT_LINE = re.compile(r"^\s*(\d+\.\d+)\s+\d+\s+\d+\s+[VDIWEFA]\s+(.*?)\s*: (.*)$")
 EVENT_WINDOW_SLACK = 1.0  # JUnit starts are whole seconds; a flow's own events come after its launchApp
 EVENT_DRAIN_SECONDS = 1.0  # logcat lines still in flight when Maestro exits
+
+
+PROBE_RE = re.compile(r"^\s*#\s*aw-probe(?:-(wait|run-jobs))?\s*:?[ \t]*(.*?)\s*$", re.M)
+
+
+def probe_plan(flow: Path) -> dict[str, Any] | None:
+    """The system checks a flow declares (`# aw-probe: <check>`, one per line; `# aw-probe-wait: N`,
+    `# aw-probe-run-jobs`), run by `probe.py` right after the flow passes on the `after` build: a
+    notification, an alarm, a job or a database row that the screen cannot prove. None when it has none."""
+    if flow.suffix == ".sh":
+        return None
+    try:
+        text = flow.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    checks, wait, run_jobs = [], 10.0, False
+    for key, value in PROBE_RE.findall(text):
+        if key == "wait":
+            with contextlib.suppress(ValueError):
+                wait = max(0.0, min(float(value), 120.0))
+        elif key == "run-jobs":
+            run_jobs = True
+        elif value:
+            checks.append(value)
+    if not checks and not run_jobs:
+        return None
+    plan: dict[str, Any] = {"checks": checks, "wait": wait, "run_jobs": run_jobs}
+    from android_workflow import probe
+
+    try:
+        for check in checks:
+            probe.parse(check)
+    except ValueError as error:
+        plan["error"] = f"`# aw-probe:` in {flow.name}: {error}"
+    return plan
+
+
+def _run_probe(plan: dict[str, Any] | None, adb: str | None, serial: str, app: str | None, folder: Path,
+               phase: str, code: int, log: str) -> tuple[int, dict[str, Any] | None]:
+    """A passed flow's `aw-probe` checks on the device (the `after` build only: on the base the change is
+    not there to find). Returns (exit code, probes for replay.json); a failed check fails the flow."""
+    if plan is None or phase != "after" or code != 0:
+        return code, None
+    from android_workflow import probe
+
+    if plan.get("error") or not adb or not app:
+        why = plan.get("error") or "no adb or no device.application_id to probe with"
+        result: dict[str, Any] = {"status": "error", "error": why}
+    else:
+        result = probe.probe(probe.Device(adb, serial, app), plan["checks"], wait=plan["wait"],
+                             run_jobs=plan["run_jobs"])
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "probes.json").write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    with open(log, "a", encoding="utf-8") as handle:
+        handle.write(f"aw-probe: {result['status']}\n")
+    return (0 if result["status"] == "passed" else 6), result
 
 
 def event_check(flow: Path) -> dict[str, Any] | None:
@@ -1289,6 +1346,7 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
                 and not (phase == "after" and flakes_of(flow, flow_digest(flow)) >= UNSTABLE_FLAKES)
                 and streak_of(flow, flow_digest(flow)) < STALE_FAILS]
         todo = [flow for flow in todo if not (needs[flow.name] and clears_state(flow))]
+        todo = [flow for flow in todo if probe_plan(flow) is None]  # its checks read the state it alone left
         if len(todo) > 1:
             batch_started = time.monotonic()
             last_seconds = {str(item.get("flow")): float(item.get("seconds") or 0)
@@ -1369,13 +1427,16 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
             attempt_started = time.time()
             code, log, events, events_off = _run_alone(flow, maestro, serial, folder, target, phase, flow_timeout, record,
                                                        trace)
+        plan = probe_plan(flow)
+        code, probes = _run_probe(plan, _adb(target), serial, app, folder, phase, code, log)
+        probes_off = bool(probes and probes.get("status") != "passed")
         attempts = 1
         first_failure: dict[str, Any] | None = None
         retry_skipped: str | None = None
         # A failure on the new build may be rerun once, from a clean app and Maestro driver (RETRY_CAUSES). On
         # the base build a flow that looks for the new UI fails by design, so a second attempt only doubles the wait.
         if code != 0 and phase == "after":
-            first_failure = {"exit_code": code, "cause": "events" if events_off else
+            first_failure = {"exit_code": code, "cause": "events" if events_off else "probe" if probes_off else
                              failure_cause(code, failure_text(Path(log), folder, serial, attempt_started)),
                              "log_tail": _tail(Path(log), 8)}
             if first_failure["cause"] not in RETRY_CAUSES and not passed_before(flow, digest):
@@ -1387,6 +1448,8 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
             attempt_started = time.time()
             code, log, events, events_off = _run_alone(flow, maestro, serial, folder, target, phase, flow_timeout, record,
                                                        trace)
+            code, probes = _run_probe(plan, _adb(target), serial, app, folder, phase, code, log)
+            probes_off = bool(probes and probes.get("status") != "passed")
             attempts = 2
         allowed = set(declared[flow.name]) | (set(known) if phase == "after" else set())
         captured = []
@@ -1413,12 +1476,13 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
             else:
                 perf_runs = 0  # the budget is spent: the other flows keep only their evidence run
         events = events or _event_count(folder, flow.stem)
-        status = "passed" if code == 0 and (captured or metrics or events or compose or phase == "before" and not allowed) else \
+        status = "passed" if code == 0 and (captured or metrics or events or compose or probes
+                                            or phase == "before" and not allowed) else \
             "partial" if phase == "before" and captured else "failed"
         hints = flow_hints(flow, _tail(Path(log), 200)) if status == "failed" else []
         failure_clips = sorted(str(path.relative_to(agent_dir)) for path in folder.glob("failure-*.mp4")) \
             if status == "failed" else []
-        cause = ("events" if events_off else failure_cause(code, failure_text(Path(log), folder, serial, attempt_started))
+        cause = ("events" if events_off else "probe" if probes_off else failure_cause(code, failure_text(Path(log), folder, serial, attempt_started))
                  if code else "step") if status == "failed" else None
         # Failed, then passed with nothing changed: in this replay (the retry) or since the last one on this build.
         flaky = phase == "after" and status == "passed" and (first_failure is not None or (
@@ -1441,6 +1505,7 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
                         **({"compose": compose} if compose else {}),
                         **({"perf": measured} if measured else {}),
                         **({"events": events} if events else {}),
+                        **({"probes": probes} if probes else {}),
                         **({"log_tail": _tail(Path(log))} if code else {}),
                         **({"reason": nothing_captured(declared.get(flow.name) or [], folder)}
                            if code == 0 and not captured and status == "failed" else {})})
@@ -1678,6 +1743,16 @@ def _video_coverage(agent_dir: Path, saved: list[Path], declared: dict[str, list
         return {}
 
 
+def device_settings(target: Path) -> dict[str, Any]:
+    """`device` of the learned project config, with `.ai/android-workflow.json`'s keys over it."""
+    from android_workflow.cli import read_json
+
+    config_path = cache_dir(target) / "project-config.json"
+    overrides = target / ".ai" / "android-workflow.json"
+    return {**((read_json(config_path) if config_path.is_file() else {}).get("device") or {}),
+            **((read_json(overrides).get("device") or {}) if overrides.is_file() else {})}
+
+
 def launch_app(target: Path, serial: str, pins: str | None = None, link: str | None = None,
                wait_seconds: float = 20) -> dict[str, Any]:
     """`CLI device launch`: a cold start of the app on `serial`, with feature-flag pins when given, then the
@@ -1692,10 +1767,7 @@ def launch_app(target: Path, serial: str, pins: str | None = None, link: str | N
     from android_workflow.cli import read_json
     from android_workflow.emulator import adb_path
 
-    config_path = cache_dir(target) / "project-config.json"
-    device = {**((read_json(config_path) if config_path.is_file() else {}).get("device") or {}),
-              **(read_json(target / ".ai" / "android-workflow.json").get("device") or {}
-                 if (target / ".ai" / "android-workflow.json").is_file() else {})}
+    device = device_settings(target)
     app, activity = device.get("application_id"), device.get("launch_activity")
     adb = adb_path(target)
     if not adb or not app:

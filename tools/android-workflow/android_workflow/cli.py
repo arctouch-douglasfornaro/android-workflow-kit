@@ -4959,9 +4959,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "device", help="Maestro flows by code: replay them, scaffold them from the plan, install the current build",
     )
     device_parser.add_argument("action", choices=("replay", "scaffold", "build", "install", "release", "launch", "login",
-                                                  "scenario"),
+                                                  "scenario", "probe"),
                                help="build: the current APK with no device held (RUN/after-build.json), reused by install and replay; "
                                     "login: a test account (--account) on the device, the way device.accounts says")
+    device_parser.add_argument("--check", action="append", default=[], dest="check",
+                               help="probe: notification:<text> | alarm[:<text>] | job[:<text>] | db:<file>:<select …> "
+                                    "(repeat): what the app left in the system, read with adb")
+    device_parser.add_argument("--run-jobs", action="store_true", dest="run_jobs",
+                               help="probe: force the app's scheduled jobs (WorkManager included) to run now first")
+    device_parser.add_argument("--wait", type=float, default=0,
+                               help="probe: seconds to keep polling until every check passes")
     device_parser.add_argument("--account", help="login: the account kind (device.accounts); default: its default")
     device_parser.add_argument("--force", action="store_true", help="login: log in even when this install already is")
     device_parser.add_argument("--pins", help='launch: feature-flag pins as JSON, e.g. \'{"android":{"flag":true}}\'')
@@ -5597,6 +5604,23 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
                 return {"status": "no_device"}, 1
             result = launch_app(target, serial, pins=args.pins, link=args.link)
             return result, 0 if result["status"] == "launched" else 1
+        if args.action == "probe":
+            from android_workflow import probe
+            from android_workflow.emulator import adb_path
+            from android_workflow.paths import media_dir
+            from android_workflow.replay import device_settings
+
+            serial = args.serial or connected_device(target)
+            if not serial:
+                return {"status": "no_device"}, 1
+            app, adb = device_settings(target).get("application_id"), adb_path(target)
+            if not adb or not app:
+                return {"status": "unavailable",
+                        "reason": "no adb or no device.application_id in .ai/android-workflow.json"}, 1
+            result = probe.probe(probe.Device(adb, serial, app), args.check, wait=args.wait, run_jobs=args.run_jobs)
+            with contextlib.suppress(ValueError, FileNotFoundError):  # no run: the answer only, nothing filed
+                result["saved"] = str(probe.save(media_dir(target) / args.phase, result))
+            return result, 0 if result["status"] == "passed" else 1
         if args.action == "install":
             from android_workflow.replay import install_current
 
