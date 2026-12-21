@@ -278,6 +278,23 @@ class LaunchTest(unittest.TestCase):
             info.write_bytes(plistlib.dumps({"CFBundleDocumentTypes": [{"CFBundleTypeRole": "Editor"}]}))
             self.assertIn('"Terminal"', " ".join(inbox.open_command(script, dict(inbox.DEFAULT_INBOX))))
 
+    def test_the_host_app_is_found_in_the_multi_line_lsappinfo_of_newer_macos(self) -> None:
+        """Newer macOS prints several `key=value` lines before `bundle path=`: the first `=` is not the path."""
+        import plistlib
+
+        app = self.target / "Host One.app"
+        (app / "Contents").mkdir(parents=True)
+        (app / "Contents" / "Info.plist").write_bytes(
+            plistlib.dumps({"CFBundleDocumentTypes": [{"CFBundleTypeRole": "Shell"}]}))
+        shown = subprocess.CompletedProcess([], 0, stderr="", stdout=(
+            '[ NULL ]  ASN:0x0-0x53053: (in front) \n    bundleID=[ NULL ] \n'
+            f'    bundle path="{app}"\n    executable path=[ NULL ] \n'))
+        with mock.patch.object(inbox.sys, "platform", "darwin"), \
+                mock.patch.dict(os.environ, {"TERM_PROGRAM": "Host", "__CFBundleIdentifier": "dev.example.host"}), \
+                mock.patch.object(inbox.subprocess, "run", return_value=shown):
+            self.assertEqual(inbox.host_app(), "dev.example.host")
+            self.assertEqual(inbox.terminal_kind(dict(inbox.DEFAULT_INBOX)), "app")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -603,6 +604,13 @@ def _applescript_string(text: str) -> str:
     return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+def _bundle_path(shown: str) -> str:
+    """The `.app` path in `lsappinfo info -only bundlepath`: `"LSBundlePath"="/x.app"` on older macOS, or a
+    multi-line block with `bundle path="/x.app"` among other `key=value` lines on newer ones."""
+    found = re.search(r'"([^"]+\.app)"', shown)
+    return found.group(1) if found else ""
+
+
 def host_app() -> str | None:
     """The bundle id of the macOS app this command runs in, when that app opens shell scripts as tabs (it
     declares a document type with role Shell), so a new session opens beside this one; else None."""
@@ -614,7 +622,7 @@ def host_app() -> str | None:
                                capture_output=True, check=False, timeout=10).stdout
     except (OSError, subprocess.SubprocessError):
         return None
-    path = shown.split("=", 1)[1].strip().strip('"') if "=" in shown else ""
+    path = _bundle_path(shown)
     try:
         import plistlib
         with open(Path(path) / "Contents" / "Info.plist", "rb") as handle:
