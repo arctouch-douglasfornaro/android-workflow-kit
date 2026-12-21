@@ -4978,8 +4978,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "device", help="Maestro flows by code: replay them, scaffold them from the plan, install the current build",
     )
     device_parser.add_argument("action", choices=("replay", "scaffold", "build", "install", "release", "launch", "login",
-                                                  "scenario", "probe"),
+                                                  "scenario", "probe", "again"),
                                help="build: the current APK with no device held (RUN/after-build.json), reused by install and replay; "
+                                    "again: the developer's `again` on a partial device check (next spawns the Device); "
                                     "login: a test account (--account) on the device, the way device.accounts says")
     device_parser.add_argument("--check", action="append", default=[], dest="check",
                                help="probe: notification:<text> | alarm[:<text>] | job[:<text>] | db:<file>:<select …> "
@@ -5581,6 +5582,10 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
     if args.command == "device":
         from android_workflow.replay import replay
 
+        if args.action == "again":
+            from android_workflow.decide import mark_device_again
+
+            return mark_device_again(target, run_dir(target)), 0
         if args.action == "scaffold":
             from android_workflow.flows import scaffold
 

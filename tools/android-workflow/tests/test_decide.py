@@ -371,6 +371,23 @@ class RunTests(unittest.TestCase):
         self.assertNotIn("no diff", json.dumps(answer))
         self.assertNotEqual((answer.get("next"), answer.get("agent")), ("spawn", "aw-implementer"))
 
+    def test_a_partial_device_check_runs_again_when_the_developer_says_so(self) -> None:
+        from android_workflow.decide import device_again_asked, mark_device_again
+
+        self.start()
+        report = self.rundir / "device-report.md"
+        report.write_text("## Verdict\nPARTIAL\n", encoding="utf-8")
+        with mock.patch("android_workflow.cli.recorded_verdict", return_value="partial"), \
+                mock.patch("android_workflow.decide._mark_state") as marked:
+            result = mark_device_again(self.root, self.rundir)
+        self.assertEqual(result["status"], "again")
+        sig = marked.call_args.args[2]
+        self.assertTrue(device_again_asked(self.rundir, {"device_again": sig}))
+        report.write_text("## Verdict\nPARTIAL\nround 2\n", encoding="utf-8")  # the Device's next round
+        self.assertFalse(device_again_asked(self.rundir, {"device_again": sig}))
+        options = decide._partial_options()
+        self.assertTrue(options["again"].startswith("CLI device again --target TARGET"))
+
     def test_a_reviewer_that_returns_without_review_json_is_resumed(self) -> None:
         self.checked()
         self.assertIn("reviewer", self.next()["run"])  # logs the Reviewer started

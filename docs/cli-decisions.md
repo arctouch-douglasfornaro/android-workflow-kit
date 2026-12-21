@@ -1237,3 +1237,11 @@ driver's assumptions, not with the CLI.
 A new untracked file under a `src/` folder (a journey, a resource in a new folder) now counts as the change
 in `fingerprint_paths`, as `deliver` already staged it: before, `next` saw "no diff" and sent the
 Implementer back for a round with nothing to do.
+
+## `device again` instead of a spawn in an option (2026-12-21)
+
+The partial-device question's `again` option said "spawn aw-device …": a session could follow it, but the
+driver runs only CLI commands, so it handed the text to its cheap model, which may not spawn agents, and the
+run asked the same question again in a loop. `CLI device again` records the choice against the current
+report's hash, and `next` answers the normal Device spawn (serial, replay, capture plan). Keyed to the
+report, the choice lapses when the Device rewrites it, so a second partial report asks again.

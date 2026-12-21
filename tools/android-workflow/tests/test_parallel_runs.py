@@ -480,6 +480,35 @@ class DecideDeviceTests(test_decide.RunTests):
         self.assertEqual(accepted["status"], "completed")
         self.assertEqual(accepted["device_partial"], "the 1/10 swipe")
 
+    def test_again_on_a_partial_device_check_spawns_the_device_on_the_open_items(self) -> None:
+        with StateHome():
+            self.visual_run()
+            with self.connected(), mock.patch("android_workflow.decide.critical", return_value="risk high"):
+                self.next()
+                (self.rundir / "device-report.md").write_text(
+                    "# Status\n\nPASS\n\n# Device\n\nemulator\n\n# Anomalies\n\n- a swipe after 1/1 showed 1/10\n"
+                    + "x" * 420, encoding="utf-8")
+                (self.rundir / "replay.json").write_text(json.dumps({
+                    "fingerprint": source_fingerprint(self.root), "flows": [{"status": "passed"}]}), encoding="utf-8")
+                cli("log", "--target", self.target, "--stage", "Device", "--status", "completed", "--tokens", "1")
+                (self.rundir / "media/after/screen.png").write_bytes(b"png")
+                asked = self.next()
+                again = cli("device", "again", "--target", self.target)
+                answer = self.next()
+                # The Device's new round rewrites the report: a partial one asks again, never loops.
+                cli("log", "--target", self.target, "--stage", "Device", "--status", "started")
+                (self.rundir / "device-report.md").write_text(
+                    "# Status\n\nPASS\n\n# Device\n\nemulator\n\n# Anomalies\n\n- still 1/10 on a slow swipe\n"
+                    + "x" * 420, encoding="utf-8")
+                cli("log", "--target", self.target, "--stage", "Device", "--status", "completed", "--tokens", "1")
+                again_asked = self.next()
+        self.assertEqual(asked["next"], "ask_user")
+        self.assertTrue(asked["options"]["again"].startswith("CLI device again"))
+        self.assertEqual(again["status"], "again")
+        self.assertEqual((answer["next"], answer["agent"], answer["mode"]), ("spawn", "aw-device", "after"))
+        self.assertIn("Not verified and Anomalies", answer["note"])
+        self.assertEqual(again_asked["next"], "ask_user")
+
     def _unreachable_report(self, status: str) -> None:
         (self.rundir / "device-report.md").write_text(
             f"## Status: {status}\n\n## Device\n\nemulator " + "x" * 420 + "\n\n## Scenarios\n\n- AC1 toast: BLOCKED\n\n"

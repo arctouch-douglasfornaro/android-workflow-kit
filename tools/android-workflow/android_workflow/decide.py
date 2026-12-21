@@ -9,6 +9,7 @@ Implementer, a draft PR), never a guess that skips a check.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -860,7 +861,8 @@ def _decide(target: Path, agent_dir: Path, no_device: bool, no_watch: bool = Fal
                     return _answer("finish", "every check passed; the rest of the device check is unreachable: " + unreachable,
                                    command=f'CLI finish --target TARGET --accept-partial "{accepted}"')
                 return _finish(spec, skip=f"{UNREACHABLE_SKIP}: {unreachable}".replace('"', "'"))
-        if device_now and device_verdict == "partial":
+        again = device_now and device_verdict == "partial" and device_again_asked(agent_dir, state)
+        if device_now and device_verdict == "partial" and not again:
             if state.get("finished_fingerprint") and state.get("device_partial"):
                 accepted = str(state["device_partial"]).replace('"', "'")
                 return _answer("finish", "the device check is partial again; the developer accepted it in an earlier round",
@@ -932,7 +934,9 @@ def _decide(target: Path, agent_dir: Path, no_device: bool, no_watch: bool = Fal
                            budget_seconds=EXPRESS_AFTER_SECONDS if level == "express" else AFTER_BUDGET_SECONDS,
                            evidence=_capture_plan(spec),
                            note=f"after, again: {rerun}; replay once more and judge only what it shows"
-                           if rerun else "after, express: one capture per AC (a clip for a video AC, else a still)"
+                           if rerun else "after, again (the developer asked): verify only the items device-report.md lists "
+                           "under Not verified and Anomalies, keep what already passed" if again
+                           else "after, express: one capture per AC (a clip for a video AC, else a still)"
                            if level == "express" else "after: verify the AC on the device")
             if proof["mode"] == "both" and render.verdict_now(target) is None:
                 # The states the device cannot reach are rendered meanwhile: no wall time added.
@@ -1277,11 +1281,36 @@ def _partial_options(again: bool = True) -> dict[str, str]:
     options = {
         "ready": 'CLI finish --target TARGET --accept-partial "<what stays unverified, in one line>"',
         "draft": 'CLI finish --target TARGET --draft "device check partial: see device-report.md"',
-        "again": "spawn aw-device mode after with the report's Not verified and Anomalies items, then CLI next",
+        "again": "CLI device again --target TARGET, then CLI next --target TARGET",
     }
     if not again:
         options.pop("again")  # the device budget is spent: no more device rounds
     return options
+
+
+def device_report_signature(agent_dir: Path) -> str:
+    """The device report as it stands: a new Device round rewrites it, so a recorded "run it again" holds
+    for this report only and the next partial one asks again."""
+    path = agent_dir / "device-report.md"
+    return hashlib.sha256(path.read_bytes()).hexdigest()[:16] if path.is_file() else ""
+
+
+def device_again_asked(agent_dir: Path, state: dict[str, Any]) -> bool:
+    """The developer chose `again` on this partial report (`CLI device again`): the next step is the Device."""
+    sig = device_report_signature(agent_dir)
+    return bool(sig) and state.get("device_again") == sig
+
+
+def mark_device_again(target: Path, agent_dir: Path) -> dict[str, Any]:
+    """`CLI device again`: the answer `again` to the partial-device question, as a state `next` reads, so the
+    driver and a session both get the Device's spawn from `next` (with its serial, replay and capture plan)."""
+    from android_workflow.cli import recorded_verdict
+
+    if recorded_verdict(agent_dir, "T7") != "partial":
+        raise ValueError("device again: the device check is not partial; nothing to run again")
+    sig = device_report_signature(agent_dir)
+    _mark_state(target, "device_again", sig)
+    return {"status": "again", "report": sig, "next": "CLI next --target TARGET spawns the Device on the open items"}
 
 
 def device_budget_seconds(target: Path) -> float:

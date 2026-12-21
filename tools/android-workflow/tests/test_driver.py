@@ -317,6 +317,21 @@ class DriverTest(unittest.TestCase):
         self.assertEqual(finish[0][-2:], ["--accept-partial", "AC2 on a tablet"])
         self.assertFalse((self.run_dir / driver.FOLDER / driver.QUESTION_FILE).exists())
 
+    def test_again_on_the_partial_device_question_runs_with_no_model(self) -> None:
+        from android_workflow.decide import PARTIAL_QUESTION, _partial_options
+
+        cli = Cli([
+            {"next": "ask_user", "why": "the device check is partial (PR round)", "question": PARTIAL_QUESTION,
+             "options": _partial_options(), "then": "CLI next --target TARGET"},
+            {"next": "done", "why": "delivered"},
+        ])
+        self.answers = ["again"]
+        agents = Agents()
+        self.drive(cli, agents)
+        self.assertEqual(cli.named("device")[0][:2], ["device", "again"])
+        self.assertFalse([name for name in agents.names() if name == "step"], "no model step for `again`")
+        self.assertEqual(driver.anomalies(self.target), [])
+
     def test_a_business_question_fills_the_answer_in(self) -> None:
         cli = Cli([
             {"next": "ask_user", "why": "a business question is open",
