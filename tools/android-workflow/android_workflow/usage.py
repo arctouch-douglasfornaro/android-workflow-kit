@@ -341,7 +341,7 @@ TOKEN_KINDS = ("input", "cache_write_1h", "cache_write_5m", "cache_read", "outpu
 # US$ per million tokens. Claude Code caches with a 1 h TTL: a 1 h cache write is 2x the input price,
 # a 5 min one 1.25x, a cache read 0.05x. A model missing here leaves its stage's `cost_usd` null.
 DEFAULT_PRICES: dict[str, dict[str, float]] = {
-    "claude-fable-5-2": {"input": 8.0, "cache_write_1h": 16.0, "cache_write_5m": 10.0, "cache_read": 0.4, "output": 40.0},
+    "claude-fable-5-2": {"input": 8.0, "cache_write_1h": 16.0, "cache_write_5m": 10.0, "cache_read": 0.2, "output": 40.0},
     "claude-opus-5-5": {"input": 4.0, "cache_write_1h": 8.0, "cache_write_5m": 5.0, "cache_read": 0.2, "output": 20.0},
     "claude-sonnet-5-5": {"input": 2.0, "cache_write_1h": 4.0, "cache_write_5m": 2.5, "cache_read": 0.1, "output": 10.0},
     "claude-haiku-5-5": {"input": 0.1, "cache_write_1h": 0.2, "cache_write_5m": 0.125, "cache_read": 0.01, "output": 0.5},
