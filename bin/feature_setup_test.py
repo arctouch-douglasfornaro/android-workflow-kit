@@ -98,15 +98,24 @@ class SetupTests(unittest.TestCase):
         profile.write_text(profile.read_text() + "\nChanged install command\n")
         self.assertTrue(setup.ensure(self.root, no_probe=True)["requires_explorer"])
 
-    def test_manifest_and_project_rules_invalidate_profile(self):
-        for relative in ("app/src/main/AndroidManifest.xml", ".ai/rules/testing.md",
-                         "build-logic/convention/src/main/kotlin/Android.kt"):
+    def test_manifest_and_convention_plugins_invalidate_profile(self):
+        for relative in ("app/src/main/AndroidManifest.xml", "build-logic/convention/src/main/kotlin/Android.kt"):
             with self.subTest(relative=relative):
                 before = setup.configuration_digest(self.root)
                 path = self.root / relative
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text("new facts")
                 self.assertNotEqual(before, setup.configuration_digest(self.root))
+
+    def test_rule_and_skill_documents_never_invalidate_profile(self):
+        """Agents read them at run time; they change no build fact."""
+        for relative in (".ai/rules/testing.md", ".ai/skills/x/SKILL.md", "AGENTS.md"):
+            with self.subTest(relative=relative):
+                before = setup.configuration_digest(self.root)
+                path = self.root / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("new rule")
+                self.assertEqual(before, setup.configuration_digest(self.root))
 
     def test_custom_named_included_convention_build_invalidates(self):
         (self.root / "settings.gradle.kts").write_text('includeBuild("build-conventions")')

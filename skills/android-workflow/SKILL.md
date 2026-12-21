@@ -241,14 +241,14 @@ tracker itself. Its answer:
    An `other_ticket_branches:` line means this ticket already ran: name those branches and ask
    whether to continue before `start`, so a repeat run is a choice, not an accident.
 2. **Setup, once, on the final `TARGET`:** `CLI setup --target TARGET [--source-repo <main checkout>]`.
-   `ready` → reuse (the profile is inherited or refreshed when only dependency versions moved). A
-   worktree adopts the main checkout's accepted setup by itself (`adopted_setup`) when no build file
-   differs; never copy the profile or run `setup --accept` by hand.
+   `ready` → reuse. The CLI keeps an accepted profile current by itself, with no agent: a worktree adopts
+   the main checkout's setup (`adopted_setup`), and a changed build, a moved cited file or an edited
+   profile is re-checked by code (`rechecked_setup`); never copy the profile or run `setup --accept` by hand.
    Every run checks; only what is missing runs. For each entry in `spawn`, spawn `aw-setup` with its
    `steps` and `tier` and the JSON: a `blocking` entry (`needs_setup_agent`) finishes before `start`,
    its questions batched to the user once; the `feature_map` entry runs in the background and is never
-   waited on (the Planner and the Device use the map when it is there). `profile` is a full Setup;
-   `profile_delta` re-checks only the build files that changed or the rows edited since acceptance. A
+   waited on (the Planner and the Device use the map when it is there). `profile` is a full Setup (a project
+   never set up, or `--force`); `profile_delta` fixes only the `facts_changed` the code found wrong. A
    missing formatter or app id never blocks a domain-only ticket.
    `new_options` (kit options this project never answered) → ask the developer once, in one batched
    question with the start message: each key's `what`, its `suggested` value, and set / later / never.

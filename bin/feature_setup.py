@@ -14,7 +14,7 @@ import tempfile
 
 PRUNE = {".git", ".gradle", ".idea", "build", "out", "node_modules", ".kotlin"}
 CONFIG_NAMES = {
-    "AGENTS.md", "settings.gradle", "settings.gradle.kts", "build.gradle",
+    "settings.gradle", "settings.gradle.kts", "build.gradle",
     "build.gradle.kts", "gradle.properties", "gradle-wrapper.properties",
     ".editorconfig", "gradlew", "AndroidManifest.xml",
 }
@@ -67,7 +67,8 @@ def digests(root: Path) -> tuple[str, str]:
 
 
 def scan(root: Path) -> tuple[str, str, dict[str, str]]:
-    """`digests` plus the structural digest of each file, so a changed build names its files."""
+    """`digests` plus the structural digest of each file, so a changed build names its files. Only what builds
+    the app counts: rule and skill documents (`.ai/`, AGENTS.md) are read by agents at run time, never Setup."""
     root = root.resolve()
     exact = hashlib.sha256()
     structural = hashlib.sha256()
@@ -88,8 +89,7 @@ def scan(root: Path) -> tuple[str, str, dict[str, str]]:
             path = Path(directory, name)
             rel = path.relative_to(root).as_posix()
             relevant = (name in CONFIG_NAMES or name.endswith((".gradle", ".gradle.kts", ".toml"))
-                        or rel.startswith(("buildSrc/src/", "build-logic/", "gradle-common/",
-                                           ".ai/rules/", ".ai/skills/"))
+                        or rel.startswith(("buildSrc/src/", "build-logic/", "gradle-common/"))
                         or ("/src/" in rel and name.endswith((".kt", ".java"))
                             and "gradle" in rel.lower())
                         or (name.endswith((".kt", ".java", ".groovy", ".properties"))
@@ -312,7 +312,9 @@ def ensure(root: Path, source: Path | None = None, no_probe: bool = False,
         state["accepted_files"] = files
         state["accepted_profile_digest"] = digest
         atomic_write(accepted_snapshot_path(root), trusted_text(profile.read_text()))
-    fresh = state.get("configuration") == fingerprint and state.get("complete", False)
+    # A cited file that moved is found on every run, not only with a build change: the CLI re-points it by code.
+    fresh = (state.get("configuration") == fingerprint and state.get("complete", False)
+             and not missing_exemplars(profile.read_text(), root))
     needs_explorer = force or not fresh
     why: list[str] = []
     changed: list[str] = []

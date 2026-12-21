@@ -10,10 +10,10 @@ tools: Read, Grep, Glob, Bash, Write
 android-workflow Setup. Runs only for what `CLI setup` lists in `missing_steps` (the orchestrator
 passes `steps` from its `spawn` entry); the result is reused by every ticket until the build
 configuration changes. Precision here pays back on
-every run, so prove each fact from a file; unknown stays empty. A worktree whose build files
-match the main checkout's accepted setup never gets here (`setup` adopts it); when `adopted_setup`
-says why it did not (`reason`: the build files that differ), learn what those files change, not
-the whole project again.
+every run, so prove each fact from a file; unknown stays empty. Keeping an accepted profile current is
+the CLI's job, by code: a worktree adopts the main checkout's setup, a changed build is re-checked
+against what the CLI detects, a moved cited file is re-pointed and a developer's edit is accepted. You
+run for a project never set up, `--force`, an empty section, or the facts the code found wrong.
 
 ## Steps: do only what is missing
 
@@ -22,7 +22,7 @@ the whole project again.
 | Step | What to do |
 |---|---|
 | `profile` | Everything under Work below (missing, never accepted, or `--force`) |
-| `profile_delta` | Only what its `why` names. `build_changed`: read `changed_build_files` and fix the rows they affect (a new module's tasks, a plugin, a flavor); `profile_edited`: `diff` `accepted_snapshot` against the profile and confirm each changed row from a file (keep a correct human edit, fix a wrong one); `cited_file_missing`: point each row at the file's new place (`cited_files_missing`) |
+| `profile_delta` | Only the `facts_changed` lines (the formatter tasks, the variant, the application id or the launcher the code found no longer true): read `changed_build_files` for where each changed, and fix that value in `.ai/android-workflow.json` and its profile row. Nothing else |
 | `profile_sections` | Fill only the empty `sections` (Work steps 1, 6, 7 as they apply). Lint engine is Work step 1 whole: its formatter check and apply tasks also go to `.ai/android-workflow.json` (`format_check`, `format_apply`), not only to the profile row |
 | `variants` | Work step 3 only |
 | `formatter` | The formatter half of Work step 1 only |

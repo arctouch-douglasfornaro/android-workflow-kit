@@ -146,19 +146,114 @@ class SetupAdoptionTests(unittest.TestCase):
             result = run_setup(worktree, source_repo=root)
         self.assertEqual(result["adopted_setup"], {"adopted": True, "from": str(root)}, result)
 
-    def test_a_worktree_whose_build_files_differ_still_needs_the_setup_agent(self) -> None:
+    def test_a_worktree_whose_build_files_differ_is_rechecked_by_code_with_no_agent(self) -> None:
         from android_workflow.cli import run_setup
 
         with GitProject() as root, tempfile.TemporaryDirectory() as other:
             self.set_up_main(root)
+            main_files = {path: path.read_bytes() for path in (root / ".ai").rglob("*") if path.is_file()
+                          and "workflow/L-" not in str(path)}
             worktree = Path(other).resolve() / "wt"
             git(root, "worktree", "add", "-q", str(worktree), "-b", "wt")
-            (worktree / "app/build.gradle.kts").write_text('plugins { id("com.android.library") }\n', encoding="utf-8")
+            (worktree / "app/build.gradle.kts").write_text(
+                'plugins { id("com.android.application") }\nandroid { buildFeatures { compose = true } }\n',
+                encoding="utf-8")
             result = run_setup(worktree, source_repo=root)
-        self.assertEqual(result["status"], "needs_setup_agent")
-        self.assertFalse(result["adopted_setup"]["adopted"])
-        self.assertIn("app/build.gradle.kts", result["adopted_setup"]["reason"])
+            after = {path: path.read_bytes() for path in main_files}
+        self.assertEqual(result["status"], "ready", result["reasons"])
+        self.assertEqual([spawn for spawn in result["spawn"] if spawn["blocking"]], [])
+        self.assertTrue(result["adopted_setup"]["adopted"])
+        self.assertEqual(result["rechecked_setup"]["why"], ["build_changed"])
+        self.assertTrue(result["rechecked_setup"]["accepted"])
+        self.assertEqual(after, main_files, "the main checkout's setup is never written by a worktree")
 
+    def test_a_stale_main_checkout_is_accepted_again_by_code(self) -> None:
+        from android_workflow.cli import run_setup
+
+        with GitProject() as root:
+            self.set_up_main(root)
+            (root / "core/domain/build.gradle.kts").write_text('plugins { id("java-library") }\n', encoding="utf-8")
+            result = run_setup(root)
+            again = run_setup(root)
+        self.assertEqual(result["status"], "ready", result["reasons"])
+        self.assertTrue(result["rechecked_setup"]["accepted"])
+        self.assertNotIn("rechecked_setup", again)
+
+    def test_a_changed_application_id_goes_to_the_agent_as_that_fact_only(self) -> None:
+        from android_workflow.cli import run_setup, setup_spawns
+
+        with GitProject() as root:
+            self.set_up_main(root)
+            (root / "app/build.gradle.kts").write_text(
+                'plugins { id("com.android.application") }\nandroid { defaultConfig { applicationId = "org.other" } }\n',
+                encoding="utf-8")
+            result = run_setup(root)
+        self.assertEqual(result["status"], "needs_setup_agent")
+        delta = next(step for step in result["missing_steps"] if step["step"] == "profile_delta")
+        self.assertEqual(len(delta["facts_changed"]), 1)
+        self.assertIn("application_id", delta["facts_changed"][0])
+        self.assertEqual(result["spawn"][0]["tier"], "standard")
+        self.assertEqual(setup_spawns([{"step": "profile", "blocking": True}])[0]["tier"], "strong")
+
+    def test_a_cited_file_that_moved_is_pointed_at_its_new_place(self) -> None:
+        from android_workflow.cli import run_setup
+
+        with GitProject() as root:
+            self.set_up_main(root)
+            profile = root / ".ai/project-profile.md"
+            profile.write_text(PROFILE + "| Old | legacy | `app/src/main/java/com/example/Old.kt:2` |\n"
+                               "| Gone | removed | `app/src/main/java/com/example/Gone.kt:1` |\n", encoding="utf-8")
+            (root / "app/src/main/java/com/example/Gone.kt").write_text("class Gone\n", encoding="utf-8")
+            git(root, "add", "-A")
+            self.assertEqual(run_setup(root, accept=True)["status"], "ready")
+            (root / "app/src/main/java/com/example/legacy").mkdir()
+            git(root, "mv", "app/src/main/java/com/example/Old.kt", "app/src/main/java/com/example/legacy/Old.kt")
+            git(root, "rm", "-qf", "app/src/main/java/com/example/Gone.kt")
+            result = run_setup(root)
+            text = profile.read_text(encoding="utf-8")
+        self.assertEqual(result["status"], "ready", result["reasons"])
+        self.assertIn("`app/src/main/java/com/example/legacy/Old.kt:2`", text)
+        self.assertNotIn("Gone.kt", text)
+        self.assertEqual(result["rechecked_setup"]["dropped"], ["app/src/main/java/com/example/Gone.kt"])
+
+    def test_rule_and_skill_documents_are_not_build_files(self) -> None:
+        from android_workflow.cli import run_setup
+
+        with GitProject() as root:
+            self.set_up_main(root)
+            (root / ".ai/skills/x").mkdir(parents=True)
+            (root / ".ai/skills/x/SKILL.md").write_text("a checklist\n", encoding="utf-8")
+            (root / "AGENTS.md").write_text("rules\n", encoding="utf-8")
+            result = run_setup(root)
+        self.assertEqual(result["status"], "ready")
+        self.assertNotIn("rechecked_setup", result, "nothing changed in the build: nothing to re-check")
+
+    def test_a_source_never_accepted_is_not_adopted(self) -> None:
+        from android_workflow.cli import run_setup
+
+        with GitProject() as root, tempfile.TemporaryDirectory() as other:
+            run_setup(root)
+            worktree = Path(other).resolve() / "wt"
+            git(root, "worktree", "add", "-q", str(worktree), "-b", "wt")
+            result = run_setup(worktree, source_repo=root)
+        self.assertFalse(result["adopted_setup"]["adopted"])
+        self.assertEqual(result["spawn"][0]["tier"], "strong")
+
+
+class ChangedFactsTests(unittest.TestCase):
+    def test_a_formatter_or_variant_the_build_no_longer_has_is_named(self) -> None:
+        from android_workflow.setup_recheck import changed_facts
+
+        with tempfile.TemporaryDirectory() as root:
+            recorded = {"commands": {"format_check": "./gradlew lintKotlin"},
+                        "module_commands": {"unit_tests": "./gradlew {module}:testProdDebugUnitTest"}}
+            same = {"quality": {"format_check": "./gradlew lintKotlin", "has_product_flavors": True,
+                                "product_flavors": ["prod", "dev"]}}
+            moved = {"quality": {"format_check": "./gradlew spotlessCheck", "has_product_flavors": True,
+                                 "product_flavors": ["store"]}}
+            self.assertEqual(changed_facts(Path(root), recorded, same), [])
+            problems = changed_facts(Path(root), recorded, moved)
+        self.assertEqual([line.split(":")[0] for line in problems], ["format_check", "variant"])
 
 if __name__ == "__main__":
     unittest.main()

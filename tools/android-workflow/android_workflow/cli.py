@@ -831,33 +831,31 @@ def same_setup_shape(mine: Path, theirs: Path) -> bool:
     return ours is not None and ours == setup_shape(theirs)
 
 
+def _ever_accepted(root: Path) -> bool:
+    """Setup there was accepted once (it may be stale now: the code re-checks it) and its profile has no gaps."""
+    state = read_json(root / SETUP_STATE_FILE) if (root / SETUP_STATE_FILE).is_file() else {}
+    return bool(state.get("accepted_profile_digest") and state.get("accepted_files") is not None
+                and (root / PROFILE_FILE).is_file() and not profile_gaps(root))
+
+
 def adopt_setup(target: Path, source: Path) -> dict[str, Any] | None:
-    """A worktree of a checkout already set up: copy and accept its profile and `.ai/android-workflow.json`
-    when that setup was accepted and no build file differs between the two trees. None when TARGET is set
-    up already; else `{adopted, from, reason}`."""
+    """A worktree of a checkout set up once: copy its profile, its `.ai/android-workflow.json` and its setup state,
+    even when the source is stale or build files differ; `run_setup` then re-checks them here by code
+    (`setup_recheck.py`) and the source is never written. None when TARGET is set up already; else
+    `{adopted, from, reason}`."""
     if _accepted_setup(target) or not SETUP_HELPER.is_file():
         return None
     if (target / PROFILE_FILE).is_file() and not profile_gaps(target):
         return None  # a filled profile of its own (a Setup agent's work): never overwritten
-    if not _accepted_setup(source):
-        return {"adopted": False, "from": str(source), "reason": "the source checkout's setup is not accepted"}
-    mine, theirs = build_files(target), build_files(source)
-    differ = sorted(path for path in set(mine) | set(theirs) if mine.get(path) != theirs.get(path)
-                    and not same_setup_shape(target / path, source / path))
-    if differ:
-        return {"adopted": False, "from": str(source),
-                "reason": "build files differ from the source checkout: " + ", ".join(differ[:5])
-                + (f" (+{len(differ) - 5})" if len(differ) > 5 else "")}
-    (target / PROFILE_FILE).parent.mkdir(parents=True, exist_ok=True)
-    (target / PROFILE_FILE).write_bytes((source / PROFILE_FILE).read_bytes())
+    if not _ever_accepted(source):
+        return {"adopted": False, "from": str(source), "reason": "the source checkout's setup was never accepted"}
+    snapshot = Path(".ai") / "workflow" / "_setup" / "profile-accepted.md"
+    for relative in (PROFILE_FILE, SETUP_STATE_FILE, snapshot):
+        if (source / relative).is_file():
+            (target / relative).parent.mkdir(parents=True, exist_ok=True)
+            (target / relative).write_bytes((source / relative).read_bytes())
     if not (target / OVERRIDES_FILE).is_file() and (source / OVERRIDES_FILE).is_file():
         (target / OVERRIDES_FILE).write_bytes((source / OVERRIDES_FILE).read_bytes())
-    for flags in (["--ensure", "--no-probe"], ["--accept"]):
-        done = subprocess.run([sys.executable, str(SETUP_HELPER), "--repo-root", str(target), *flags],
-                              text=True, capture_output=True, check=False)
-        if done.returncode != 0:
-            return {"adopted": False, "from": str(source), "reason": "could not accept the copied profile: "
-                    + (done.stdout or done.stderr).strip()[-300:]}
     return {"adopted": True, "from": str(source)}
 
 
@@ -897,7 +895,7 @@ def setup_spawns(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
     if blocking:
         if FULL_SETUP_STEPS & set(blocking):
             blocking = ["profile"]  # a full Setup covers the sections, variants, formatter and app id
-        strong = bool({"profile", "profile_delta"} & set(blocking))
+        strong = "profile" in blocking  # a delta is a few named facts: the standard tier
         spawns.append({"agent": "aw-setup", "steps": blocking, "tier": "strong" if strong else "standard",
                        "blocking": True})
     if any(step["step"] == "feature_map" for step in steps):
@@ -926,6 +924,7 @@ def run_setup(
         (target / OVERRIDES_FILE).write_text((source_repo / OVERRIDES_FILE).read_text(encoding="utf-8"),
                                              encoding="utf-8")
     helper: dict[str, Any] = {"status": "unavailable", "requires_explorer": True}
+    rechecked: dict[str, Any] | None = None
     if SETUP_HELPER.is_file():
         flags = ["--accept"] if accept else ["--ensure"] + (["--force"] if force else [])
         if source_repo and not accept:
@@ -940,6 +939,21 @@ def run_setup(
             helper = {"status": "error", "error": (result.stderr or result.stdout).strip()[-400:]}
         if helper.get("status") == "error":
             raise ValueError(f"setup helper failed: {helper.get('error')}")
+        if helper.get("requires_explorer") and not accept and not force:
+            from android_workflow import setup_recheck
+
+            rechecked = setup_recheck.recheck(target, helper, durable_overrides(target),
+                                              configure(target)["detected"], target / PROFILE_FILE)
+            if rechecked["resolved"]:
+                accepted = subprocess.run([sys.executable, str(SETUP_HELPER), "--repo-root", str(target), "--accept"],
+                                          text=True, capture_output=True, check=False)
+                with contextlib.suppress(IndexError, json.JSONDecodeError):
+                    after = json.loads(accepted.stdout.strip().splitlines()[-1])
+                    rechecked["accepted"] = after.get("status") == "ready"
+                    if rechecked["accepted"]:
+                        helper = {**after, "why": []}
+            else:
+                helper = {**helper, "facts_changed": rechecked["facts_changed"]}
     ensure_gitignore(target)
     open_pending_setup(target)
     config = configure(target)
@@ -952,6 +966,7 @@ def run_setup(
         reasons.append("profile is missing, stale or not accepted (" + ", ".join(why) + ")")
         if set(why) <= DELTA_SETUP_REASONS:
             steps.append({"step": "profile_delta", "why": why, "blocking": True,
+                          "facts_changed": helper.get("facts_changed") or [],
                           "changed_build_files": helper.get("changed_build_files") or [],
                           "cited_files_missing": helper.get("cited_files_missing") or [],
                           "accepted_snapshot": helper.get("accepted_snapshot")})
@@ -993,6 +1008,7 @@ def run_setup(
         "spawn": setup_spawns(steps),
         "feature_map": {key: map_status.get(key) for key in ("path", "status", "rows", "uncovered_count", "orphans")},
         **({"adopted_setup": adopted} if adopted else {}),
+        **({"rechecked_setup": rechecked} if rechecked else {}),
         **({"new_options": new_options} if (new_options := _new_options(target)) else {}),
         "profile": str(target / PROFILE_FILE),
         "probe": helper.get("probe"),

@@ -1194,3 +1194,20 @@ under the session's background task. Nobody read the comment for an hour.
   and treats a second `stopped` without progress the same way. A crash costs Opus turns, but the PR stays
   watched to the merge; the fix belongs in the driver.
 - `_pid_alive` reads `ps -o stat=` and counts a zombie as dead.
+
+## Setup keeps an accepted profile current by code
+
+Measured on a real run: Setup cost US$ 0.74 on the strong tier and ran a full `profile` in a worktree, because
+the main checkout's setup was no longer accepted after the base branch moved (and rule documents under `.ai/`
+counted as build files). The build facts the gate uses (formatter tasks, flavors, modules, app id, launcher)
+were already detected by `configure()`; what the agent added on every such run was re-confirming a profile
+whose knowledge (code patterns, conventions, seams, accounts) no build file changes.
+
+- `setup_recheck.py` settles `build_changed`, `cited_file_missing` and `profile_edited` by code and accepts.
+  Only a recorded fact the build contradicts goes to the agent, as `facts_changed`, on the standard tier.
+- A worktree adopts any main checkout set up once (its profile, overrides and setup state are copied and then
+  re-checked in the worktree); the main checkout is never written.
+- `.ai/rules`, `.ai/skills` and AGENTS.md leave the build fingerprint: agents read them at run time.
+- A moved cited file is found on every run, not only with a build change.
+- What stays with the agent: the first Setup of a project (it reads features to learn patterns and
+  conventions, which no script can), `--force`, an empty section, and the feature map (background).
