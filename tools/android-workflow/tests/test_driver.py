@@ -619,6 +619,45 @@ class DriverTest(unittest.TestCase):
         self.assertTrue(any("crashed" in line for line in self.notices))
         self.assertIn("Traceback", (self.run_dir / driver.FOLDER / driver.LOG_FILE).read_text(encoding="utf-8"))
 
+    RENDER_WAIT = {"next": "wait", "agent": "aw-media", "why": "the Render analyst is rendering and judging the UI",
+                   "if_returned": "CLI render verdict --target TARGET, then CLI next --target TARGET"}
+
+    def test_the_render_spawn_starts_the_analyst_and_never_runs_its_command_first(self) -> None:
+        """The Render spawn names the command the analyst runs after writing its request; the driver ran it
+        itself (refused: no request), never started the analyst and logged a fake `--returned Media`."""
+        cli = Cli([{"next": "spawn", "agent": "aw-media", "mode": "render", "stage": None,
+                    "command": "CLI render run --target TARGET", "done": "CLI render verdict --target TARGET"},
+                   dict(self.RENDER_WAIT), {"next": "done", "why": "end"}])
+        agents = Agents({"aw-media": ["DONE: 2 AC met in the renders"]})
+        self.assertEqual(self.drive(cli, agents)["status"], "done")
+        self.assertEqual(agents.names().count("aw-media"), 1)
+        self.assertFalse([name for name in agents.names() if name.startswith("command:render")])
+        self.assertFalse([call for call in cli.named("next") if "--returned" in call])
+
+    def test_a_render_analyst_that_ends_without_its_file_runs_once_more_then_asks(self) -> None:
+        self.answers = ["stop"]
+        cli = Cli([{"next": "spawn", "agent": "aw-media", "mode": "render", "command": "CLI render run --target TARGET"},
+                   *[dict(self.RENDER_WAIT) for _ in range(6)]])
+        agents = Agents({"aw-media": ["DONE: rendered", "DONE: rendered"]})
+        outcome = self.drive(cli, agents)
+        self.assertEqual(outcome["status"], "stopped")
+        self.assertEqual(agents.names().count("aw-media"), 2)
+        log = (self.run_dir / driver.FOLDER / driver.LOG_FILE).read_text(encoding="utf-8")
+        self.assertIn("ended twice without writing its file", log)
+        self.assertFalse([call for call in cli.named("next") if "--returned" in call])
+
+    def test_a_restarted_driver_asks_again_for_a_render_spawn_it_never_saw(self) -> None:
+        from android_workflow.cli import load_state, save_state
+
+        save_state(self.target, {"render": {"agent": "started", "started_for": "abc"}})
+        cli = Cli([dict(self.RENDER_WAIT),
+                   {"next": "spawn", "agent": "aw-media", "mode": "render", "command": "CLI render run --target TARGET"},
+                   dict(self.RENDER_WAIT), {"next": "done", "why": "end"}])
+        agents = Agents({"aw-media": ["DONE: 2 AC met in the renders"]})
+        self.assertEqual(self.drive(cli, agents)["status"], "done")
+        self.assertNotIn("agent", (load_state(self.target) or {}).get("render") or {})
+        self.assertEqual(agents.names().count("aw-media"), 1)
+
     def test_auto_merge_off_ends_with_the_pr_ready(self) -> None:
         cli = Cli([{"next": "watch"}], pr_waits=[{"action": "merge", "auto_merge": False}])
         self.assertEqual(self.drive(cli, Agents())["status"], "ready")

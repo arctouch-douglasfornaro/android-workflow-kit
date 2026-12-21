@@ -441,6 +441,8 @@ class Driver:
         self.sessions: dict[str, str] = {}  # agent key → its host session id, for a resume
         self.repeats = 0
         self.last_key = ""
+        self.spawned: dict[str, dict[str, Any]] = {}  # agent → its last spawn, to start it again if it vanished
+        self.relaunched: set[str] = set()
         self.resumes: dict[str, tuple[str, int]] = {}  # agent key → (why of its last resume, times in a row)
         self.notes_seen = 0  # lines of RUN/driver/notes.jsonl already acted on
         self.interrupted: dict[str, str] = {}  # agent key → the note it was stopped for, resumed with it
@@ -1026,9 +1028,13 @@ class Driver:
     def on_spawn(self, answer: dict[str, Any]) -> dict[str, Any]:
         self.prepare(answer)
         agent = str(answer.get("agent") or "")
-        if answer.get("command"):  # a second Reviewer on another provider: a command, not an agent
+        if answer.get("command") and answer.get("role") == "second":
+            # A second Reviewer on another provider: a command, not an agent. Any other spawn's `command` is the
+            # agent's own to run (the Render analyst's `render run` needs the request it writes first).
             self.background(str(answer["command"]))
             return self.next()
+        if agent:
+            self.spawned[agent] = answer
         if answer.get("slices"):
             for slice_id in answer["slices"]:
                 self.log("Implementer", "started", str(answer.get("note") or "build its slice"), slice_id)
@@ -1066,6 +1072,7 @@ class Driver:
         self.launch(agent, answer, resume=bool(answer.get("resume")), logged=logged, extra=extra)
         if answer.get("with_agent"):
             other = dict(answer["with_agent"])
+            self.spawned[str(other.get("agent") or "aw-media")] = other
             self.launch(str(other.get("agent") or "aw-media"), other, logged=False)
         return self.next()
 
@@ -1108,7 +1115,37 @@ class Driver:
         if self.procs:  # ours, still running or ended and not read yet
             return self.react(self.wait_any())
         agent = str(answer.get("agent") or "")
-        if agent and answer.get("if_returned") and answer.get("role") != "second":
+        if agent in NOT_LOGGED and agent in self.spawned and not any(
+                proc.agent == agent and proc.alive() for proc in self.procs.values()):
+            # Not a stage of its own, so no return to log: the CLI waits on its file. Ours is gone without it.
+            self.say(f"{ROLES.get(agent, agent)}: not running and its file is not written; starting it again")
+            self.launch(agent, self.spawned.pop(agent), logged=False)
+            self.relaunched.add(agent)
+            return self.next()
+        if agent in NOT_LOGGED and agent in self.relaunched and not any(
+                proc.agent == agent and proc.alive() for proc in self.procs.values()):
+            reply = self.ask(f"{ROLES.get(agent, agent)} ended twice without writing its file ({why[:200]}). "
+                             "Say how to go on, or `stop`.", why="stuck")
+            if (reply or "").strip().lower() in {"stop", "para", "pare"}:
+                raise Stop("stopped", "the developer stopped the run")
+            self.relaunched.discard(agent)
+            self.launch(agent, {"agent": agent, "why": "the developer answered"}, resume=True, logged=False,
+                        extra=f"The developer said: {reply}")
+            return self.next()
+        if agent == "aw-media" and agent not in self.relaunched and not any(
+                key.split("/")[0].split("#")[0] == agent for key in self.sessions):
+            # A restarted driver: the CLI recorded the Render analyst as started, but nothing of it runs here and
+            # its spawn is gone with the old driver. Clear the mark so `next` gives the spawn again.
+            from android_workflow.cli import load_state, run_lock, save_state
+
+            with run_lock(self.target), contextlib.suppress(OSError, ValueError):
+                state = load_state(self.target) or {}
+                (state.get("render") or {}).pop("agent", None)
+                save_state(self.target, state)
+            self.relaunched.add(agent)
+            self.say("Media: marked started but not running here; asking for its spawn again")
+            return self.next()
+        if agent and ROLES.get(agent, agent) in RETURNED and answer.get("if_returned") and answer.get("role") != "second":
             # Our process is gone (the driver restarted, or it ended unseen): log its return as the session would.
             proc = Proc(key=agent, kind="agent", agent=agent, role=ROLES.get(agent, agent))
             return self.next(returned=proc, result=Result("returned while the driver was away", None, None, True))
