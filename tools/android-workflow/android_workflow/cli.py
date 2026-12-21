@@ -2980,8 +2980,9 @@ def is_workflow_file(name: str, tracked: Collection[str]) -> bool:
 
 def fingerprint_paths(target: Path) -> list[str]:
     """The code changes plus every other file git tracks as changed or the Implementer recorded (a
-    README, a doc). A fix round that edits only docs is still a change the Reviewer must see; a stray
-    untracked file is not part of the change."""
+    README, a doc). A fix round that edits only docs is still a change the Reviewer must see. A new file
+    under a source set (`src/`: a resource, a journey, an asset) is part of the change even untracked; any
+    other stray untracked file is not."""
     _, tracked = changed_paths(target)
     try:
         recorded_file = run_dir(target) / "t4-files.json"
@@ -2989,7 +2990,9 @@ def fingerprint_paths(target: Path) -> list[str]:
         recorded_file = None
     recorded = [str(item) for item in read_json(recorded_file).get("files", [])] if recorded_file and recorded_file.exists() else []
     kept = set(source_changes(target))
-    for name in set(tracked) | set(recorded):
+    added = [name for name in git_lines(target, "ls-files", "--others", "--exclude-standard") or []
+             if "src" in Path(name).parts[:-1] and ".ai" not in Path(name).parts]
+    for name in set(tracked) | set(recorded) | set(added):
         if is_workflow_file(name, tracked):
             continue
         if BASELINE_NAME_PATTERN.search(name) and name not in tracked:

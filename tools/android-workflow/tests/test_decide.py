@@ -358,6 +358,19 @@ class RunTests(unittest.TestCase):
         self.assertEqual((answer["next"], answer["agent"], answer["ids"]), ("spawn", "aw-implementer", ["G1", "R1"]))
         self.assertEqual(sorted(answer["read"]), ["gate-report.json", "review.json"])
 
+    def test_a_new_untracked_non_code_file_under_src_is_the_change(self) -> None:
+        # A journey or other resource the Implementer adds in a new folder: git shows only `?? folder/`.
+        self.start("--level", "express")
+        cli("update-spec", "--target", self.target, "--acceptance", "a", "--surfaces", "domain")
+        self.next()
+        journey = self.root / "app/src/journeys/flow/new_flow.journey.xml"
+        journey.parent.mkdir(parents=True)
+        journey.write_text("<journey/>\n", encoding="utf-8")
+        (self.rundir / "implementation-notes.md").write_text("# Decisions\n\nDone.\n", encoding="utf-8")
+        answer = cli("next", "--target", self.target, "--returned", "Implementer", "--note", "done")
+        self.assertNotIn("no diff", json.dumps(answer))
+        self.assertNotEqual((answer.get("next"), answer.get("agent")), ("spawn", "aw-implementer"))
+
     def test_a_reviewer_that_returns_without_review_json_is_resumed(self) -> None:
         self.checked()
         self.assertIn("reviewer", self.next()["run"])  # logs the Reviewer started

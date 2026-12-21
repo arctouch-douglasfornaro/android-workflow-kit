@@ -1231,3 +1231,9 @@ driver's assumptions, not with the CLI.
   Run against the morning's driver it fails all four; against today's, none.
 - The driver writes each step off its deterministic path to `RUN/driver/anomalies.jsonl`; the e2e evals check
   it is absent, so a real headless run of the whole loop also proves the contract.
+
+## New untracked files under `src/` are the change (2026-12-21)
+
+A new untracked file under a `src/` folder (a journey, a resource in a new folder) now counts as the change
+in `fingerprint_paths`, as `deliver` already staged it: before, `next` saw "no diff" and sent the
+Implementer back for a round with nothing to do.
