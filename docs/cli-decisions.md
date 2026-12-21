@@ -1211,3 +1211,18 @@ whose knowledge (code patterns, conventions, seams, accounts) no build file chan
 - A moved cited file is found on every run, not only with a build change.
 - What stays with the agent: the first Setup of a project (it reads features to learn patterns and
   conventions, which no script can), `--force`, an empty section, and the feature map (background).
+
+## The driver's contract with the CLI is tested from the CLI's side
+
+Four driver bugs reached real runs in one day, each an answer the driver's fake CLI never produced: `pr wait`
+prints `items` as a count, the Render spawn names the command its analyst runs, the Device "before" spawn logs
+itself with `done`, an artifact resume carries `then … --note "<summary>"`. Fakes written by hand agree with the
+driver's assumptions, not with the CLI.
+
+- `tests/test_driver_contract.py` builds answers with the CLI's own producers (`watch._compact`,
+  `render.render_agent`, `decide.missing_artifact_step`, the literal `done` in `decide.py`) and scans
+  `decide.py`, `render.py` and `panel.py` for every `next` value and spawn field: a new `next` needs a
+  `Driver.on_<next>`, a new field must be declared the driver's (`NOT_INPUT`) or the agent's (`AGENT_INPUT`).
+  Run against the morning's driver it fails all four; against today's, none.
+- The driver writes each step off its deterministic path to `RUN/driver/anomalies.jsonl`; the e2e evals check
+  it is absent, so a real headless run of the whole loop also proves the contract.

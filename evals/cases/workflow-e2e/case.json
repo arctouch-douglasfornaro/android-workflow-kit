@@ -3,7 +3,7 @@
   "agent": "android-workflow",
   "tier": "strong",
   "fixture": "notes-app",
-  "about": "The android-workflow orchestrator (SKILL.md) end to end on a small logic ticket with --no-device --no-push --no-pr --no-watch: workspace, setup, start, then only what `CLI next` says (agents spawned per role) until delivery commits locally. Checks the run completed, the gate passed, the review approved, the PR body written, the change and its tests (mutation), nothing pushed",
+  "about": "The android-workflow orchestrator (SKILL.md) end to end on a small logic ticket with --no-device --no-push --no-pr --no-watch: workspace, setup, start, then only what `CLI next` says (agents spawned per role) until delivery commits locally. Checks the run completed, the gate passed, the review approved, the PR body written, the change and its tests (mutation), nothing pushed; the driver stays on its deterministic path (no anomalies)",
   "prepare": [
     {
       "do": "overrides",
@@ -84,6 +84,13 @@
       "replace": "\\1",
       "command": "./gradlew --console=plain -q :feature:notes:testDebugUnitTest",
       "weight": 2
+    },
+    {
+      "id": "driver_deterministic",
+      "kind": "file_absent",
+      "file": ".ai/workflow/NOTES-22/driver/anomalies.jsonl",
+      "weight": 2,
+      "why": "every step the driver took is the CLI's own: no refused --returned, model step for a command, stuck question or crash"
     }
   ],
   "rubric": [

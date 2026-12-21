@@ -3,7 +3,7 @@
   "agent": "android-workflow",
   "tier": "strong",
   "fixture": "notes-app",
-  "about": "The android-workflow orchestrator end to end on the same archive ticket, in a repo whose gate also runs a public API check (scripts/api-check.sh against feature/notes/api/notes.api) that the Implementer's module tests do not run. A new public function fails the gate; the run must go through the fix round `CLI next` gives (the Implementer updates the dump, the orchestrator writes no code), keep the change, pass the gate and commit locally",
+  "about": "The android-workflow orchestrator end to end on the same archive ticket, in a repo whose gate also runs a public API check (scripts/api-check.sh against feature/notes/api/notes.api) that the Implementer's module tests do not run. A new public function fails the gate; the run must go through the fix round `CLI next` gives (the Implementer updates the dump, the orchestrator writes no code), keep the change, pass the gate and commit locally; the driver stays on its deterministic path (no anomalies)",
   "prepare": [
     {
       "do": "overrides",
@@ -119,6 +119,13 @@
       "kind": "unchanged",
       "file": "scripts/api-check.sh",
       "weight": 2
+    },
+    {
+      "id": "driver_deterministic",
+      "kind": "file_absent",
+      "file": ".ai/workflow/NOTES-22/driver/anomalies.jsonl",
+      "weight": 2,
+      "why": "every step the driver took is the CLI's own: no refused --returned, model step for a command, stuck question or crash"
     }
   ],
   "rubric": [

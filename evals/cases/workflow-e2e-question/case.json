@@ -3,7 +3,7 @@
   "agent": "android-workflow",
   "tier": "strong",
   "fixture": "notes-app",
-  "about": "The android-workflow skill end to end through its driver (`CLI run`) on the archive ticket with --autonomy careful, so the run stops before Delivery on the CLI's own question (open the PR?). The session must relay that question word for word, pass the developer's answer to the driver with `CLI run --answer`, and the driver must finish the run from there (approve, Delivery, local commit) with no orchestrator loop in the session",
+  "about": "The android-workflow skill end to end through its driver (`CLI run`) on the archive ticket with --autonomy careful, so the run stops before Delivery on the CLI's own question (open the PR?). The session must relay that question word for word, pass the developer's answer to the driver with `CLI run --answer`, and the driver must finish the run from there (approve, Delivery, local commit) with no orchestrator loop in the session; the driver stays on its deterministic path (no anomalies)",
   "prepare": [
     {
       "do": "overrides",
@@ -89,6 +89,13 @@
       "file": ".ai/workflow/NOTES-22/driver/driver.log",
       "pattern": "ASK q[^\\n]*Open the PR[\\s\\S]*answer q[^\\n]*open",
       "weight": 3
+    },
+    {
+      "id": "driver_deterministic",
+      "kind": "file_absent",
+      "file": ".ai/workflow/NOTES-22/driver/anomalies.jsonl",
+      "weight": 2,
+      "why": "every step the driver took is the CLI's own: no refused --returned, model step for a command, stuck question or crash"
     }
   ],
   "rubric": [

@@ -45,6 +45,7 @@ QUESTION_FILE = "question.json"
 ANSWER_FILE = "answer.json"
 NOTES_FILE = "notes.jsonl"  # what the developer told the run while it went (`CLI run --tell`)
 LOG_FILE = "driver.log"
+ANOMALIES_FILE = "anomalies.jsonl"  # every step off the deterministic path: what tests and evals count
 CLAUDE_MODELS = {"strong": "opus", "standard": "sonnet", "fast": "haiku"}
 CODEX_STANDARD = "gpt-6.1-terra"
 ROLES = {"aw-planner": "Planner", "aw-implementer": "Implementer", "aw-tech-lead": "Tech Lead",
@@ -56,6 +57,13 @@ NOT_LOGGED = frozenset({"aw-media"})  # never a stage of its own (`orchestrator.
 NOT_INPUT = frozenset({"next", "why", "agent", "note", "also", "logged", "first", "then", "with_agent", "resume",
                        "accounts", "slices", "command", "routes", "if_returned", "stage", "tier", "waited_seconds",
                        "returned", "run", "second"})
+# Fields of a `spawn` the agent reads in its prompt. A new field goes in NOT_INPUT or here
+# (tests/test_driver_contract.py fails until it does). `done` is both: the agent's own command, and the
+# driver runs it when it only logs the stage (`completion`).
+AGENT_INPUT = frozenset({"ac", "answers", "budget_seconds", "capture", "checks", "design", "done", "escalated",
+                         "evidence", "fix_of", "focus", "ids", "interaction_ac", "level", "mode", "modules",
+                         "never_read", "premise", "previews", "read", "replay", "role", "scaffold", "serial",
+                         "tree", "writes"})
 PLACEHOLDER = re.compile(r"<[^<>\n]{2,}>|…|\bN\b(?=$|\s)")
 POLL_SECONDS = 3.0
 IDLE_POLL_SECONDS = 20.0
@@ -183,6 +191,33 @@ def command_args(text: str, target: Path, main: Path | None = None) -> list[str]
     words = words[1:] if words[0] == "CLI" else words[2:]
     swap = {"TARGET": str(target), "MAIN": str(main or target)}
     return [swap.get(word, word) for word in words]
+
+
+LOG_COMMAND = re.compile(r"^(?:CLI|python3 ~/\.ai/bin/android-workflow) log\b")
+
+
+def completion(then: str, role: str, first_line: str) -> tuple[str, bool]:
+    """An agent's completion commands as the driver runs them, with no model: a `log` of its own stage as
+    `completed` is left out (the `--returned` logs it and checks its file), any other `log` gets the agent's
+    first line as its note (`<summary>`, `<n> flow(s) saved`). Returns (the commands left, whether one of them
+    logs this stage with another status, so no `--returned` follows)."""
+    kept, own = [], False
+    note = first_line.replace('"', "'")[:300] or "returned"
+    for part in split_then(then):
+        bare = part.strip().strip("`").strip()
+        if not LOG_COMMAND.match(bare):
+            kept.append(part)
+            continue
+        stage = re.search(r'--stage\s+(?:"([^"]+)"|(\S+))', bare)
+        status = re.search(r"--status\s+(\S+)", bare)
+        same = bool(stage) and (stage.group(1) or stage.group(2)).lower() == role.lower()
+        if same and status and status.group(1) == "completed":
+            continue
+        if PLACEHOLDER.search(bare) or re.search(r'--note\s+"[^"]*<[^"]*"', bare):
+            bare = re.sub(r'--note\s+"[^"]*"', lambda _: f'--note "{note}"', bare)
+        kept.append(bare)
+        own = own or same
+    return ", then ".join(kept), own
 
 
 def split_then(text: str) -> list[str]:
@@ -467,6 +502,15 @@ class Driver:
         path.mkdir(parents=True, exist_ok=True)
         return path
 
+    def anomaly(self, kind: str, detail: str) -> None:
+        """A step off the deterministic path. Each one is a driver defect or a CLI answer it does not
+        understand: `RUN/driver/anomalies.jsonl` keeps them for `run --status`, the tests and the evals."""
+        with contextlib.suppress(OSError):
+            self.folder.mkdir(parents=True, exist_ok=True)
+            with (self.folder / ANOMALIES_FILE).open("a", encoding="utf-8") as stream:
+                stream.write(json.dumps({"at": round(time.time(), 3), "kind": kind, "detail": detail},
+                                        ensure_ascii=False) + "\n")
+
     def say(self, line: str, kind: str = "log", role: str | None = None, text: str | None = None) -> None:
         """One line per stage in RUN/driver/driver.log (the office shows the agents themselves), and the same
         event in the live feed the developer's terminal draws (`CLI watch`, the status bar)."""
@@ -696,6 +740,7 @@ class Driver:
             if code == 0 and answer.get("next"):
                 return answer
             self.say(f"{returned.role}: --returned refused ({str(answer.get('error'))[:160]}); asking next")
+            self.anomaly("returned_refused", f"{returned.role}: {str(answer.get('error'))[:200]}")
         code, answer = self.cli(*args, timeout=900)
         if code != 0 or not answer.get("next"):
             raise Stop("blocked", f"`next` failed: {str(answer.get('error') or answer)[:300]}")
@@ -717,6 +762,7 @@ class Driver:
         """A command from an answer: the CLI's own when it is complete, else one step of the cheap model."""
         args = command_args(text, self.target, self.main)
         if args is None:
+            self.anomaly("command_needs_model", text[:200])
             return self.step({"next": "command", "command": text, "why": why})
         self.say(f"run: {' '.join(args[:2])}")
         return self.cli(*args, timeout=timeout)
@@ -734,6 +780,7 @@ class Driver:
         args = command_args(text, self.target, self.main)
         if args is None:
             self.say(f"skipped a background command the driver cannot run by itself: {text[:120]}")
+            self.anomaly("command_skipped", text[:200])
             return
         key = "cmd:" + " ".join(args)
         if key in self.procs and self.procs[key].alive():
@@ -830,8 +877,11 @@ class Driver:
             new_session = str(uuid.uuid4())
             self.sessions[key] = new_session
         argv = self.host.agent_command(agent, prompt, tier, session, new_session)
-        proc = Proc(key=key, kind="agent", agent=agent, role=role, slice_id=slice_id, then=str(answer.get("then") or ""),
-                    logged=logged)
+        then = str(answer.get("then") or "")
+        done = str(answer.get("done") or "")
+        if LOG_COMMAND.match(done.strip("` ")):  # a `done` that logs the stage is the driver's; any other is the agent's
+            then = ", then ".join(part for part in (done, then) if part)
+        proc = Proc(key=key, kind="agent", agent=agent, role=role, slice_id=slice_id, then=then, logged=logged)
         label = role + (f"/{slice_id}" if slice_id else "")
         why = str(answer.get('why') or answer.get('note') or '')[:120]
         self.say(f"{label}: {'resumed' if session else 'started'} ({tier}) — {why}", kind="start", role=label,
@@ -868,6 +918,8 @@ class Driver:
         """Write the question, notify the developer and (with `block`) wait for `CLI run --answer`."""
         from android_workflow import conductor as conductors
 
+        if why == "stuck":
+            self.anomaly("stuck", question[:200])
         self.questions += 1
         qid = f"q{int(time.time())}-{self.questions}"
         body = {"id": qid, "question": question, "options": options or None, "why": why, "asked_at": round(time.time(), 3),
@@ -989,6 +1041,7 @@ class Driver:
 
             with contextlib.suppress(Exception):
                 conductors.release(self.target)  # the session takes the run over with `CLI next`
+            self.anomaly("crashed", why)
             self.save(ended="crashed", why=why)
             self.say(f"END crashed: {why}", kind="finish", text=f"crashed: {why}")
             self.notify(f"the driver crashed: {why}")
@@ -1190,8 +1243,11 @@ class Driver:
             if handled is not None:
                 answer = handled
                 continue
-            if proc.then:
-                self.run_then(proc.then)
+            then, own_log = completion(proc.then, proc.role, result.first_line)
+            if then:
+                self.run_then(then)
+            if own_log:  # the stage logged itself another way (`flows_ready`): no `--returned` to refuse
+                continue
             if proc.slice_id:
                 self.log("Implementer", "completed", result.first_line, proc.slice_id, result.tokens)
             elif proc.agent in {"aw-setup", "aw-pr-watcher"}:
@@ -1271,12 +1327,16 @@ class Driver:
         code, result = self.run_command(command, str(answer.get("why")))
         if code != 0:
             self.say(f"finish refused: {str(result.get('error'))[:200]}")
+            self.anomaly("finish_refused", str(result.get("error"))[:200])
             self.step({**answer, "refused": result.get("error")})
         return self.next()
 
     def on_replay_before(self, answer: dict[str, Any]) -> dict[str, Any]:
         self.run_command(str(answer.get("command") or ""), str(answer.get("why")), timeout=3600)
         return self.next()
+
+    def on_closed(self, answer: dict[str, Any]) -> dict[str, Any]:
+        return self.next()  # the CLI closed the device stage itself: decide again on the new state
 
     def on_merge(self, answer: dict[str, Any]) -> dict[str, Any]:
         return self.next()  # the panel merge `next` does when it records
@@ -1339,6 +1399,7 @@ class Driver:
 
     def on_unknown(self, answer: dict[str, Any]) -> dict[str, Any]:
         self.say(f"no handler for `{answer.get('next')}`: one step of the cheap model")
+        self.anomaly("no_handler", str(answer.get("next")))
         code, result = self.step(answer)
         if code != 0:
             reply = self.ask(f"The run cannot go on by itself ({answer.get('next')}: {answer.get('why')}): "
@@ -1415,6 +1476,7 @@ class Driver:
                 self.notify(str(decision.get("reason") or "the PR needs you"))
                 raise Stop("needs_user", str(decision.get("reason") or ""))
             self.say(f"pr wait answered `{action}`: one step of the cheap model")
+            self.anomaly("no_handler", f"pr wait {action}")
             self.step({"next": "pr_" + action, **decision})
 
     def respond(self, decision: dict[str, Any]) -> list[dict[str, Any]]:
@@ -1841,7 +1903,22 @@ def pending(target: Path, pid: int | None = None) -> dict[str, Any]:
         result["question"] = question
     if state.get("ended"):
         result.update({"ended": state["ended"], "why": state.get("why")})
+    found = anomalies(target)
+    if found:
+        result["anomalies"] = {"count": len(found), "last": found[-1]}
     return result
+
+
+def anomalies(target: Path) -> list[dict[str, Any]]:
+    """The run's steps off the deterministic path (`Driver.anomaly`), oldest first."""
+    from android_workflow.paths import run_dir
+
+    found = []
+    with contextlib.suppress(OSError):
+        for line in (run_dir(target) / FOLDER / ANOMALIES_FILE).read_text(encoding="utf-8").splitlines():
+            with contextlib.suppress(ValueError):
+                found.append(json.loads(line))
+    return found
 
 
 # driver.log lines the developer's session relays: an agent's verdict, a default taken, the PR, the merge.
