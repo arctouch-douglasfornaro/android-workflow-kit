@@ -527,7 +527,7 @@ class Driver:
             from android_workflow.live_feed import Feed
 
             with contextlib.suppress(Exception):
-                self._feed = Feed(self.run.name, self.target, main=self.main)
+                self._feed = Feed(self.run.name, self.target, main=self.main, owner=self.owner)
         return self._feed
 
     def live(self, kind: str, text: str = "", role: str | None = None) -> None:
@@ -1636,13 +1636,14 @@ def prestart(target: Path, ticket: str, title: str, *, worktree: bool = False, l
              no_device: bool = False, autonomy: str | None = None, kind: str | None = None,
              reproduction: str | None = None, description: str = "", host: Host | None = None,
              cli: Callable[..., tuple[int, dict[str, Any]]] | None = None, fetch: bool = True,
-             say: Callable[[str], None] = lambda line: print(line, file=sys.stderr, flush=True)) -> Path:
+             say: Callable[[str], None] = lambda line: print(line, file=sys.stderr, flush=True),
+             owner: int | None = None) -> Path:
     """Workspace, Setup, the ticket's text and `start`: what the session did before the loop. Returns the
     final TARGET (a worktree when one was made). Raises `Stop` when the developer must act first."""
     from android_workflow.live_feed import Feed
     from android_workflow.paths import ticket_slug, workflow_root
 
-    feed = Feed(ticket_slug(ticket), target, main=main_of(target))
+    feed = Feed(ticket_slug(ticket), target, main=main_of(target), owner=owner)
     feed.reset()  # a new run of this ticket: its terminal view starts over
     printed = say
 

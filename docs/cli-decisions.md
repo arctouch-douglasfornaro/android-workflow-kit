@@ -1139,6 +1139,11 @@ a session parked in `run --await` has none, so it showed "Planner" while the Rev
   (`$.fs.read`, `$.clock.every`), no model call. `link.sh` loads it through `env.CLAUDE_CODE_PLUGIN_DIRS`.
   Nothing in it depends on the terminal that hosts Claude Code; Codex has no panes or custom status line,
   so there `CLI watch` in another terminal remains the view.
+- The live status records `owner`, the pid of the agent session that started the run (`CLI run` finds it
+  with `session_owner`, Claude Code gives the same pid to the mod as `CLAUDE_PID`). The pane and the status
+  line show an owned run only in that session: the autopilot starts every tab in the main checkout, and
+  matching by folder alone drew the newest run of the checkout in every tab. A run with no owner (detached,
+  headless) still shows by folder; `CLI watch` ignores the owner.
 - `orchestrator.progress` (`silent` default, `milestones`, `full`) replaces the choice between `--since`
   and no `--since` in SKILL.md: the CLI reads it in `--await`, so the instructions do not branch. A
   cursor in `RUN/driver/await-cursor.json` keeps a resumed session or a new wait from relaying a line

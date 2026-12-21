@@ -5831,7 +5831,7 @@ def run_command(args: Any) -> dict[str, Any]:
                 target = driver.prestart(target, args.id, args.title, worktree=args.worktree, level=args.level,
                                          no_device=args.no_device, autonomy=args.autonomy, kind=args.ticket_type,
                                          reproduction=args.reproduction, description=args.description,
-                                         host=driver.host_for(target, args.host))
+                                         host=driver.host_for(target, args.host), owner=args.owner)
             except driver.Stop as stop:
                 write_json(pointer, {"ended": stop.status, "why": stop.why})
                 from android_workflow.live_feed import Feed

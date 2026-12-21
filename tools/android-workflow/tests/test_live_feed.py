@@ -97,6 +97,23 @@ class LiveTest(unittest.TestCase):
         feed.emit("question", "Which plan?")
         self.assertIn("waiting for your answer", live.status_line(live.runs(main)))
 
+    def test_a_run_started_from_a_session_shows_only_in_that_session(self) -> None:
+        main = self.root / "app"
+        live.Feed("AB-6", self.root / "wt-6", main=main, owner=os.getpid()).emit("start", "", "Device")
+        live.Feed("AB-7", self.root / "wt-7", main=main, owner=os.getppid()).emit("start", "", "Planner")
+        live.Feed("AB-8", main, main=main, owner=None).emit("start", "", "Reviewer")
+        tickets = lambda **kw: sorted(found["ticket"] for found in live.runs(**kw))
+        self.assertEqual(tickets(within=main, session=os.getpid()), ["AB-6", "AB-8"])
+        self.assertEqual(tickets(within=self.root / "other", session=os.getpid()), ["AB-6"])
+        self.assertEqual(tickets(within=main), ["AB-6", "AB-7", "AB-8"])  # `CLI watch`: no session
+        live.Feed("AB-6", main=main).emit("finish", "done")  # a Feed without owner keeps the one recorded
+        self.assertEqual(live.read_status(live.live_dir() / f"{live.feed_key('AB-6', main)}.json")["owner"], os.getpid())
+        out = io.StringIO()
+        with mock.patch.dict("os.environ", {"CLAUDE_PID": str(os.getppid())}):
+            live.statusline_main(io.StringIO(json.dumps({"cwd": str(main)})), out)
+        self.assertIn("AB-7", out.getvalue())
+        self.assertNotIn("AB-6", out.getvalue())
+
     def test_a_run_whose_driver_died_shows_as_ended(self) -> None:
         live.Feed("AB-3", self.root / "app", pid=2 ** 22 + 12345).emit("start", "", "Planner")
         (found,) = live.runs(self.root / "app")

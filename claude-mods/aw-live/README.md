@@ -1,7 +1,8 @@
 # aw-live
 
-A Claude Code mod that shows the android-workflow run driven from the session's folder, live and at no
-token cost. It reads the files the driver writes (`~/.cache/android-workflow/live/<key>.json` and
+A Claude Code mod that shows the android-workflow run this session started, live and at no token cost.
+A run started from another session stays in that session's tab, even when both sessions share a
+checkout (the autopilot's tabs); a run tied to no session shows in the sessions of its folder. It reads the files the driver writes (`~/.cache/android-workflow/live/<key>.json` and
 `<key>.jsonl`) once a second and never calls a model.
 
 - A pane opens by itself when a run of this folder starts: each stage with its time and verdict, the

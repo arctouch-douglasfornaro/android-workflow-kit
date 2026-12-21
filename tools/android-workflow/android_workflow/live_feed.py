@@ -62,11 +62,19 @@ def feed_key(ticket: str, main: Path | None) -> str:
     return f"{slug}-{hashlib.sha1(str(Path(main).resolve()).encode()).hexdigest()[:6]}"
 
 
+_KEEP = object()  # Feed(owner=...) left out: the status keeps the owner it has
+
+
 class Feed:
-    """One run's events and status. Every write is best effort: the feed never stops a run."""
+    """One run's events and status. Every write is best effort: the feed never stops a run.
+
+    `owner` is the pid of the developer's agent session that started the run (`driver.session_owner`), None
+    for a run tied to no session. Claude Code's aw-live mod shows a run with an owner only in that session,
+    so several runs started from one checkout each stay in their own tab."""
 
     def __init__(self, ticket: str, target: Path | None = None, pid: int | None = None,
-                 main: Path | None = None, key: str | None = None) -> None:
+                 main: Path | None = None, key: str | None = None, owner: Any = _KEEP) -> None:
+        self.owner = owner
         self.ticket = ticket
         self.key = key or feed_key(ticket, main)
         self.target = target
@@ -97,6 +105,8 @@ class Feed:
                 current["target"] = str(self.target)
             if self.main is not None:
                 current["main"] = str(self.main)
+            if self.owner is not _KEEP:
+                current["owner"] = self.owner
             if kind == "start" and role:
                 current.update({"stage": role, "stage_at": now, "action": "", "state": "running"})
             elif kind == "action":
@@ -247,9 +257,11 @@ def follow(path: Path, emit: Callable[[str], None], tail: Tail | None = None) ->
 # ---------------------------------------------------------------- readers
 
 
-def runs(within: Path | None = None) -> list[dict[str, Any]]:
+def runs(within: Path | None = None, session: int | None = None) -> list[dict[str, Any]]:
     """The live runs, newest first: running ones, and ended ones for a while. With `within`, only the runs
-    whose target is that folder, inside it, or its main checkout's worktree."""
+    whose target is that folder, inside it, or its main checkout's worktree. With `session` (the pid of the
+    agent session asking), a run started from an agent session shows only in that one, wherever its folder:
+    runs started from one checkout by several tabs (the autopilot's) each stay in their own tab."""
     found = []
     folder = live_dir()
     try:
@@ -266,7 +278,11 @@ def runs(within: Path | None = None) -> list[dict[str, Any]]:
             status = {**status, "state": "ended", "ended": status.get("ended") or "stopped"}
         if status.get("state") == "ended" and now - float(status.get("at") or 0) > ENDED_SHOWN_SECONDS:
             continue
-        if within is not None and not _belongs(status, within):
+        owner = status.get("owner")
+        if session is not None and isinstance(owner, int) and owner != session:
+            continue
+        mine = session is not None and owner == session
+        if within is not None and not mine and not _belongs(status, within):
             continue
         found.append(status)
     return sorted(found, key=lambda status: float(status.get("at") or 0), reverse=True)
@@ -324,6 +340,14 @@ def status_line(statuses: Iterable[dict[str, Any]], now: float | None = None) ->
     return "  |  ".join(parts)
 
 
+def _session_pid() -> int | None:
+    """The Claude Code session that runs the status line command (`CLAUDE_PID`)."""
+    try:
+        return int(os.environ["CLAUDE_PID"])
+    except (KeyError, ValueError):
+        return None
+
+
 def statusline_main(stdin: TextIO = sys.stdin, out: TextIO = sys.stdout) -> int:
     """Claude Code's `statusLine` command: it sends the session as JSON on stdin (its `cwd`)."""
     try:
@@ -331,7 +355,7 @@ def statusline_main(stdin: TextIO = sys.stdin, out: TextIO = sys.stdout) -> int:
     except ValueError:
         session = {}
     folder = (session.get("workspace") or {}).get("current_dir") or session.get("cwd") or os.getcwd()
-    found = runs(Path(folder))[:3]
+    found = runs(Path(folder), session=_session_pid())[:3]
     if found:
         out.write(status_line(found) + "\n")
     return 0

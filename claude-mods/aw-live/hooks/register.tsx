@@ -32,7 +32,7 @@ const clock = (at: number): string => {
 
 const short = (text: string, n: number): string => (text.length > n ? text.slice(0, n - 1) + '…' : text)
 
-const ctx = { folder: '', live: '', openedFor: '' }
+const ctx = { folder: '', live: '', openedFor: '', session: 0 }
 const alive = new Map<number, { at: number; ok: boolean }>()
 
 async function isAlive($: any, pid: unknown): Promise<boolean> {
@@ -86,8 +86,16 @@ async function poll($: any): Promise<void> {
         } catch {
           continue
         }
-        if (!status || !(belongs(ctx.folder, status.target) || belongs(ctx.folder, status.main))) continue
-        if (!best || Number(status.at) > Number(best.at)) best = status
+        if (!status) continue
+        // A run started from an agent session (`owner`, its pid) shows only in that session, wherever it
+        // runs: several tabs of one checkout (the autopilot's) each keep their own run. A run with no owner
+        // shows in the sessions of its folder.
+        const owner = Number.isInteger(status.owner) ? Number(status.owner) : 0
+        const mine = owner !== 0 && owner === ctx.session
+        if (owner !== 0 && !mine) continue
+        if (!mine && !(belongs(ctx.folder, status.target) || belongs(ctx.folder, status.main))) continue
+        status.mine = mine
+        if (!best || (mine && !best.mine) || (mine === best.mine && Number(status.at) > Number(best.at))) best = status
       }
     } catch {
       best = null
@@ -137,7 +145,12 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     ctx.folder = e.cwd
     ctx.live = `${(await $.env.get('HOME')) ?? ''}/.cache/android-workflow/live`
-    await $.command.register({ name: 'aw-live', description: 'Show the live android-workflow run of this folder' })
+    try {
+      ctx.session = Number((await $.process.hookEnv()).CLAUDE_PID) || 0
+    } catch {
+      ctx.session = 0
+    }
+    await $.command.register({ name: 'aw-live', description: 'Show the live android-workflow run of this session' })
     $.clock.every(1000, () => {
       void poll($)
     })
@@ -148,14 +161,14 @@ export const register: Register = on => {
   on('command.run', { command: 'aw-live' }, async $ => {
     const run = await read($, runAtom)
     await $.ui.open({ id: PANE, title: run ? `Workflow ${run.ticket}` : 'Workflow' })
-    return { text: run ? `Live view of ${run.ticket} opened.` : 'No android-workflow run in this folder yet; the pane fills when one starts.' }
+    return { text: run ? `Live view of ${run.ticket} opened.` : 'No android-workflow run in this session yet; the pane fills when one starts.' }
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text } = $.ui.resolve(e)
     const run = await read($, runAtom)
     const tick = await read($, tickAtom)
-    if (!run) return <Text dimColor>No android-workflow run in this folder.</Text>
+    if (!run) return <Text dimColor>No android-workflow run in this session.</Text>
     const room = Math.max(3, (e.viewport?.rows ?? 24) - 5)
     const started: Record<string, number> = {}
     const history: string[] = []
