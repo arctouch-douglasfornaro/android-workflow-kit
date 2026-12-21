@@ -1180,3 +1180,17 @@ them with adb and answers pass or fail per check:
   change is not there to find.
 - Only one line per check reaches the agent: the full dumps carry other apps' notifications and the
   database carries user data.
+
+## A driver bug ends the run as `crashed`, and the session takes it over
+
+A real run's driver died on its first PR comment (`pr wait` prints `items` as a count; the driver took its
+`len`). The exception killed the process without writing `ended`, so `--await` answered `stopped`, the
+session resumed it, it died the same way, and `--status` said `running` because the dead pid was a zombie
+under the session's background task. Nobody read the comment for an hour.
+
+- `drive()` catches any exception: it writes `ended: crashed` with the error and its line, the traceback in
+  `driver.log`, stops its agents, releases the conductor claim and notifies the developer.
+- The session handles `crashed` by driving the rest from *Execute* itself (a resume would hit the same bug),
+  and treats a second `stopped` without progress the same way. A crash costs Opus turns, but the PR stays
+  watched to the merge; the fix belongs in the driver.
+- `_pid_alive` reads `ps -o stat=` and counts a zombie as dead.

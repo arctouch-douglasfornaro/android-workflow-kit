@@ -229,11 +229,26 @@ class Proc:
 
 
 def _pid_alive(pid: Any) -> bool:
+    """A zombie (exited, not yet reaped by its parent: a driver started as a session's background task) is dead."""
     try:
         os.kill(int(pid), 0)
     except (OSError, TypeError, ValueError):
         return False
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        stat = subprocess.run(["ps", "-o", "stat=", "-p", str(int(pid))], text=True, capture_output=True,
+                              check=False, timeout=5).stdout.strip()
+        if stat.startswith("Z"):
+            return False
     return True
+
+
+def _count(value: Any) -> int:
+    """`pr wait` answers a count of new items (its compact form) where the inbox holds a list."""
+    if isinstance(value, bool):
+        return 0
+    if isinstance(value, int):
+        return max(value, 0)
+    return len(value or [])
 
 
 @dataclass
@@ -957,6 +972,25 @@ class Driver:
             self.save(ended=stop.status, why=stop.why)
             self.say(f"END {stop.status}: {stop.why}", kind="finish", text=f"{stop.status}: {stop.why}")
             return {"status": stop.status, "why": stop.why, "run": str(self.run)}
+        except Exception as error:  # noqa: BLE001 - a bug must end the run visibly, never as a silent death
+            import traceback
+
+            where = traceback.extract_tb(error.__traceback__)[-1]
+            why = f"{type(error).__name__}: {error} (driver.py:{where.lineno} in {where.name})"[:400]
+            with contextlib.suppress(OSError):
+                with (self.folder / LOG_FILE).open("a", encoding="utf-8") as stream:
+                    stream.write(traceback.format_exc())
+            for proc in self.procs.values():
+                if proc.alive():
+                    proc.kill()
+            from android_workflow import conductor as conductors
+
+            with contextlib.suppress(Exception):
+                conductors.release(self.target)  # the session takes the run over with `CLI next`
+            self.save(ended="crashed", why=why)
+            self.say(f"END crashed: {why}", kind="finish", text=f"crashed: {why}")
+            self.notify(f"the driver crashed: {why}")
+            return {"status": "crashed", "why": why, "run": str(self.run)}
         finally:
             stop_pumping()
 
@@ -1349,7 +1383,7 @@ class Driver:
     def respond(self, decision: dict[str, Any]) -> list[dict[str, Any]]:
         """New comments or failing checks: the watcher triages, the changes become a fix round, and the
         `ask_user` entries come back to the caller as questions (the round does not wait for them)."""
-        items = len(decision.get("items") or []), len(decision.get("ci") or [])
+        items = _count(decision.get("items")), _count(decision.get("ci"))
         self.log("PR Watcher", "started", f"{items[0]} comment(s), {items[1]} check(s)")
         proc = self.launch("aw-pr-watcher", {"stage": "PR Watcher", "mode": "triage", "why": "new PR feedback"},
                            resume=True)

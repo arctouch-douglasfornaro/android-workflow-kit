@@ -198,7 +198,12 @@ tracker itself. Its answer:
     verbatim>"` in the background the same way. Never answer for the developer.
   - `ended`: say its `ended` and `why` in one line (`merged`, `closed`, `ready`, `done`, `needs_user`,
     `blocked`, `stopped`) with the office link; a `blocked` or `needs_user` says what the developer does.
-  - `stopped` (the driver died): run `CLI run --target T` again; it resumes where the run is.
+  - `ended: crashed` (a bug in the driver; `why` names the error and its line): record it with `CLI retro note
+    --target T --stage orchestrator --cause tool_gap --text "<why>"`, tell the developer in one line, and drive
+    the rest of the run yourself from *Execute* (`CLI next`, `pr wait`) without asking: a resume would hit the
+    same bug. The PR stays watched until merged or closed.
+  - `stopped` (the driver died with no `ended`): run `CLI run --target T` again; it resumes where the run is.
+    A second `stopped` in a row without progress counts as `crashed`.
 - The developer writes while it runs:
   - the reply to an open question → `CLI run --target T --answer "…"`;
   - anything else about the ticket (a requirement they remembered, a correction, "also do X", "don't touch Y")

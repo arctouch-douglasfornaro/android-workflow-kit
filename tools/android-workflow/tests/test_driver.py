@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import tempfile
 import time
 import unittest
@@ -595,6 +596,29 @@ class DriverTest(unittest.TestCase):
         order = [call[0] if call[0] != "pr" else " ".join(call[:2]) for call in cli.calls]
         self.assertLess(order.index("gate"), [i for i, name in enumerate(order) if name == "pr sync"][-1])
 
+    def test_pr_wait_counts_its_new_items_and_the_driver_takes_the_count(self) -> None:
+        """`pr wait` prints its compact form: `items` is a count, `ci` a list. The driver crashed on it."""
+        (self.run_dir / "pr-feedback.json").write_text(json.dumps({"changes": [], "ask_user": []}), encoding="utf-8")
+        cli = Cli([{"next": "watch", "command": "CLI pr wait --target TARGET"}],
+                  pr_waits=[{"action": "respond", "items": 1, "ci": []}, {"action": "merged"}],
+                  others={"pr feedback": {"status": "ok", "changes": 0}})
+        agents = Agents({"aw-pr-watcher": ["triaged: an answer only"]})
+        self.assertEqual(self.drive(cli, agents)["status"], "merged")
+        started = [call for call in cli.named("log") if "PR Watcher" in call and "started" in call]
+        self.assertIn("1 comment(s), 0 check(s)", started[0])
+
+    def test_a_bug_in_the_driver_ends_the_run_as_crashed_with_its_cause(self) -> None:
+        cli = Cli([{"next": "watch", "command": "CLI pr wait --target TARGET"}],
+                  pr_waits=[lambda: (_ for _ in ()).throw(TypeError("boom"))])
+        outcome = self.drive(cli, Agents())
+        self.assertEqual(outcome["status"], "crashed")
+        self.assertIn("TypeError: boom", outcome["why"])
+        seen = driver.pending(self.target)
+        self.assertEqual((seen["driver"], seen["ended"]), ("ended", "crashed"))
+        self.assertIn("TypeError: boom", seen["why"])
+        self.assertTrue(any("crashed" in line for line in self.notices))
+        self.assertIn("Traceback", (self.run_dir / driver.FOLDER / driver.LOG_FILE).read_text(encoding="utf-8"))
+
     def test_auto_merge_off_ends_with_the_pr_ready(self) -> None:
         cli = Cli([{"next": "watch"}], pr_waits=[{"action": "merge", "auto_merge": False}])
         self.assertEqual(self.drive(cli, Agents())["status"], "ready")
@@ -621,6 +645,21 @@ class HelpersTest(unittest.TestCase):
     def test_split_then(self) -> None:
         self.assertEqual(driver.split_then("CLI approve --target TARGET deliver, then CLI next --target TARGET"),
                          ["CLI approve --target TARGET deliver", "CLI next --target TARGET"])
+
+    def test_a_zombie_driver_is_not_running(self) -> None:
+        """A driver started as a session's background task stays a zombie until the session reaps it."""
+        child = subprocess.Popen(["true"])
+        for _ in range(50):
+            stat = subprocess.run(["ps", "-o", "stat=", "-p", str(child.pid)], text=True,
+                                  capture_output=True, check=False).stdout.strip()
+            if stat.startswith("Z"):
+                break
+            time.sleep(0.05)
+        try:
+            self.assertFalse(driver._pid_alive(child.pid))
+        finally:
+            child.wait()
+        self.assertTrue(driver._pid_alive(os.getpid()))
 
     def test_choose_option(self) -> None:
         options = {"accept": "a", "again": "b", "draft": "c"}
