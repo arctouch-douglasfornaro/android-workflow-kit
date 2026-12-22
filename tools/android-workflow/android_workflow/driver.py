@@ -1114,6 +1114,17 @@ class Driver:
             # twice and, answered at once, looped a resume every few seconds. Wait for its return instead.
             return self.react(self.wait_any())
         told = ""
+        if agent == "aw-delivery" and not answer.get("resume"):
+            code, delivered = self.cli("deliver", "--target", str(self.target), "--from-artifacts",
+                                       *self.deliver_flags, timeout=2400)
+            if code != 0:
+                raise Stop("blocked", str(delivered.get("error") or "artifact delivery failed"))
+            if delivered.get("status") != "needs_agent":
+                if not delivered.get("sha"):
+                    raise Stop("blocked", "delivery returned no commit ID; inspect the run before retrying")
+                self.say(f"Delivery: {delivered['sha'][:12]} from {delivered['body_source']}")
+                return self.next()
+            told = str(delivered.get("reason") or "The PR needs an authored description.")
         if answer.get("resume"):
             why = str(answer.get("why") or "")
             last, times = self.resumes.get(key, ("", 0))
@@ -1180,6 +1191,10 @@ class Driver:
         if self.procs:  # ours, still running or ended and not read yet
             return self.react(self.wait_any())
         agent = str(answer.get("agent") or "")
+        if agent == "aw-delivery" and agent not in self.sessions:
+            # A stopped driver can leave Delivery started after a push and before the PR is recorded.
+            # Run the delivery entry point again so it can reuse the existing commit and PR.
+            return self.on_spawn({"agent": agent, "stage": "Delivery", "why": "resume delivery"})
         if agent in NOT_LOGGED and agent in self.spawned and not any(
                 proc.agent == agent and proc.alive() for proc in self.procs.values()):
             # Not a stage of its own, so no return to log: the CLI waits on its file. Ours is gone without it.
@@ -1401,6 +1416,8 @@ class Driver:
                     self.run_then(str(command))
             return self.next()
         if chosen is not None:
+            if str(options[chosen]).startswith("stop here"):
+                raise Stop("stopped", "the developer chose to hold delivery")
             self.run_then(str(options[chosen]))
             return self.next()
         if '"…"' in then and reply:
@@ -1438,6 +1455,7 @@ class Driver:
         self.say("PR open: watching it until it is merged")
         queue: list[dict[str, Any]] = []  # the watcher's questions; one is asked at a time, the watch goes on
         current: tuple[str, dict[str, Any]] | None = None
+        ready_notified = False
         while True:
             self.check_owner()
             noted = self.note_round()
@@ -1465,17 +1483,24 @@ class Driver:
             if action in {"wait", "timed_out", "offline", ""}:
                 continue
             if action == "respond":
+                ready_notified = False
                 queue.extend(self.respond(decision))
                 continue
             if action == "sync":
+                ready_notified = False
                 self.sync()
                 continue
             if action == "merge":
                 if not decision.get("auto_merge"):
-                    self.notify("the PR is ready to merge (auto_merge is off)")
-                    raise Stop("ready", "the PR is approved and green; auto_merge is off")
+                    if not ready_notified:
+                        self.notify("the PR is ready for a manual merge; still watching for new feedback")
+                        ready_notified = True
+                    self.sleep(60)
+                    continue
                 code, merged = self.cli("pr", "merge", "--target", str(self.target), timeout=600)
                 self.say(f"merge: {merged.get('status')}")
+                if code:
+                    self.sleep(60)
                 continue
             if action in {"merged", "closed"}:
                 self.log("PR Watcher", "completed", action)

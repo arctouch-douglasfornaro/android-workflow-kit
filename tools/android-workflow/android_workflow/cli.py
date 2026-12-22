@@ -4362,7 +4362,7 @@ def finish_run(
     state["stages"]["T9"] = {"status": "completed"}
     delivery_started = time.monotonic()
     write_delivery(agent_dir, spec, state)
-    append_stage_log(agent_dir, "T8", "drafted", "cli", "pr-description.md (the Delivery agent writes the final one)")
+    append_stage_log(agent_dir, "T8", "drafted", "cli", "pr-description.md ready for delivery")
     metrics.setdefault("stages", {}).setdefault("T4", {}).update({"status": "completed", "files": changed})
     record_stage_metrics(metrics, "T8", "completed", seconds=time.monotonic() - delivery_started)
     state.update({
@@ -4935,6 +4935,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     deliver_parser.add_argument("--no-commit", action="store_true")
     deliver_parser.add_argument("--no-push", action="store_true")
     deliver_parser.add_argument("--no-pr", action="store_true")
+    deliver_parser.add_argument("--from-artifacts", action="store_true",
+                                help="fill an unwritten PR description from verified artifacts or return needs_agent")
     deliver_parser.add_argument(
         "--keep-body", action="store_true",
         help="a PR feedback round: push the commit and leave the open PR's description as it is",
@@ -5513,10 +5515,16 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
         delivered = deliver(
             target, subject=args.subject, body=args.body, base=args.base,
             no_commit=args.no_commit, no_push=args.no_push, no_pr=args.no_pr, keep_body=args.keep_body,
+            from_artifacts=args.from_artifacts,
         )
         from android_workflow.retro import auto_capture
 
-        auto_capture(target, workflow="development")
+        if delivered.get("status") != "needs_agent":
+            if args.from_artifacts and delivered.get("sha") and (
+                (load_state(target).get("stages") or {}).get("T8") or {}
+            ).get("status") in OPENING_STATUSES:
+                log_stage(target, "Delivery", "completed", f"delivered {delivered['sha'][:12]}", actor="cli")
+            auto_capture(target, workflow="development")
         return delivered, 0
     if args.command == "options":
         from android_workflow import options

@@ -1302,3 +1302,16 @@ with no stage attribution appear under Unattributed. The shared report omits app
 Claude API list pricing comes from the model documentation for
 [Opus 5.6](https://platform.claude.com/docs/en/models/opus-5-6/overview) and
 [Sonnet 5.6](https://platform.claude.com/docs/en/models/sonnet-5-6/overview).
+
+### Delivering from artifacts and continuing to watch
+
+The driver tries to fill a supported PR format from artifacts after `next` authorizes Delivery. If
+the body requires interpretation, the usual Delivery agent writes it. Both paths call the same
+publication code, which applies the checklist, evidence and draft rules, and preserves edits made on
+an existing pull request. A failed push or PR request remains a delivery error. A later attempt reads
+the current branch and PR before deciding which operations remain.
+
+Once the PR opens, the existing watch loop triages comments and checks, runs fixes through the
+Implementer and gate, and pushes to the same PR. With manual merge, it announces approval and
+continues polling for new feedback or a merge. Existing stop conditions and the supervisor handoff
+still apply.

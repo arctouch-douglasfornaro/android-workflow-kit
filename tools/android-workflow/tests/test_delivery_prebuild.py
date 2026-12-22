@@ -21,9 +21,10 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from android_workflow.cli import finish_run, main, read_json, run
-from android_workflow.delivery import add_paths, deliver, pull_request_disclosures, stage_plan
+from android_workflow.delivery import add_paths, artifact_description, deliver, pull_request_disclosures, stage_plan
 from android_workflow.paths import run_dir
 from android_workflow.prebuild import current_status, start_prebuild, wait_prebuild
 from tests.test_workflow import AndroidProject, approve_review, fake_gradle_project, implement
@@ -53,8 +54,15 @@ BODY = "### What changed\n\nAdds the empty state helper.\n"
 
 def finished_run(
     root: Path, ticket: str = "D-1", body: str = BODY, skip_device: str | None = None, extra: bool = False,
+    pr_format: str = "",
 ) -> None:
     fake_gradle_project(root, {})
+    if pr_format:
+        path = root / ".github/pull_request_template.md"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(pr_format, encoding="utf-8")
+        git(root, "add", str(path))
+        git(root, "commit", "-qm", "Add a PR format")
     with_remote_path = root.parent / f"{root.name}-remote.git"
     with_remote(root, with_remote_path)
     run(root, {"id": ticket, "title": "Change ProfileScreen", "type": "chore"})
@@ -68,6 +76,79 @@ def finished_run(
 
 
 class DeliverTests(unittest.TestCase):
+    def test_artifact_body_keeps_template_and_manual_fields_without_committing(self) -> None:
+        pr_format = ("## Traceability\nAddresses [TICKET]\n\n## What has changed in this PR and why?\n<!-- describe changes -->\n\n"
+                    "## How to test\n\n## Checklist\n- [ ] Verify with the product team\n\n"
+                    "## Screenshots\n| Before | After |\n|---|---|\n| | |\n")
+        with AndroidProject() as root:
+            finished_run(root, body="", pr_format=pr_format)
+            folder = run_dir(root)
+            (folder / "implementation-notes.md").write_text("## What changed\n- Shows an empty-state message.\n")
+            (folder / "plan.md").write_text("## Verification\n- Open the screen\n  with an empty account.\n")
+            draft, reason = artifact_description(folder, read_json(folder / "ticket-spec.json"),
+                                                 read_json(folder / "run-state.json"),
+                                                 read_json(folder / "gate-report.json"), pr_format)
+            self.assertFalse(reason)
+            self.assertIn("| Before | After |", draft)
+            original = git(root, "rev-parse", "HEAD")
+            result = deliver(root, from_artifacts=True, no_commit=True)
+            actual = (folder / "pr-description.md").read_text()
+            self.assertEqual(original, git(root, "rev-parse", "HEAD"))
+            self.assertEqual("", git(root, "diff", "--cached", "--name-only"))
+        self.assertFalse(result["committed"])
+        self.assertEqual("artifacts", result["body_source"])
+        for text in ("Addresses D-1", "<!-- describe changes -->", "Shows an empty-state message.",
+                     "Open the screen with an empty account.", "The local gate passed.",
+                     "- [ ] Verify with the product team", "_No screenshots: not a UI change._"):
+            self.assertIn(text, actual)
+
+    def test_artifact_description_keeps_a_wrapped_objective_whole(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "implementation-notes.md").write_text("# Decisions\n- Keep the existing adapter.\n")
+            (folder / "plan.md").write_text("# Objective\n\nKeeps rows ordered by\nmost recent edit.\n\n# Verification\n")
+            body, reason = artifact_description(folder, {}, {}, {"status": "passed"}, None)
+        self.assertFalse(reason)
+        self.assertIn("Keeps rows ordered by most recent edit.", body)
+
+    def test_unmapped_template_returns_to_the_agent_without_writing_or_pushing(self) -> None:
+        with AndroidProject() as root:
+            finished_run(root, body="", pr_format="## Summary\n\n## Rollback strategy\n<!-- required -->\n")
+            folder = run_dir(root)
+            (folder / "implementation-notes.md").write_text("## Summary\nAdds an empty-state message.\n")
+            original = git(root, "rev-parse", "HEAD")
+            result = deliver(root, from_artifacts=True)
+            self.assertEqual(original, git(root, "rev-parse", "HEAD"))
+            self.assertEqual("", (folder / "pr-description.md").read_text())
+            self.assertFalse((folder / "delivery.json").exists())
+        self.assertEqual("needs_agent", result["status"])
+        self.assertIn("Rollback strategy", result["reason"])
+
+    def test_artifact_delivery_reuses_the_pushed_commit_after_pr_creation_fails(self) -> None:
+        with AndroidProject() as root:
+            finished_run(root, body="")
+            folder = run_dir(root)
+            (folder / "implementation-notes.md").write_text("## Summary\nAdds an empty-state message.\n")
+            with mock.patch("android_workflow.delivery.open_pull_request",
+                            side_effect=[ValueError("host temporarily unavailable"), {"status": "updated"}]) as pr:
+                with self.assertRaisesRegex(ValueError, "temporarily unavailable"):
+                    deliver(root, from_artifacts=True)
+                published = git(root, "rev-parse", "@{upstream}")
+                result = deliver(root, from_artifacts=True)
+            self.assertEqual(published, result["sha"])
+            self.assertFalse(result["committed"])
+            self.assertEqual("existing", result["body_source"])
+            self.assertEqual(2, pr.call_count)
+
+    def test_artifact_delivery_waits_for_pr_approval(self) -> None:
+        with AndroidProject() as root:
+            finished_run(root)
+            original = git(root, "rev-parse", "HEAD")
+            with mock.patch("android_workflow.autonomy.get", return_value="ask"):
+                with self.assertRaisesRegex(ValueError, "awaits approval"):
+                    deliver(root, from_artifacts=True)
+            self.assertEqual(original, git(root, "rev-parse", "HEAD"))
+
     def test_commits_pushes_and_never_ships_workflow_files(self) -> None:
         with AndroidProject() as root:
             finished_run(root, extra=True)

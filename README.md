@@ -312,6 +312,11 @@ uses it at once; nothing else to do.
 More: the full workflow rules are in [`skills/android-workflow/SKILL.md`](skills/android-workflow/SKILL.md)
 and the CLI reference in [`tools/android-workflow/README.md`](tools/android-workflow/README.md).
 
+The development driver can deliver directly from implementation notes, the review and the verification
+results. When the PR format requires interpretation, the Delivery agent writes the description.
+After opening the PR, the driver uses the same watch loop to triage comments and CI, send code
+changes through the Implementer and gate, and update the PR. It keeps watching when the merge is manual.
+
 ## Reviewing someone else's PR
 
 ```text

@@ -92,6 +92,8 @@ class Cli:
             item = self.pr_waits.pop(0) if self.pr_waits else {"action": "closed"}
             return 0, item() if callable(item) else item
         key = " ".join(args[:2]) if args[0] == "pr" else args[0]
+        if key == "deliver" and "--from-artifacts" in args:
+            return 0, self.others.get("artifact delivery", {"status": "needs_agent"})
         if "--continue" in args:
             key += " --continue"
         value = self.others.get(key, {})
@@ -553,6 +555,15 @@ class DriverTest(unittest.TestCase):
         self.assertEqual(returned[0][returned[0].index("--returned") + 1], "Reviewer")
         self.assertEqual(agents.launched, [])
 
+    def test_a_restarted_driver_resumes_delivery_that_never_started_an_agent(self) -> None:
+        cli = Cli([{"next": "wait", "agent": "aw-delivery", "if_returned": "CLI next --returned Delivery"},
+                   {"next": "done"}],
+                  others={"artifact delivery": {"sha": "beef", "body_source": "existing"}})
+        agents = Agents()
+        self.assertEqual(self.drive(cli, agents)["status"], "done")
+        self.assertIn("--from-artifacts", cli.named("deliver")[0])
+        self.assertEqual([], agents.launched)
+
     def test_a_restarted_driver_resumes_an_agent_that_had_not_finished(self) -> None:
         folder = self.run_dir / driver.FOLDER
         folder.mkdir(parents=True, exist_ok=True)
@@ -573,29 +584,35 @@ class DriverTest(unittest.TestCase):
             "ask_user": [{"items": ["c9"], "question": "Drop the legacy screen too?", "recommendation": "no"}]}),
             encoding="utf-8")
         cli = Cli([
+            {"next": "spawn", "agent": "aw-delivery", "stage": "Delivery"},
             {"next": "watch", "command": "CLI pr wait --target TARGET"},
             {"next": "spawn", "agent": "aw-implementer", "stage": "Implementer", "mode": "fix", "ids": ["PR-1"],
              "resume": True, "logged": True},
             {"next": "wait", "agent": "aw-implementer"},
             {"next": "finish", "command": "CLI finish --target TARGET"},
             {"next": "watch", "command": "CLI pr wait --target TARGET"},
-        ], pr_waits=[{"action": "respond", "items": [{"id": "c8"}, {"id": "c9"}], "ci": []},
+        ], pr_waits=[{"action": "merge", "auto_merge": False},
+                     {"action": "respond", "items": [{"id": "c8"}, {"id": "c9"}], "ci": []},
                      lambda: driver.answer(self.target, "no, keep it") and {"action": "wait"},
                      {"action": "wait"}, {"action": "merged"}],
             others={"pr feedback": [{"status": "ok", "changes": 1, "ask_user": 1}, {"status": "ok", "changes": 0}],
+                    "artifact delivery": {"sha": "beef", "body_source": "artifacts"},
                     "deliver": {"sha": "f00d", "status": "pushed"}})
         states = iter([{"finished_fingerprint": "old"}, {"finished_fingerprint": "new"}])
         with mock.patch("android_workflow.cli.load_state", side_effect=lambda target: next(states, {})):
             agents = Agents({"aw-pr-watcher": ["triaged: 1 change, 1 question", "replied", "replied"]})
             outcome = self.drive(cli, agents)
         self.assertEqual(outcome["status"], "merged")
-        deliver = cli.named("deliver")[0]
+        first, deliver = cli.named("deliver")
+        self.assertIn("--from-artifacts", first)
+        self.assertNotIn("aw-delivery", agents.names())
+        self.assertIn("aw-implementer", agents.names())
         self.assertIn("--keep-body", deliver)
         self.assertIn("rename the flag", deliver[deliver.index("--subject") + 1])
         watcher_calls = [call for call in cli.named("log") if "PR Watcher" in call]
         self.assertTrue(watcher_calls)
         waits = cli.named("pr", "wait")
-        self.assertIn("--stay", waits[1], "the watch goes on while the developer's answer is pending")
+        self.assertIn("--stay", waits[2], "the watch goes on while the developer's answer is pending")
         decided = [item for item in agents.launched if "The developer decided on ['c9']: no, keep it" in item["prompt"]]
         self.assertEqual(len(decided), 1, "the answer goes back to the watcher, which replies on the thread")
 
@@ -673,9 +690,12 @@ class DriverTest(unittest.TestCase):
         self.assertNotIn("agent", (load_state(self.target) or {}).get("render") or {})
         self.assertEqual(agents.names().count("aw-media"), 1)
 
-    def test_auto_merge_off_ends_with_the_pr_ready(self) -> None:
-        cli = Cli([{"next": "watch"}], pr_waits=[{"action": "merge", "auto_merge": False}])
-        self.assertEqual(self.drive(cli, Agents())["status"], "ready")
+    def test_auto_merge_off_keeps_watching_until_a_manual_merge(self) -> None:
+        ready = {"action": "merge", "auto_merge": False}
+        cli = Cli([{"next": "watch"}], pr_waits=[ready, ready, {"action": "merged"}])
+        self.assertEqual(self.drive(cli, Agents())["status"], "merged")
+        self.assertEqual(3, len(cli.named("pr", "wait")))
+        self.assertEqual(1, len([notice for notice in self.notices if "manual merge" in notice]))
         self.assertFalse(cli.named("pr", "merge"))
 
 

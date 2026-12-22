@@ -1,6 +1,6 @@
 """Commit, push and open the PR without an agent in the git loop.
 
-An agent writes `pr-description.md`; everything mechanical happens here, in one process with real
+`pr-description.md` comes from the run artifacts or the Delivery agent. Git and PR operations run here with real
 timeouts: stage the change (never workflow files, secrets or build output), commit, push, and open
 the PR/MR on the remote's host. It never force-pushes, never skips git hooks, and never works on
 the base branch.
@@ -480,6 +480,129 @@ OPTIONAL_LINE = re.compile(r"(?is)^\s*if\b.*\bdelete (it |this )?otherwise\b")
 HEADING = re.compile(r"^(#{1,6})\s+(.*)$")
 
 
+SUMMARY_HEADINGS = {"summary", "description", "what changed", "what changed and why",
+                    "what has changed in this pr and why", "changes"}
+TEST_HEADINGS = {"how to test", "test plan", "testing", "verification", "validation", "tests"}
+TRADEOFF_HEADINGS = {"trade offs", "tradeoffs", "what are trade offs or considered alternatives"}
+TICKET_SLOT = re.compile(r"(?im)^(addresses(?:[ \t]+|:[ \t]*))(?:\[TICKET\]|\[\]\(\)|\[\])[ \t]*$")
+HTML_COMMENT = re.compile(r"<!--.*?-->", re.S)
+
+
+def artifact_description(agent_dir: Path, spec: dict[str, Any], state: dict[str, Any], gate: dict[str, Any],
+                         pr_format: str | None) -> tuple[str, str]:
+    """Return a body and an empty reason, or the context that the Delivery agent must fill in."""
+    from android_workflow.cli import device_report_status, is_stub_pr_body, markdown_section_value, read_json, text_if_exists
+
+    if "analytics" in (spec.get("surfaces") or []) or (spec.get("perf") or {}).get("level", 0):
+        return "", "the PR needs an event recipe or a performance explanation"
+    notes = text_if_exists(agent_dir / "implementation-notes.md")
+    plan = text_if_exists(agent_dir / "plan.md")
+
+    def blocks(document: str, *headings: str, limit: int = 2) -> list[str]:
+        for heading in headings:
+            section = HTML_COMMENT.sub("", markdown_section_value(document, heading))
+            paragraphs: list[list[str]] = [[]]
+            fenced = False
+            for raw in section.splitlines():
+                line = raw.strip()
+                if line.startswith(("```", "~~~")):
+                    fenced = not fenced
+                    continue
+                if fenced:
+                    continue
+                item = re.match(r"(?:[-*]|\d+[.)])\s+", line)
+                separator = not line or line.startswith(("#", "|"))
+                if (separator or item) and paragraphs[-1]:
+                    paragraphs.append([])
+                if not separator:
+                    paragraphs[-1].append(line[item.end():] if item else line)
+            content = [" ".join(paragraph) for paragraph in paragraphs if paragraph]
+            if content:
+                return content[:limit]
+        return []
+
+    summary = blocks(notes, "What changed", "Summary")
+    if not summary and notes.strip() and "Host has not implemented yet." not in notes and not state.get("draft"):
+        summary = blocks(plan, "Objective", limit=1)
+    if not summary:
+        return "", "the run artifacts do not describe the implemented change"
+
+    review_path = agent_dir / "review.json"
+    try:
+        review = read_json(review_path) if review_path.is_file() else {}
+    except ValueError:
+        return "", "the review artifact needs interpretation"
+    concern = next(("Review concern: " + " ".join(item["problem"].split()) for item in review.get("concerns") or []
+                    if isinstance(item, dict) and isinstance(item.get("problem"), str) and item["problem"].strip()), "")
+    tradeoffs = blocks(notes, "Trade-offs", "Tradeoffs", limit=1)
+    tradeoff_text = "\n".join(tradeoffs + ([concern] if concern else []))
+    checks = ["The local gate passed." if gate.get("status") == "passed" else "The local gate has no passing result."]
+    device = text_if_exists(agent_dir / "device-report.md")
+    recorded_device = (state.get("stages") or {}).get("T7") or {}
+    device_status = device_report_status(device)
+    if recorded_device.get("status") == "completed" and device_status:
+        checks.append(f"Device verification: {device_status.upper()}.")
+        if device_status == "partial":
+            gaps = blocks(device, "Not verified")
+            if gaps:
+                checks.append("Not verified on a device: " + "; ".join(gaps))
+    elif recorded_device.get("status") == "skipped" and recorded_device.get("reason") not in (None, "not_required"):
+        checks.append(f"Device not verified: {recorded_device['reason']}")
+    recipe = blocks(plan, "Verification", limit=3)
+    recipe_text = "\n\nVerification steps:\n" + "\n".join(f"- {step}" for step in recipe) if recipe else ""
+    ticket = str((spec.get("ticket") or {}).get("id") or "")
+    if not pr_format:
+        return "\n\n".join(filter(None, (" ".join(summary), " ".join(checks), tradeoff_text))), ""
+
+    body_lines = pr_format.splitlines(keepends=True)
+    # Keep the original PR format's lines, including HTML comments and screenshot placeholders. Headings in
+    # comments are examples, so mask them before looking for sections without changing line positions.
+    masked = HTML_COMMENT.sub(lambda match: re.sub(r"[^\r\n]", " ", match[0]), pr_format).splitlines(keepends=True)
+    headings = [(index, heading[2]) for index, line in enumerate(masked) if (heading := HEADING.match(line))]
+    optional = {_norm(item["text"]) for item in optional_blocks(pr_format) if item["kind"] == "section"}
+    chunks = body_lines[:headings[0][0]] if headings else body_lines[:]
+    filled_summary = filled_checks = filled_tradeoffs = False
+    summary_boundary = 0
+    for n, (start, title) in enumerate(headings):
+        end = headings[n + 1][0] if n + 1 < len(headings) else len(body_lines)
+        chunk = "".join(body_lines[start + 1:end])
+        name = " ".join(re.findall(r"\w+", _norm(title)))
+        empty = not HTML_COMMENT.sub("", chunk).strip()
+        addition = ""
+        if name in SUMMARY_HEADINGS and empty:
+            addition = "\n".join(f"- {line}" for line in summary)
+            filled_summary = True
+        elif name in TEST_HEADINGS and empty:
+            addition = " ".join(checks) + recipe_text
+            filled_checks = True
+        elif name in TRADEOFF_HEADINGS and empty:
+            addition = tradeoff_text
+            filled_tradeoffs = True
+        elif name in {"out of scope", "follow up", "follow ups"} and empty:
+            addition = "\n".join(f"- {item}" for item in out_of_scope(plan))
+        elif name in {"traceability", "ticket", "related issue"} and re.fullmatch(r"[a-zA-Z0-9_-]+", ticket):
+            chunk, replaced = TICKET_SLOT.subn(lambda match: f"{match[1]}{ticket}", chunk)
+            if not replaced and empty:
+                addition = f"Addresses {ticket}"
+        elif empty and _norm(title) not in optional and not name.startswith(("screenshots", "checklist", "pre merge")):
+            return "", f"the PR section '{title}' needs an authored answer"
+        chunks.extend((body_lines[start], chunk))
+        if addition:
+            chunks.append("\n" + addition + "\n\n")
+        if name in SUMMARY_HEADINGS and empty:
+            summary_boundary = len(chunks)
+    if not filled_summary:
+        return "", "the PR format has no empty summary section the CLI can fill"
+    # Put fallback information next to the summary so it stays out of unrelated sections.
+    extra = [" ".join(checks)] if not filled_checks else []
+    if concern and not filled_tradeoffs:
+        extra.append(concern)
+    if extra:
+        chunks.insert(summary_boundary, "\n".join(extra) + "\n\n")
+    body = "".join(chunks)
+    return ("", "the PR format is still a placeholder") if is_stub_pr_body(body, spec, pr_format) else (body, "")
+
+
 def _norm(text: str) -> str:
     return re.sub(r"\s+", " ", COMMENT.sub("", text)).strip().lower()
 
@@ -664,6 +787,7 @@ def deliver(
     no_push: bool = False,
     no_pr: bool = False,
     keep_body: bool = False,
+    from_artifacts: bool = False,
 ) -> dict[str, Any]:
     from android_workflow.cli import (
         attribution,
@@ -684,6 +808,11 @@ def deliver(
     gate = read_json(agent_dir / "gate-report.json") if (agent_dir / "gate-report.json").is_file() else {}
     if state.get("status") != "completed":
         raise ValueError("run `finish` first (or `finish --draft` when the run stopped after the code was written)")
+    if from_artifacts and not (no_commit or no_push or no_pr):
+        from android_workflow import autonomy
+
+        if autonomy.get(target, "open_pr") == "ask" and not (state.get("approved") or {}).get("deliver"):
+            raise ValueError("opening the PR awaits approval from `approve deliver`")
     finished = state.get("finished_fingerprint")
     if finished and finished != source_fingerprint(target):
         raise ValueError("source changed after `finish`; re-run the gate, review and `finish`")
@@ -692,9 +821,17 @@ def deliver(
     template_path = spec.get("pr_template")
     template_text = (target / template_path).read_text(encoding="utf-8") \
         if template_path and (target / template_path).is_file() else None
+    body_source = "existing"
+    if from_artifacts and not (no_commit or no_push or no_pr) and remote_host(target)[0] == "gitlab":
+        return {"status": "needs_agent", "reason": "automatic delivery is available for GitHub PRs"}
     if is_stub_pr_body(text, spec, template_text):
-        raise ValueError("pr-description.md is missing, still the stub or the PR template left unfilled; "
-                         "Read it, then Write the PR body")
+        if not from_artifacts:
+            raise ValueError("pr-description.md is missing, still the stub or the PR format left unfilled; "
+                             "Read it, then Write the PR body")
+        text, reason = artifact_description(agent_dir, spec, state, gate, template_text)
+        if reason:
+            return {"status": "needs_agent", "reason": reason}
+        body_source = "artifacts"
 
     ticket = spec.get("ticket") or {}
     subject = strip_agent_attribution(subject or f"{ticket.get('id')}: {ticket.get('title')}").strip()
@@ -716,6 +853,8 @@ def deliver(
         raise ValueError(f"a git operation is in progress ({operation}); finish or abort it first")
 
     result: dict[str, Any] = {"branch": branch, "base": base_name, "subject": subject}
+    if from_artifacts:
+        result["body_source"] = body_source
     warnings: list[str] = []
     if not no_push and not no_pr:
         ended = ended_pull_request(target, agent_dir, branch)
@@ -730,7 +869,7 @@ def deliver(
     host, remote = remote_host(target)
     # Captures go up with `gh --attach` only when this delivery opens or edits the PR body on GitHub.
     # `--keep-body` keeps the prose, yet a capture that is new or changed since its upload still goes up.
-    upload = (not no_push and not no_pr and host == "github" and shutil.which("gh") is not None
+    upload = (not no_commit and not no_push and not no_pr and host == "github" and shutil.which("gh") is not None
               and upload_media_enabled(target) and gh_can_attach())
     text, media = pr_media.apply(agent_dir, strip_agent_attribution(text), spec, upload=upload)
     from android_workflow import perf
