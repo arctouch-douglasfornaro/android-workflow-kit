@@ -1066,7 +1066,7 @@ class ExplicitAvdTests(unittest.TestCase):
 
         pool = [{"avd": name, "serial": f"emulator-{index}", "command": ["emulator", "-read-only"]}
                 for index, name in enumerate(running)]
-        with mock.patch.object(emulator, "list_avds", return_value=["Pixel_Tablet", "MF2380_api29"]), \
+        with mock.patch.object(emulator, "list_avds", return_value=["Pixel_Tablet", "Pixel_6_api29"]), \
                 mock.patch.object(emulator, "_read_pool", return_value=pool), \
                 mock.patch.object(emulator, "devices", return_value=[]), \
                 mock.patch.object(emulator, "_running_avds", return_value=set()), \
@@ -1086,9 +1086,9 @@ class ExplicitAvdTests(unittest.TestCase):
 
         from android_workflow import emulator
 
-        with mock.patch.object(emulator, "list_avds", return_value=["Pixel_Tablet", "MF2380_api29"]), \
+        with mock.patch.object(emulator, "list_avds", return_value=["Pixel_Tablet", "Pixel_6_api29"]), \
                 mock.patch.object(emulator, "_read_pool", return_value=[
-                    {"avd": "MF2380_api29", "serial": "emulator-5556", "command": ["emulator"]}]), \
+                    {"avd": "Pixel_6_api29", "serial": "emulator-5556", "command": ["emulator"]}]), \
                 mock.patch.object(emulator, "devices", return_value=[{"serial": "emulator-5554", "state": "device"},
                                                                      {"serial": "emulator-5556", "state": "device"}]), \
                 mock.patch.object(emulator, "_running_avds",
@@ -1097,7 +1097,7 @@ class ExplicitAvdTests(unittest.TestCase):
                 mock.patch.object(emulator, "_overrides", return_value={}), \
                 mock.patch.object(emulator, "_booted", return_value=True):
             named = emulator._pick_avd(Path("/app"), "adb", "emulator", "Pixel_Tablet")  # opened by the developer
-            pooled = emulator._pick_avd(Path("/app"), "adb", "emulator", "MF2380_api29")  # a pool one from before
+            pooled = emulator._pick_avd(Path("/app"), "adb", "emulator", "Pixel_6_api29")  # a pool one from before
             either = emulator._pick_avd(Path("/app"), "adb", "emulator", None)
         for chosen, _, warnings in (named, pooled, either):
             self.assertIsNone(chosen)
