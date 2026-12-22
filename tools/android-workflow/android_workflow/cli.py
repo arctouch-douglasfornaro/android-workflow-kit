@@ -1116,7 +1116,12 @@ SURFACE_KEYWORDS: tuple[tuple[str, frozenset[str]], ...] = (
         "audio", "sound", "tts", "speech", "autoplay", "speaker", "voice",
         "áudio", "som", "voz", "fala",
     })),
-    ("analytics", frozenset({"analytics", "event", "events", "tracking", "evento", "eventos", "amplitude"})),
+    # A vendor is listed only when its name is no ordinary word ("segment", "heap", "adjust") and says
+    # analytics by itself (Firebase is also push, crashes and login).
+    ("analytics", frozenset({
+        "analytics", "event", "events", "tracking", "evento", "eventos",
+        "amplitude", "mixpanel", "posthog", "appsflyer", "mparticle", "rudderstack", "clevertap", "countly", "matomo",
+    })),
     ("room_migration", frozenset({"room", "migration", "database", "migração", "migracao"})),
 )
 
@@ -1361,8 +1366,8 @@ def locate_change_set(target: Path, spec: dict[str, Any], repo_map: dict[str, An
     )
     ignored = {
         "para", "com", "uma", "que", "the", "and", "android", "quando", "deve", "from",
-        "correct", "small", "smarter", "plus", "with", "this", "that", "into", "your",
-        "have", "for", "not", "are", "was", "been", "will", "can", "should", "when",
+        "with", "this", "that", "into", "your", "have",
+        "for", "not", "are", "was", "been", "will", "can", "should", "when",
         "user", "users", "show", "add", "fix", "update", "new", "make", "after", "before",
         "must", "only", "also", "all", "any", "some", "screen", "app", "feature", "bug",
         # Portuguese function words, for tickets written in Portuguese.
