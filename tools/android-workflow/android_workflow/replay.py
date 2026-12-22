@@ -135,7 +135,7 @@ UNSTABLE_FLAKES = 2  # an unchanged flow flaky in this many replays is no longer
 FLOW_HEALTH_FILE = "flow-health.json"  # RUN/: per flow digest, across sources: how often flaky, and whether it ever passed
 # On the new build, a flow that fails for one of these is rerun once from a clean app and driver: Maestro or
 # adb, not the app. A `step` or `events` failure is rerun only when the unchanged flow passed before (it may
-# be flaky); a flow that never passed fails the same way again (measured: 29 of 30 such retries), so the
+# be flaky); a flow that never passed almost always fails the same way again, so the
 # Device agent gets its failure at once. A flaky one still shows up across replays (`flaky` below).
 RETRY_CAUSES = frozenset({"device", "timeout", "app_crash"})
 DEVICE_ERRORS_IN_A_ROW = 2  # this many flows in a row failing on device errors stop the replay

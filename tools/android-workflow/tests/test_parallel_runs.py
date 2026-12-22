@@ -647,107 +647,107 @@ class MediaRoundTests(test_decide.RunTests):
         self.assertEqual(manifest["history"][0]["items"][0]["name"], "old")
 
 
-TEMPLATE = """### Traceability
-Addresses []
+TEMPLATE = """### Ticket
+Closes []
 
-### Pre-merge checklist
-- [ ] Link the related Jira issue in the `Traceability` section
-- [ ] Check if recomposition count is reasonable <!-- Delete if not a UI related task -->
-- [ ] Strings have translator context <!-- Delete if no strings were added or changed -->
+### Checklist
+- [ ] Link the Jira issue in the `Ticket` section
+- [ ] Check that scrolling is smooth <!-- Delete if not a UI change -->
+- [ ] Texts are in strings.xml <!-- Delete if no strings changed -->
 
-- [ ] Add Test Plan to Jira issue
+- [ ] Add the test steps to the issue
 """
 
 
 class ChecklistTests(unittest.TestCase):
     def test_boxes_go_back_to_the_template_and_the_ticket_link_is_ticked(self) -> None:
-        body = TEMPLATE.replace("Addresses []", "Addresses [APP-1]").replace("- [ ] Check", "- [x] Check") \
-            .replace("- [ ] Add Test", "- [x] Add Test")
+        body = TEMPLATE.replace("Closes []", "Closes [APP-1]").replace("- [ ] Check", "- [x] Check") \
+            .replace("- [ ] Add the test", "- [x] Add the test")
         out, notes = normalize_checklist(body, TEMPLATE, "APP-1", True, ["app/src/main/res/values/strings.xml"])
-        self.assertIn("- [x] Link the related Jira issue", out)
-        self.assertIn("- [ ] Check if recomposition", out)
-        self.assertIn("- [ ] Add Test Plan", out)
-        self.assertIn("- [ ] Strings have", out)
-        self.assertIn("unticked: add test plan to jira issue", notes)
+        self.assertIn("- [x] Link the Jira issue", out)
+        self.assertIn("- [ ] Check that scrolling", out)
+        self.assertIn("- [ ] Add the test steps", out)
+        self.assertIn("- [ ] Texts are", out)
+        self.assertIn("unticked: add the test steps to the issue", notes)
 
     def test_conditional_items_that_do_not_apply_are_removed(self) -> None:
-        body = TEMPLATE.replace("Addresses []", "Addresses [APP-1]") \
-            .replace(" <!-- Delete if not a UI related task -->", "")  # the author dropped the comment
+        body = TEMPLATE.replace("Closes []", "Closes [APP-1]") \
+            .replace(" <!-- Delete if not a UI change -->", "")  # the author dropped the comment
         out, _ = normalize_checklist(body, TEMPLATE, "APP-1", False, ["app/src/main/java/A.kt"])
-        self.assertNotIn("Strings have", out)
-        self.assertNotIn("recomposition", out)
+        self.assertNotIn("Texts are", out)
+        self.assertNotIn("scrolling", out)
 
     def test_no_ticket_in_the_body_leaves_the_link_box_alone(self) -> None:
         out, _ = normalize_checklist(TEMPLATE, TEMPLATE, "APP-1", True, [])
-        self.assertIn("- [ ] Link the related Jira issue", out)
+        self.assertIn("- [ ] Link the Jira issue", out)
 
     def test_items_the_reviewer_proved_are_ticked_and_the_rest_wait_for_a_human(self) -> None:
-        body = TEMPLATE.replace("Addresses []", "Addresses [APP-1]")
+        body = TEMPLATE.replace("Closes []", "Closes [APP-1]")
         evidence = {"items": [
-            {"item": "Strings have translator context", "verdict": "done", "evidence": "strings.xml:4 has its context"},
-            {"item": "Check if recomposition count is reasonable", "verdict": "performance"},
-            {"item": "Add Test Plan to Jira issue", "verdict": "human"},
+            {"item": "Texts are in strings.xml", "verdict": "done", "evidence": "strings.xml:4 has the new text"},
+            {"item": "Check that scrolling is smooth", "verdict": "performance"},
+            {"item": "Add the test steps to the issue", "verdict": "human"},
         ], "perf_ok": True}
         out, notes = normalize_checklist(body, TEMPLATE, "APP-1", True, ["app/src/main/res/values/strings.xml"], evidence)
-        self.assertIn("- [x] Strings have translator context", out)
-        self.assertIn("- [x] Check if recomposition", out)
-        self.assertIn("- [ ] Add Test Plan", out)
-        self.assertTrue(any(note.startswith("ticked: strings have") and "strings.xml:4" in note for note in notes))
+        self.assertIn("- [x] Texts are in strings.xml", out)
+        self.assertIn("- [x] Check that scrolling", out)
+        self.assertIn("- [ ] Add the test steps", out)
+        self.assertTrue(any(note.startswith("ticked: texts are") and "strings.xml:4" in note for note in notes))
 
     def test_a_claim_without_its_proof_stays_unticked(self) -> None:
-        body = TEMPLATE.replace("Addresses []", "Addresses [APP-1]")
+        body = TEMPLATE.replace("Closes []", "Closes [APP-1]")
         evidence = {"items": [
-            {"item": "Strings have translator context", "verdict": "done", "evidence": ""},
-            {"item": "Check if recomposition count is reasonable", "verdict": "performance"},
+            {"item": "Texts are in strings.xml", "verdict": "done", "evidence": ""},
+            {"item": "Check that scrolling is smooth", "verdict": "performance"},
         ], "perf_ok": False}
         out, _ = normalize_checklist(body, TEMPLATE, "APP-1", True, ["app/src/main/res/values/strings.xml"], evidence)
-        self.assertIn("- [ ] Strings have", out)
-        self.assertIn("- [ ] Check if recomposition", out)
+        self.assertIn("- [ ] Texts are", out)
+        self.assertIn("- [ ] Check that scrolling", out)
 
     def test_a_linked_item_matches_the_reviewer_row_by_its_label(self) -> None:
-        template = TEMPLATE.replace("translator context", "[translator context](docs/strings.md)")
-        body = template.replace("Addresses []", "Addresses [APP-1]")
-        evidence = {"items": [{"item": "Strings have translator context", "verdict": "done", "evidence": "strings.xml:4"}]}
+        template = TEMPLATE.replace("in strings.xml", "in [strings.xml](docs/strings.md)")
+        body = template.replace("Closes []", "Closes [APP-1]")
+        evidence = {"items": [{"item": "Texts are in strings.xml", "verdict": "done", "evidence": "strings.xml:4"}]}
         out, _ = normalize_checklist(body, template, "APP-1", True, ["app/src/main/res/values/strings.xml"], evidence)
-        self.assertIn("- [x] Strings have [translator context](docs/strings.md)", out)
+        self.assertIn("- [x] Texts are in [strings.xml](docs/strings.md)", out)
 
 
-OPTIONAL_TEMPLATE = """### Traceability
-Addresses []
-<!-- If an external QA team should test this, link their ticket. Delete otherwise. -->
+OPTIONAL_TEMPLATE = """### Ticket
+Closes []
+<!-- If another team tests this, link their ticket. Delete otherwise. -->
 QA ticket: []
 
-### Pre-merge checklist
-- [ ] Link the related issue in the `Traceability` section
+### Checklist
+- [ ] Link the related issue in the `Ticket` section
 
-#### For external QA
-> This is only needed if you want the QA team to test these changes.
+#### For manual testing
+> Only needed if someone tests this change by hand.
 
 - [ ] Create a ticket in the QA project, linked to the issue
-- [ ] Add a test plan to the ticket
+- [ ] Add the test steps to the ticket
 
-### What has changed in this PR and why?
+### Summary
 """
 
 
 class OptionalBlockTests(unittest.TestCase):
     def test_optional_blocks_leave_the_body_by_default(self) -> None:
-        body = OPTIONAL_TEMPLATE.replace("Addresses []", "Addresses [APP-1]") + "It adds a filter.\n"
+        body = OPTIONAL_TEMPLATE.replace("Closes []", "Closes [APP-1]") + "It adds a filter.\n"
         out, notes = normalize_checklist(body, OPTIONAL_TEMPLATE, "APP-1", True, [])
-        self.assertNotIn("For external QA", out)
+        self.assertNotIn("For manual testing", out)
         self.assertNotIn("Create a ticket in the QA project", out)
         self.assertNotIn("QA ticket: []", out)
         self.assertNotIn("Delete otherwise", out)
         self.assertIn("- [x] Link the related issue", out)
-        self.assertIn("### What has changed in this PR and why?\nIt adds a filter.", out)
-        self.assertIn("removed optional: for external qa", notes)
+        self.assertIn("### Summary\nIt adds a filter.", out)
+        self.assertIn("removed optional: for manual testing", notes)
 
     def test_the_reviewer_keeps_an_optional_block_the_ticket_asks_for(self) -> None:
-        body = OPTIONAL_TEMPLATE.replace("Addresses []", "Addresses [APP-1]")
-        evidence = {"optional": [{"block": "For external QA", "keep": True, "why": "the ticket asks for a QA pass"},
+        body = OPTIONAL_TEMPLATE.replace("Closes []", "Closes [APP-1]")
+        evidence = {"optional": [{"block": "For manual testing", "keep": True, "why": "the ticket asks for a manual test"},
                                  {"block": "QA ticket", "keep": True}]}
         out, _ = normalize_checklist(body, OPTIONAL_TEMPLATE, "APP-1", True, [], evidence)
-        self.assertIn("#### For external QA", out)
+        self.assertIn("#### For manual testing", out)
         self.assertIn("QA ticket: []", out)
         self.assertIn("- [ ] Create a ticket in the QA project, linked to the issue", out)  # not the ticket link
 
@@ -759,7 +759,7 @@ class OptionalBlockTests(unittest.TestCase):
     def test_a_section_with_an_optional_subsection_stays(self) -> None:
         blocks = optional_blocks(OPTIONAL_TEMPLATE)
         self.assertEqual([(block["kind"], block["text"]) for block in blocks],
-                         [("line", "QA ticket: []"), ("section", "For external QA")])
+                         [("line", "QA ticket: []"), ("section", "For manual testing")])
 
 
 PLAN = """# Plan

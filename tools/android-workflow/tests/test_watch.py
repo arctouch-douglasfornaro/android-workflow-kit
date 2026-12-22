@@ -495,7 +495,7 @@ class FeedbackCheckTests(unittest.TestCase):
         self.assertNotIn("['C2']: a repo rule", errors)
 
     def test_a_change_that_waits_on_a_decision_is_refused(self) -> None:
-        for what in ("Pin the 4 new fields (types depend on the web-alignment decision)",
+        for what in ("Pin the 4 new fields (types depend on the date-format decision)",
                      "Share one steps function once we decide the order", "Ints or strings?", "Rename it, TBD"):
             with self.subTest(what=what), AndroidProject() as root:
                 finished_run(root)

@@ -6,9 +6,9 @@ in layoutlib through the Android CLI's `preview render` when it is installed: a 
 `content` state as a generated @Preview added to the module's debug sources by an init script for that
 one invocation. Each frame carries its component tree (texts, test tags, roles, bounds). Robolectric
 draws what layoutlib cannot: `interaction` steps, `qualifiers`, a state that asks for `engine:
-robolectric`, and every state in a module where a generated @Preview does not build. Measured on one
-module of a real app, run back to back: the same three static states took 9-18 s in layoutlib against
-24-78 s in Robolectric, and the module's next debug compile 3-5 s. Layoutlib drew a bold span of a
+robolectric`, and every state in a module where a generated @Preview does not build. The same
+static states take a fraction of Robolectric's time in layoutlib, and the module's next debug compile
+takes a few seconds more. Layoutlib drew a bold span of a
 custom font as regular where Robolectric drew it bold, so typography is Robolectric's to prove; a
 @Preview that needs Hilt fails in layoutlib and is reported failed, never blank.
 

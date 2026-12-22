@@ -9,7 +9,7 @@ object Session {
 
     private val testAccounts = mapOf(
         "free@notes.test" to ("free-pass-1" to "free"),
-        "plus@notes.test" to ("plus-pass-1" to "plus"),
+        "pro@notes.test" to ("pro-pass-1" to "pro"),
     )
 
     fun tier(context: Context): String? =

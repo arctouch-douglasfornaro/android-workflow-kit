@@ -98,7 +98,7 @@ activities and the files that build a navigation graph. Run it with `--init` whe
    otherwise leave it out: the CLI ranks the SDK's AVDs itself, phones first.
    **Test accounts**, only when the app has a login screen:
    - The kinds, from code (subscription tiers, user roles, the checks that gate a screen on them), as
-     `device.accounts`: `{"types": {"free": "No subscription: sees the paywall and ads", "plus": "Paid
+     `device.accounts`: `{"types": {"free": "No subscription: sees the upgrade screen", "pro": "Paid
      subscriber"}, "default": "free", "required": true}`. Each kind gets the description the Planner
      picks from. `required` is true when the app opens on its login screen while logged out. Ask the
      developer one short question only when the code does not make the kinds clear; otherwise name them

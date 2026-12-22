@@ -251,10 +251,9 @@ Implementers of a team with each other (one owner per file).
   the install task first (an agent sits on the device stage waiting), then a fix round's gate and the
   base build (shared by every run on that commit and needed by each `before`), then a first gate and
   the compose reports. Ten minutes of waiting moves a build up one priority, so a first gate is never
-  starved. Logs of a busy day showed agents that looked like they were waiting for a device: none had
-  been refused a device, but Device builds had waited 11 to 21 min and gates up to 31 min for a slot.
-  So the slots stay at 2 (the CPU was already saturated) and the order changed, and `next` (`build_wait`
-  in a wait answer), the office desk and a T7 `waiting` row now say a run waits for a build slot;
+  starved. Agents that look like they are waiting for a device are often waiting for a build slot instead.
+  The slots stay at 2 (the CPU is already saturated) and the order changed, and `next` (`build_wait` in a
+  wait answer), the office desk and a T7 `waiting` row now say a run waits for a build slot;
 - a run whose AC only shows on a tablet asks for one (`update-spec --device-kind tablet`, review-spec
   `device_kind`, or the Device's `CLI emulator --wait-free --for tablet`): `claim` starts a tablet AVD,
   closes an idle phone of a full pool to make room, or waits for the run holding the tablet; with no
@@ -357,29 +356,29 @@ on the device.
 ## android-workflow: Performance tickets
 
 - **Levels (`perf_level.py`).** One mode measured everything or nothing: a performance skill picked meant
-  atrace, framestats, cold start, memory, medians and `perf stability`. A real performance ticket spent
-  hours on a release/Macrobenchmark build that never measured anything (a slow build, a login that did
-  not work in that build, emulators below the benchmark module's minSdk) and grew the PR
-  with measurement-only wiring, while the cheap checks (a recomposition-count test, `perf stability`)
-  found the cause. So the CLI now decides a level per ticket, at the point the spec and skills settle
-  (`skills.select`, run by `start`, `update-spec` and each Implementer `started`), from the ticket text,
-  the diff's changed lines, `plan.md` and the files touched: none (no `@Composable` change, no
-  performance signal: nothing new runs), 0 (`@Composable` code with nothing frame-sensitive: cheap
-  checks, wired later), 1 (the ticket names jank, scrolling, slowness or frames, or the diff or plan has
-  a lazy list or grid, a pager, scroll/fling/nestedScroll, `animate*`/Animatable/transitions or image
-  loading or decoding: today's full replay measurement and `perf stability`), 2 (the ticket asks for frame, startup or benchmark numbers or
-  names Macrobenchmark). Level 2 needs a preflight (login in the benchmark build, the device's API level)
-  that does not exist yet, so the effective level is capped at 1 and the reason says "no preflight
-  yet". A first version gave level 1 to every UI, navigation or interaction ticket: on the last 20 real
-  runs that was 16 measured runs instead of 4, up to 30 device minutes each, for tickets whose cause the
-  cheap checks find. Level 1 now needs a frame-sensitive signal, read from the diff's changed lines (a
-  whole screen file that holds a LazyColumn the change never touches does not count), and its budget is
-  10 minutes. Level 2 reads only the ticket's own words (title, description, reproduction): the Planner's
-  AC name frame p90 or janky frames on every performance ticket, and would otherwise make each one a
-  benchmark ticket; the Planner raises the level with a reason when the ticket really asks for numbers.
-  The level and its reason live in `ticket-spec.json` → `perf`; `flows._perf_ticket` is now
-  "level ≥ 1", so every gate that used it (the gfxinfo `.sh`, the replay's trace and repeated runs,
-  `perf stability`, the GPU device choice and the ask-before-creating-an-AVD question) follows the level.
+  atrace, framestats, cold start, memory, medians and `perf stability`. A release/Macrobenchmark build can
+  take hours and measure nothing (a slow build, a login that does not work in that build, emulators below
+  the benchmark module's minSdk) and grow the PR with measurement-only wiring, while the cheap checks (a
+  recomposition-count test, `perf stability`) find the cause. So the CLI now decides a level per ticket,
+  at the point the spec and skills settle (`skills.select`, run by `start`, `update-spec` and each
+  Implementer `started`), from the ticket text, the diff's changed lines, `plan.md` and the files touched:
+  none (no `@Composable` change, no performance signal: nothing new runs), 0 (`@Composable` code with
+  nothing frame-sensitive: cheap checks, wired later), 1 (the ticket names jank, scrolling, slowness or
+  frames, or the diff or plan has a lazy list or grid, a pager, scroll/fling/nestedScroll,
+  `animate*`/Animatable/transitions or image loading or decoding: today's full replay measurement and
+  `perf stability`), 2 (the ticket asks for frame, startup or benchmark numbers or names Macrobenchmark).
+  Level 2 needs a preflight (login in the benchmark build, the device's API level) that does not exist
+  yet, so the effective level is capped at 1 and the reason says "no preflight yet". Giving level 1 to
+  every UI, navigation or interaction ticket would measure most runs, at a high cost in device time, for
+  tickets whose cause the cheap checks find. So level 1 needs a frame-sensitive signal, read from the
+  diff's changed lines (a whole screen file that holds a LazyColumn the change never touches does not
+  count), and its budget is 10 minutes. Level 2 reads only the ticket's own words (title, description,
+  reproduction): the Planner's AC name frame p90 or janky frames on every performance ticket, and would
+  otherwise make each one a benchmark ticket; the Planner raises the level with a reason when the ticket
+  really asks for numbers. The level and its reason live in `ticket-spec.json` → `perf`;
+  `flows._perf_ticket` is now "level ≥ 1", so every gate that used it (the gfxinfo `.sh`, the replay's
+  trace and repeated runs, `perf stability`, the GPU device choice and the ask-before-creating-an-AVD
+  question) follows the level.
 - **Override and budget.** The Planner sets the level with `update-spec --perf-level N --perf-reason`
   (a reason is required; refreshes keep it, the way `skills --add/--drop` stay). Each level has a
   budget of device minutes (`perf.budget_minutes`, default 10/10/60): the replay adds what its repeated
@@ -422,27 +421,27 @@ on the device.
   missing for an in-app Activity on API 29, so the time to open a screen is taken on the app's main thread:
   `activityStart` to the end of the first `Choreographer#doFrame` after `activityResume` (create to first
   frame; the tap and the system's part are left out). The first screen of a run is the flow's own
-  `launchApp`, warm or cold as Maestro left the process (74 vs 610 ms seen on the same app), so it never
+  `launchApp`, warm or cold as Maestro left the process, which changes the time several-fold, so it never
   counts. A Compose destination inside one Activity has no such mark: not measured.
 - **Report and verdict.** `perf report` turns `perf_vs_before` into `RUN/perf-report.md` and the PR's
   `### Performance` section (`deliver`). A metric regresses only when its median is worse by both a
-  percent and an absolute amount (`device.perf_thresholds`) **and** the change's best run is worse than the
-  base's worst: on a scratch run, janky frames went 18.4 → 38.5% in the medians with ranges 5–42% and
-  34–42%, which is noise. Frame metrics of a flow that drew fewer than 20 frames are never a regression
-  (a deep link that draws one screen: 6 frames gave p99 193 ms). A regression makes `recorded_verdict` return `partial` for a device PASS, so the
-  developer decides (the developer's rule: performance reports, never blocks). The Device copies the table
-  under Evidence and lists the regressions under Anomalies; the Reviewer gets a performance checklist on a
+  percent and an absolute amount (`device.perf_thresholds`) **and** the change's best run is worse than
+  the base's worst: a median can double while the two ranges overlap, which is noise. Frame metrics of a
+  flow that drew fewer than 20 frames are never a regression (a deep link that draws one screen has too
+  few frames for a p99). A regression makes `recorded_verdict` return `partial` for a device PASS, so the
+  developer decides (the kit's rule: performance reports, never blocks). The Device copies the table under
+  Evidence and lists the regressions under Anomalies; the Reviewer gets a performance checklist on a
   performance ticket; the Planner writes performance AC as an interaction plus what must not get worse.
-- **Level 0: the cheap checks on every Compose change.** Many PR templates ask the author to check that
-  the recomposition count is reasonable. At level 0 (`@Composable` touched, nothing frame-sensitive) the
-  Reviewer's `perf stability` runs and the replay traces each flow's evidence run on the base and on the
-  change: no extra runs, no medians, no frames, no GPU device. The cost is the stability compile (the
-  base checkout and its build cache are shared) and the lost batching of the replay (each traced flow
-  runs alone, ~15 s of driver start per flow). One run per build is noisy, so a rise past
-  `device.perf_thresholds` is a warning in the PR table and never a PARTIAL. `perf report` answers `ok`
-  only when base and change were compared with nothing past the limits and no composable or class less
-  stable: that is what ticks a checklist row about recompositions; stability alone, or no valid base,
-  answers `partial` and leaves the row for the developer.
+- **Level 0: the cheap checks on every Compose change.** A PR template may ask the author to check
+  recompositions. At level 0 (`@Composable` touched, nothing frame-sensitive) the Reviewer's
+  `perf stability` runs and the replay traces each flow's evidence run on the base and on the change: no
+  extra runs, no medians, no frames, no GPU device. The cost is the stability compile (the base checkout
+  and its build cache are shared) and the lost batching of the replay (each traced flow runs alone, ~15 s
+  of driver start per flow). One run per build is noisy, so a rise past `device.perf_thresholds` is a
+  warning in the PR table and never a PARTIAL. `perf report` answers `ok` only when base and change were
+  compared with nothing past the limits and no composable or class less stable: that is what ticks a
+  checklist row about recompositions; stability alone, or no valid base, answers `partial` and leaves the
+  row for the developer.
 - **Valid base.** A base flow that did not pass stopped early, so its numbers measure another path; a base
   measured on another serial than the new build compares two devices. Either way that flow (or the cold
   start) has no Base: `perf_no_base` in `replay.json`, `no valid base: …` in the table, never a regression.
@@ -451,19 +450,19 @@ on the device.
   emulator only. A physical device is used only as the run's lease allows (`device.dedicated: false`).
 - **Software or GPU rendering.** `perf_device.renderer` (`gpu`, `software`, `unknown`) is read from the
   device at measurement time (`perf.device_renderer`, read-only). The deciding signal is SurfaceFlinger's
-  `GLES:` line, which names the host renderer ("Translator (Apple M4 Pro)", "ANGLE (… Vulkan …)", or
-  "SwiftShader"); getprop alone cannot say: on this kit's machine every emulator, API 29 and API 37, showed
-  `ro.hardware.egl=emulation`, `debug.hwui.renderer=skiagl` and `qemu.gles=1` while drawing on the host GPU.
+  `GLES:` line, which names the host renderer ("Translator (Apple GPU)", "ANGLE (… Vulkan …)", or
+  "SwiftShader"); getprop alone cannot say: on a Mac with a host GPU, emulators on API 29 and API 37 show
+  `ro.hardware.egl=emulation`, `debug.hwui.renderer=skiagl` and `qemu.gles=1` while they draw on that GPU.
   getprop decides only when it is explicit (`ro.hardware.egl=swiftshader`, `*.qemu.gles=0`), then the
-  emulator's `-gpu` flag, then config.ini (`hw.gpu.enabled=no`, `hw.gpu.mode` swiftshader*/guest;
-  `auto` is `unknown`: the host decides at boot). Under software rendering, or with base and change on
-  different renderers, the frame metrics (p50/p90/p99, jank, UI thread) leave the comparison and never
-  regress (`perf_no_frames`, "No frames: software rendering" in the table); recompositions, screen open,
-  cold start and memory still count. `unknown` keeps frames: nothing proves they are noise.
+  emulator's `-gpu` flag, then config.ini (`hw.gpu.enabled=no`, `hw.gpu.mode` swiftshader*/guest; `auto`
+  is `unknown`: the host decides at boot). Under software rendering, or with base and change on different
+  renderers, the frame metrics (p50/p90/p99, jank, UI thread) leave the comparison and never regress
+  (`perf_no_frames`, "No frames: software rendering" in the table); recompositions, screen open, cold
+  start and memory still count. `unknown` keeps frames: nothing proves they are noise.
 - **Jank on API 31+.** framestats carries each frame's `FrameDeadline` (two vsyncs: the renderer is
   pipelined), and a frame is janky past it, as gfxinfo's own "Janky frames" counts; the older format keeps
-  "over one 60 Hz frame". Measured on an API 37 emulator on the host GPU, a smooth scroll has p50 17.5 ms:
-  the old rule called 98-100% of its frames janky, gfxinfo said 1.5-2.3%, the deadline rule 0.8-1.7%.
+  "over one 60 Hz frame". On API 31+ a smooth scroll can have a p50 just over one 60 Hz frame: the old
+  rule calls almost all of its frames janky, while gfxinfo and the deadline rule call almost none.
 - **The device a measurement needs.** A performance ticket's device steps ask `claim` for
   `{"perf": true}` (`emulator.run_need`); `emulator --wait-free --for perf --min-api N` adds an API (a
   benchmark module's minSdk) and the run keeps it in `RUN/device-need.json`. A free device that fits comes
@@ -543,10 +542,10 @@ whenever the agent's result reports them.
 ## android-workflow: Run cost
 
 - **Measured at capture, from the transcripts.** The `tokens` that `log` keeps is the context size of an
-  agent's last request: it fits the office's live figure, but it leaves out the orchestrator and the
-  cache reads, and a run's sum came out ~50x under what the host processed. `retro capture` already
-  runs at the end of every workflow, so it also adds up the run's requests (`usage.run_cost`) and keeps
-  them as `cost` in `stage-metrics.json`. `tokens` stays as it was: the office and `log --tokens` use it.
+  agent's last request: it fits the office's live figure, but it leaves out the orchestrator and the cache
+  reads, and a run's sum comes out far below what the host processed. `retro capture` already runs at the
+  end of every workflow, so it also adds up the run's requests (`usage.run_cost`) and keeps them as `cost`
+  in `stage-metrics.json`. `tokens` stays as it was: the office and `log --tokens` use it.
 - **Each request once.** Claude Code writes a request once per content block with the same
   `message.id`; the last usage of that id counts, at the time of its first line.
 - **Which session is the orchestrator's.** The main session that names `<this app>/.ai/workflow/<run>`.
@@ -554,13 +553,11 @@ whenever the agent's result reports them.
   before the first mention go to that first run when they are at most 30 min before `start` (the
   skill loading and ticket reading come before `start`). A run of the same name in another app does
   not match: the mention must be under this app's folder.
-- **Prices by TTL.** Claude Code's main session writes the cache with a 1 h TTL (2x the input price),
-  its subagents with 5 min (1.25x). The cost study of 4 Dec 2026 priced every write at 2x, which
-  overstates the subagents by ~25%; measured on a live run, with that study's prices the two methods
-  agree to US$ 0.0001, and the real TTLs put the run ~15% lower. The table lives in
-  `usage.DEFAULT_PRICES`; `cost.prices_per_mtok` in the developer's or the project's config overrides
-  a model or a kind. A model with no price keeps its tokens and is listed in `unpriced`, never priced
-  as another model.
+- **Prices by TTL.** Claude Code's main session writes the cache with a 1 h TTL (2x the input price), its
+  subagents with 5 min (1.25x). Pricing every write at 2x would overstate the subagents. The table lives
+  in `usage.DEFAULT_PRICES`; `cost.prices_per_mtok` in the developer's or the project's config overrides a
+  model or a kind. A model with no price keeps its tokens and is listed in `unpriced`, never priced as
+  another model.
 - **Codex** has no price per request (it bills by plan), so its agents count tokens only: the thread's
   last `total_token_usage` minus the forked parent's.
 
@@ -573,12 +570,12 @@ every new eval case.
 
 ## android-workflow: Attempt reasons and deterministic device checks
 
-- **Why an attempt ran.** `stage.planner.retried` showed in 32 of 56 runs (Nov to Dec 2026), and most of
-  those were a Planner resumed after the developer's answer, or the Delivery agent finishing what
-  `finish` drafted. Counting attempts could not tell that from rework, so each attempt now keeps its
-  reason, read from how the previous round closed, and only `rework` makes `stage.<name>.retried`.
-  `report` derives the signals again from each stored record, so a sharper rule applies to past runs;
-  a record without reasons reads as `stage.<name>.repeated` and the improve skill keeps it on `watch`.
+- **Why an attempt ran.** `stage.planner.retried` showed in many runs, and most of those were a Planner
+  resumed after the developer's answer, or the Delivery agent finishing what `finish` drafted. Counting
+  attempts could not tell that from rework, so each attempt now keeps its reason, read from how the
+  previous round closed, and only `rework` makes `stage.<name>.retried`. `report` derives the signals
+  again from each stored record, so a sharper rule applies to past runs; a record without reasons reads as
+  `stage.<name>.repeated` and the improve skill keeps it on `watch`.
 - **The retro missed the new build's replay.** `_replay` read `replay-after.json`, but the new build's
   replay is `replay.json`: no `replay.after.*` signal ever reached the report. Fixed, and the record now
   counts each failed flow's cause, so a recurring `step` or `device` failure has a name.
@@ -591,33 +588,33 @@ every new eval case.
 
 ## A replay reruns a failed flow only when the failure may not be the flow's
 
-`device replay` used to rerun every flow that failed on the new build. Across 47 replays of PR reviews,
-29 of 30 reruns failed again at the same step (most often an assertion in the shared `_nav.yaml`), and
-those reruns were about a third of the replay time. A `step` or `events` failure of a flow that never
-passed is now reported at once (`retry_skipped`); a `device`, `timeout` or `app_crash` failure, or a step
-failure of an unchanged flow that passed before (`flow-health.json` keeps `passed` per digest), still gets
-its one rerun. A flaky flow is still caught: one that failed and then passes the next replay on the same
-build is marked `flaky`, as before.
+`device replay` used to rerun every flow that failed on the new build. Almost every rerun failed again at
+the same step (most often an assertion in the shared `_nav.yaml`), and those reruns took a large part of
+the replay time. A `step` or `events` failure of a flow that never passed is now reported at once
+(`retry_skipped`); a `device`, `timeout` or `app_crash` failure, or a step failure of an unchanged flow
+that passed before (`flow-health.json` keeps `passed` per digest), still gets its one rerun. A flaky flow
+is still caught: one that failed and then passes the next replay on the same build is marked `flaky`, as
+before.
 
 ## A review starts both APK builds with the Planner whenever the PR changes app code
 
-The head APK takes 7 to 9 minutes to build. It used to start with the Planner only on a UI change; any
-other PR started it after the Planner, so a device check that came up later (an event, a request header)
-waited for the build. `review next` now starts the base build and the head APK with the Planner whenever
-the PR changes code or resources the app runs (`runtime_change`: non-test `.kt`/`.java`, `res/`, the
-manifest). A PR that only touches tests, docs, CI or build scripts still builds nothing early. A spec
-that later waives the device leaves a build nobody installs: that cost is accepted for the minutes saved.
+The head APK takes minutes to build. It used to start with the Planner only on a UI change; any other PR
+started it after the Planner, so a device check that came up later (an event, a request header) waited for
+the build. `review next` now starts the base build and the head APK with the Planner whenever the PR
+changes code or resources the app runs (`runtime_change`: non-test `.kt`/`.java`, `res/`, the manifest). A
+PR that only touches tests, docs, CI or build scripts still builds nothing early. A spec that later waives
+the device leaves a build nobody installs: that cost is accepted for the minutes saved.
 
 ## The retro records when the Mac slept during a run
 
-A PR review's Device stage once took 65 minutes, and its replay seemed to ignore its own 360 s timeout. The
-Mac had slept with the lid closed for 37 of those minutes. On macOS, Python's `time.monotonic` stops while
-the Mac sleeps, so no timeout could fire, while the stage log and Maestro's times use the wall clock and
-counted the whole sleep. A replay now writes `host_slept_seconds` when the wall clock runs 60 s or more
-past the monotonic one. `retro capture` reads `pmset -g log` once a minute at most and records the sleep
-that falls between the run's start and its capture (`host_slept_seconds`, signal `host.slept`). A timing
-comparison can then leave that run out instead of blaming a stage. Nothing stops or retries because of a
-sleep: the run resumes as it was. `AW_HOST_SLEEP=0` turns the `pmset` read off.
+A stage that runs while the Mac sleeps looks far slower than it was, and a replay in it seems to ignore
+its own timeout. On macOS, Python's `time.monotonic` stops while the Mac sleeps, so no timeout can fire,
+while the stage log and Maestro's times use the wall clock and count the whole sleep. A replay now writes
+`host_slept_seconds` when the wall clock runs 60 s or more past the monotonic one. `retro capture` reads
+`pmset -g log` once a minute at most and records the sleep that falls between the run's start and its
+capture (`host_slept_seconds`, signal `host.slept`). A timing comparison can then leave that run out
+instead of blaming a stage. Nothing stops or retries because of a sleep: the run resumes as it was.
+`AW_HOST_SLEEP=0` turns the `pmset` read off.
 
 ## A ready PR gets the project's team as reviewers and assignees
 
@@ -703,40 +700,41 @@ sleep: the run resumes as it was. `AW_HOST_SLEEP=0` turns the `pmset` read off.
 
 ## A route without the Device is checked against the diff
 
-The Planner's surfaces decide whether the Device runs. In real runs the Planner wrote `--surfaces "ui|analytics"`,
-copying the `|` of `--acceptance`; the CLI split on commas only, kept one unknown name, found no device surface,
-and `next` finished with the device `not_required` and nothing said. Now `--surfaces` accepts any separator and
-refuses an unknown name, so the Planner fixes it on the spot. Behind that, `next` compares the route with the
-diff: a changed resource, manifest or `@Composable` (outside test source sets) puts T7 back and records the
-files in `device_from_diff`. A file with a `@Composable` may change only logic; running the device then costs
-minutes, while a missed device check ships an unseen screen. Only the developer's `--no-device` keeps it off.
-`retro` counts unknown surfaces (`spec.invalid_surface`) and diff-added devices (`spec.device_from_diff`) so
-a Planner habit that keeps missing shows up in `retro report`.
+The Planner's surfaces decide whether the Device runs. A Planner may write `--surfaces "ui|analytics"`,
+copying the `|` of `--acceptance`; a CLI that splits on commas only keeps one unknown name, finds no
+device surface, and `next` finishes with the device `not_required` and says nothing. So `--surfaces`
+accepts any separator and refuses an unknown name, so the Planner fixes it on the spot. Behind that,
+`next` compares the route with the diff: a changed resource, manifest or `@Composable` (outside test
+source sets) puts T7 back and records the files in `device_from_diff`. A file with a `@Composable` may
+change only logic; running the device then costs minutes, while a missed device check ships an unseen
+screen. Only the developer's `--no-device` keeps it off. `retro` counts unknown surfaces
+(`spec.invalid_surface`) and diff-added devices (`spec.device_from_diff`) so a Planner habit that keeps
+missing shows up in `retro report`.
 
 ## The orchestrator logs a returned agent and asks for the next step in one call
 
-Each orchestrator turn re-reads the whole session (about 144k tokens on Opus). When an agent returned, the
-host spent two turns: `log --status completed`, then `next`. Over 35 days that was about 1,100 `log` and 1,000
-`next` turns. `next --returned ROLE` folds them into one: it calls the same `log_stage` with the same
-arguments, so the state, metrics and stage-log rows are those of `log` + `next`. It only accepts a stage that
-`next` itself logged `started` and that is still running (Planner, Implementer, Tech Lead, Reviewer, Device,
-Delivery); anything else is refused before writing, so a typo or a late duplicate never records a round
-`next` was not waiting for. A refusal of `log` itself (a missing or stale report) stops the call before
-`next` runs. `log` stays for Setup, the PR Watcher, team slices and any host that prefers two calls.
+Each orchestrator turn re-reads the whole session. When an agent returned, the host spent two turns:
+`log --status completed`, then `next`. `next --returned ROLE` folds them into one: it calls the same
+`log_stage` with the same arguments, so the state, metrics and stage-log rows are those of `log` + `next`.
+It only accepts a stage that `next` itself logged `started` and that is still running (Planner,
+Implementer, Tech Lead, Reviewer, Device, Delivery); anything else is refused before writing, so a typo or
+a late duplicate never records a round `next` was not waiting for. A refusal of `log` itself (a missing or
+stale report) stops the call before `next` runs. `log` stays for Setup, the PR Watcher, team slices and
+any host that prefers two calls.
 
 `--wait` blocks only on waits the CLI can see end by itself: a base build already running and an emulator
 already booting for this run. An agent at work ends with the host's own notice (Claude Code wakes the
-session), so polling its output file only cost turns (about 770 in the same period); the skills now say
-never to. A wait that needs its `command` or `also` started (a build not started, every device busy, an
-emulator to start) returns at once, because blocking there would wait for something no one started. The
-poll decides without recording and records only the answer it returns, so `decisions.jsonl` gets one row per
-call, and the limit (570 s) stays under the 10-minute command limit of the hosts' shells.
+session), so polling its output file only costs turns; the skills now say never to. A wait that needs its
+`command` or `also` started (a build not started, every device busy, an emulator to start) returns at
+once, because blocking there would wait for something no one started. The poll decides without recording
+and records only the answer it returns, so `decisions.jsonl` gets one row per call, and the limit (570 s)
+stays under the 10-minute command limit of the hosts' shells.
 
 ## The loop can run in a cheaper subagent, the conductor
 
 The orchestrator (the developer's Opus session) was about half of the workflow's spend, and nearly all of it
 is the loop: `next`, spawn or wait, log, `next`. `next` already decides each step from the run's files, so
-the loop needs a careful executor, not the strongest model. Three ways were weighed (task spike, Dec 2026):
+the loop needs a careful executor, not the strongest model. Three ways were weighed:
 
 - A subagent conductor in the developer's session (chosen). Claude Code lets a subagent spawn agents, see the
   `aw-*` types, override a model (the strong tiers stay on Opus through each agent's definition) and get its
@@ -767,10 +765,10 @@ no Agent tool), so its own line in the agent list names it too instead of `gener
 
 `pr launch --pr N` was the listener's path: it guessed that a checkout whose run files changed in the
 last 15 min still had a session at work. The run's own session, handing its watch over right after
-`pr sync`, tripped that guess on its own writes, got `running` with `next: nothing`, and ended the turn:
-nobody watched the PR for 90 minutes. Now a `launch` for the checkout's own PR goes through the hand-off
-path (only a live `WATCH-<n>` session refuses), and every refusal carries `then` with the `pr wait` that
-keeps the loop where it is. SKILL.md also says that opening or readying the PR never ends the turn.
+`pr sync`, tripped that guess on its own writes, got `running` with `next: nothing`, and ended the turn,
+so nobody watched the PR. Now a `launch` for the checkout's own PR goes through the hand-off path (only a
+live `WATCH-<n>` session refuses), and every refusal carries `then` with the `pr wait` that keeps the loop
+where it is. SKILL.md also says that opening or readying the PR never ends the turn.
 
 ## A finished PR ends its session, launched or started by hand
 
@@ -786,11 +784,11 @@ checkout: a session in another folder (cleaning up from the kit, another repo) i
 A fix round that comes back without a code change used to end in a draft at once: nothing changed, so
 another round would only loop. When the round answered a red gate alone (the review approved), the cause
 is often the environment, such as lint crashing on a stale build that the Implementer recompiled. That
-sent about 6% of the tickets to a draft that someone then fixed by hand. Now `next` asks for one more gate
-run on the same source (`checks` with `run: ["gate"]`). A green gate goes on as usual, and a second red
-on that source still drafts. The state key `gate_rerun` holds the fingerprint and the red streak, so a
-repeated `next` before the gate runs asks again and never drafts early. A no-change round after a review,
-device or render failure still drafts at once.
+sent tickets to a draft that someone then fixed by hand. Now `next` asks for one more gate run on the same
+source (`checks` with `run: ["gate"]`). A green gate goes on as usual, and a second red on that source
+still drafts. The state key `gate_rerun` holds the fingerprint and the red streak, so a repeated `next`
+before the gate runs asks again and never drafts early. A no-change round after a review, device or render
+failure still drafts at once.
 
 ## Forced scenarios: patched for one build call, reverted in that call
 
@@ -806,21 +804,21 @@ per source fingerprint: after a code change it has to be built again. Its replay
 
 An AC that no rung of the ladder reached (other data, new data, another account, a forced scenario, a
 render) but that unit tests of this change prove (`ACn: state unreachable: …; unit tests: …`, each named
-test found in the change's test files) counts as proved. The developer's rule: the PR opens ready for
-review and says so.
+test found in the change's test files) counts as proved. The kit's rule: the PR opens ready for review and
+says so.
 
 ## The autopilot is a Python supervisor, not an agent session in a loop
 
-The developer wanted one command that does each day what they used to do by hand: start the review
-listener, look for the next tickets, start a run for each, and start the next ticket when one finishes.
-An agent session polling for hours would pay for every idle pass and grow its context until it died
-with the host. The loop needs no judgement, so it is plain Python (`autopilot.py`) started in its own
-session. Judgement stays where it already was: `next-work` picks the tickets (run headless only when a
-slot is free, its answer reused for 30 min), and each review, watch and ticket is the ordinary workflow
-in its own tab, with the same questions and posting rules as when the developer starts it.
+One command does each day what a developer would otherwise do by hand: start the review listener, look for
+the next tickets, start a run for each, and start the next ticket when one finishes. An agent session
+polling for hours would pay for every idle pass and grow its context until it died with the host. The loop
+needs no judgement, so it is plain Python (`autopilot.py`) started in its own session. Judgement stays
+where it already was: `next-work` picks the tickets (run headless only when a slot is free, its answer
+reused for 30 min), and each review, watch and ticket is the ordinary workflow in its own tab, with the
+same questions and posting rules as when the developer starts it.
 
-A ticket holds a slot only until its PR opens. The developer's case: several PRs waiting for review
-while there is work to do; counting those PRs would stop new work for days. Watches take no slot.
+A ticket holds a slot only until its PR opens. Several PRs can wait for review while there is work to do,
+and counting them would stop new work for days. Watches take no slot.
 
 The host is whoever runs `start`, recorded once: the supervisor runs detached, so it cannot read the
 session's environment later. Each tab exports ANDROID_WORKFLOW_HOST and drops the launching session's
@@ -851,16 +849,14 @@ sat for hours with three free slots.
 
 ## Build faults that are not the change rerun on their own, and what the developer must do is said early
 
-A day of autopilot runs (Dec 2026) spent most of a ticket's five hours waiting on the developer for things
-no code change could fix:
+A ticket can spend most of its time waiting on the developer for things no code change can fix:
 
-- KSP's incremental snapshots went stale while three checkouts built on the same `~/.gradle` ("Number of
+- KSP's incremental snapshots go stale when several checkouts build on the same `~/.gradle` ("Number of
   loaded files in snapshots differs"). The gate escalated, the conductor handed back `BLOCKED`, and the
-  run waited two hours for a "yes" to rerun with `ksp.incremental=false`. Now the first build that fails
-  that way marks its checkout and reruns once with `-Pksp.incremental=false` (`gradle_cache.KSP_OFF`),
-  as every later Gradle run there does: the gate as a Gradle infrastructure retry, the base and device
-  builds in `base._run`. Non-incremental KSP is slower per build, but only in a checkout that hit the
-  fault.
+  run waited for a "yes" to rerun with `ksp.incremental=false`. Now the first build that fails that way
+  marks its checkout and reruns once with `-Pksp.incremental=false` (`gradle_cache.KSP_OFF`), as every
+  later Gradle run there does: the gate as a Gradle infrastructure retry, the base and device builds in
+  `base._run`. Non-incremental KSP is slower per build, but only in a checkout that hit the fault.
 - An account a capture needs (`account: free` in plan.md) had no credentials, found only when the Device
   logged in. The answer that spawns the Implementer now names those kinds (`accounts`) and notifies the
   developer once, so they fill the file while the code is written.
@@ -872,33 +868,31 @@ no code change could fix:
 
 ## The agents' Bash calls that never end are refused before they run
 
-On 15 Dec 2026 two ticket runs stood still for three and four hours with nothing failing. Each
-Implementer had sent a wait loop to the background (`until [ -s <task>.output ]; do sleep 5; done`, or
-`until …; ! pgrep -f "gradlew…"`) and then tried to report. Claude Code holds a subagent's report while
-any of its background jobs runs, and these loops could not end: the job they watched wrote its output
-to another file, and `pgrep -f` always finds the shell running the loop, whose command line holds the
-pattern. The session said "waiting for the Implementer" and nothing woke it until the developer asked.
-About 45 such loops ran in the six days before, 19 of them on `pgrep -f`, from the Implementer, the
-Device, the conductor and Delivery.
+A ticket run can stand still with nothing failing: an agent sends a wait loop to the background
+(`until [ -s <task>.output ]; do sleep 5; done`, or `until …; ! pgrep -f "gradlew…"`) and then tries to
+report. Claude Code holds a subagent's report while any of its background jobs runs, and these loops may
+never end: the job they watch writes its output to another file, and `pgrep -f` always finds the shell
+running the loop, whose command line holds the pattern. The session says "waiting for the Implementer" and
+nothing wakes it until the developer asks.
 
-An instruction alone would not hold (the loops came from four roles, each improvising a wait), so
-`bin/aw_bash_guard.py` is a PreToolUse hook that `link.sh` installs in `~/.claude/settings.json`. It
-reads `agent_type` and acts only for `aw-*` agents: a background command with a `sleep` loop, and any
-`pgrep -f`/`pkill -f` (which also kills other runs' builds), are refused with the way out: run the
-command itself, in the foreground or in the background on its own, or `CLI next --wait`. A hook in the
-agents' own frontmatter would scope it more tightly, but Claude Code 2.1 does not run those for
-subagents. Codex has no background jobs, so it needs no guard.
+An instruction alone would not hold (each role that waits improvises its own loop), so
+`bin/aw_bash_guard.py` is a PreToolUse hook that `link.sh` installs in `~/.claude/settings.json`. It reads
+`agent_type` and acts only for `aw-*` agents: a background command with a `sleep` loop, and any
+`pgrep -f`/`pkill -f` (which also kills other runs' builds), are refused with the way out: run the command
+itself, in the foreground or in the background on its own, or `CLI next --wait`. A hook in the agents' own
+frontmatter would scope it more tightly, but Claude Code 2.1 does not run those for subagents. Codex has
+no background jobs, so it needs no guard.
 
-A tab the autopilot launched that has not started its run 30 minutes later no longer holds a ticket
-slot (`work_inbox.STARTING_GRACE_SECONDS`): one the developer took over for another conversation held
-one of three slots for two hours. It is still never launched twice.
+A tab the autopilot launched that has not started its run 30 minutes later no longer holds a ticket slot
+(`work_inbox.STARTING_GRACE_SECONDS`): one the developer takes over for another conversation would keep
+its slot for as long as it stays open. It is still never launched twice.
 
 ## A device AC is written off only with what was tried
 
-Reviews of 1–15 Dec 2026 said "not verified" about 40 device items. About 40% were not gaps at all
-(AC proved by unit tests or renders, follow-ups, "state left on the account", "no UI change" worded as
-"not verified"); most of the rest were reachable with a known technique (background and return, a
-runtime theme change, a window size, offline, the event payload) the Device did not know. So:
+Many items a review calls "not verified" are no gaps at all (AC proved by unit tests or renders,
+follow-ups, "state left on the account", "no UI change" worded as "not verified"); most of the rest are
+reachable with a known technique (background and return, a runtime theme change, a window size, offline,
+the event payload) the Device did not know. So:
 - The review and the PR's `Not covered` drop the bullets that are no device gap (`NOT_A_DEVICE_GAP`
   in review.py), and a PR with no UI change says the device was not needed.
 - device-driving §7 lists the techniques by condition; the Device looks the condition up there and in
@@ -906,11 +900,11 @@ runtime theme change, a window size, offline, the event payload) the Device did 
 - `log --stage Device` refuses a PASS or PARTIAL whose Not verified names an AC without `tried:`. The
   rule lives in the CLI because an instruction alone did not stop "not checked" lines; a BLOCKED report
   is exempt (a missing device or a failed install leaves nothing to try).
-- A `state unreachable` line needs a `scenario:` clause: what the forced scenario hit, or `none (<why no
-  seam can force it>)`. The budget is no reason: a review wrote three AC off with "forced scenario patch
-  not attempted: the 300s device budget was spent", after browsing ids for data the server alone sets.
-  So the ladder gives steps 1–3 one try each, a server-only value goes to the scenario after one look,
-  and the review Planner names the `state` and `seam` of such an AC in review-spec.json.
+- A `state unreachable` line needs a `scenario:` clause: what the forced scenario hit, or
+  `none (<why no seam can force it>)`. The budget is no reason: it can go on browsing ids for data the
+  server alone sets, with no forced scenario tried. So the ladder gives steps 1–3 one try each, a
+  server-only value goes to the scenario after one look, and the review Planner names the `state` and
+  `seam` of such an AC in review-spec.json.
 - A base build that failed is rebuilt once before the late `before` gives up, and a review with no base
   capture says why (a hand-driven check has no flows to replay; a change with nothing on screen needs
   no base).
@@ -946,9 +940,8 @@ repository whose policy forbids an agent's APPROVE).
 
 The reply batch follows the same rule: an edit is the developer's when the batch was shown for their OK or
 the item was one of their `ask_user` calls; any other `--drop`/`--set`/`--keep-open` is the agent's and
-`full` keeps posting. `full` also posts a draft with a possible security finding: the developer chose it as
-the mode in which nothing waits for them, and the CLI still tells them to raise it in the team's
-security channel.
+`full` keeps posting. `full` also posts a draft with a possible security finding: it is the mode in which
+nothing waits for the developer, and the CLI still tells them to raise it in the team's security channel.
 
 ## The autopilot follows open PRs itself; agent tabs only do agent work
 
@@ -962,10 +955,9 @@ on: a live tab, a ticket session, or run files changed after the supervisor's ow
 so its own writes never look like someone else's. At most 3 tabs open per pass, and the same PR gets a new
 tab at most every 10 minutes. `autopilot.follow: tabs` keeps the old behaviour.
 
-Later the same day the default went back to `tabs`: the developer wants the supervisor to only pick up work
-and open sessions, with each PR watched in its own session until it is merged or closed. A ticket tab that
-handed its PR over closed itself right after opening the PR (the terminal app showed it as failed), which read as
-the session quitting before its goal. `supervisor` stays as an opt-in.
+The default is `tabs`: the supervisor only picks up work and opens sessions, with each PR watched in its
+own session until it is merged or closed. A ticket tab that hands its PR over closes itself right after
+opening the PR, which reads as the session quitting before its goal. `supervisor` is an opt-in.
 
 `review next --drive` runs `draft`, an allowed `post` and the device hand-back on `done` in the same call:
 each was a turn whose only content was running the command the answer named.
@@ -1017,34 +1009,33 @@ It reads no login state: commands that need `android auth login` (`signals`, `de
 
 ## A render state can be an existing @Preview
 
-`render.py` draws a `preview: <FQN>` state with `android preview render --daemon --component-tree`
-instead of the generated Robolectric test. On one module of a real app, at the same machine load and run
-alternately, the preview path took 4-15 s and the Robolectric run 50-80 s, and it wrote nothing to the
-working tree. The component tree gives each frame its texts, test tags, roles and bounds, so an AC about a
-text or a tag is checked without reading the image. It stays a state kind inside modules that passed the
-render probe, not a replacement: a @Preview only shows the states its author wrote, interaction steps need
-the Compose test rule, and layoutlib cannot build a Hilt graph (the CLI writes a blank 68-byte image and an
-ERROR issue, which the report turns into a failed capture).
+`render.py` draws a `preview: <FQN>` state with `android preview render --daemon --component-tree` instead
+of the generated Robolectric test. The preview path takes a fraction of the Robolectric run's time and
+writes nothing to the working tree. The component tree gives each frame its texts, test tags, roles and
+bounds, so an AC about a text or a tag is checked without reading the image. It stays a state kind inside
+modules that passed the render probe, not a replacement: a @Preview only shows the states its author
+wrote, interaction steps need the Compose test rule, and layoutlib cannot build a Hilt graph (the CLI
+writes a blank 68-byte image and an ERROR issue, which the report turns into a failed capture).
 
 ## Static render states draw in layoutlib, Robolectric keeps what it alone does right
 
 A static `content` state becomes a generated @Preview, added to the module's debug sources by an init
-script for one `android preview render` call, as the Robolectric test is added to the test sources. Run
-back to back on one real module, three static states took 9-18 s against 24-78 s in Robolectric, and the
-module's next debug compile 3-5 s more (the generated file leaves the source set). The images differed in
-two ways: layoutlib drew dark mode on a dark background where the Robolectric capture had none, and it drew
-a bold span of the app's custom font as regular where Robolectric drew it bold. So Robolectric stays for
-interaction steps, qualifiers, any state that says `engine: robolectric` (typography), and modules where a
-generated @Preview does not build (no preview tooling: recorded once, never retried). A compile error in
-the agent's own content is the agent's to fix, not a reason to switch engines.
+script for one `android preview render` call, as the Robolectric test is added to the test sources. It
+takes a fraction of Robolectric's time, and the module's next debug compile takes a few seconds more (the
+generated file leaves the source set). The images differed in two ways: layoutlib drew dark mode on a dark
+background where the Robolectric capture had none, and it drew a bold span of the app's custom font as
+regular where Robolectric drew it bold. So Robolectric stays for interaction steps, qualifiers, any state
+that says `engine: robolectric` (typography), and modules where a generated @Preview does not build (no
+preview tooling: recorded once, never retried). A compile error in the agent's own content is the agent's
+to fix, not a reason to switch engines.
 
 ## A script drives the ticket, not an orchestrator session
 
-Over 30 days the orchestrator was 59% of the workflow's spend, almost
-all of it cache reads: every turn of an Opus session reread 100k to 144k tokens to carry out one answer of
-`next`. `next` already decides every step from the run's files, so carrying the answer out needs no model.
-`--returned` and `--wait` (one call per return, waits inside the CLI) cut turns but not the reread, and the
-conductor (a cheaper subagent) stayed opt-in and unused.
+The orchestrator was the largest part of the workflow's spend, almost all of it cache reads: every turn of
+its session reread the whole context to carry out one answer of `next`. `next` already decides every step
+from the run's files, so carrying the answer out needs no model. `--returned` and `--wait` (one call per
+return, waits inside the CLI) cut turns but not the reread, and the conductor (a cheaper subagent) stayed
+opt-in and unused.
 
 `CLI run` (`driver.py`) is the loop in code. Each answer kind has a handler: commands and `also` run as
 processes, a `spawn` starts the agent headless and keeps its session id for the resume of a fix round, a
@@ -1067,12 +1058,12 @@ process runs the watch to the merge. Three choices shaped it:
   woken only by a question or the end, so a run with no question costs the session two turns. In the watch,
   questions wait while `pr wait --stay` goes on, as the skill already required.
 - **A spawn for an agent that is still running waits for it.** `next` reads the run's files, not the driver's
-  processes. A `missing_artifact` note stays until `completed` is logged, so `next` asks for the same resume
-  while the resumed agent is still working. On 2026-12-18 the driver relaunched the Planner on every such
-  answer: 130 resumes of one Opus session in 35 minutes, ~65M cache-read tokens, with the copies writing
-  `plan.md` over each other. `MAX_SAME_ANSWER` never fired because an agent was always running. The driver now
-  waits for the running agent's return. After `MAX_SAME_RESUME` (3) resumes in a row for the same reason it
-  asks the developer.
+  processes. A `missing_artifact` note stays until `completed` is logged, so `next` asks for the same
+  resume while the resumed agent is still working. A driver that relaunches the Planner on every such
+  answer resumes one session over and over, rereading its context each time, with the copies writing
+  `plan.md` over each other. `MAX_SAME_ANSWER` never fires, because an agent is always running. So the
+  driver waits for the running agent's return. After `MAX_SAME_RESUME` (3) resumes in a row for the same
+  reason it asks the developer.
 - **The run belongs to the session that started it.** With the orchestrator gone, nothing visible was left of
   a run once its tab closed: the driver and its headless agents went on, opened a PR, and the developer had no
   session to iterate in. `CLI run` now finds the interactive Claude Code or Codex process among its parents and
@@ -1106,21 +1097,21 @@ A driver step (the ticket read included) gets the MCP server of the app the run 
 offers one: a `<APP>_HOOK_URL` and `<APP>_MCP_TOKEN` pair in the environment names it, and `--mcp-config` hands
 it over with its read-only tracker tools allowed. No app is named and nothing is configured; under an app that
 sets no such pair, a step has only the servers the user registered. Only an address of this machine counts, so
-a pair that belongs to something else never sends its token out. A headless `claude -p` loads only the user's
-servers, so on 2026-12-18 every ticket the autopilot started on Claude was planned from its title ("Linear
-connector unauthorized") and stopped on a question, while the session that started it could read Linear. The
+a pair that belongs to something else never sends its token out. A headless `claude -p` loads only the
+user's servers, so without this a ticket the autopilot starts on Claude is planned from its title ("Linear
+connector unauthorized") and stops on a question, while the session that started it can read Linear. The
 config names the token variable; the token never lands in an argument.
 
-A ticket the tracker read cannot write to `RUN/ticket-source.md` stops the run before `start` (`blocked`, with
-the read's own reason and the `--description` way out). Planning from the title let one of those runs
-answer the Planner's "what does the ticket ask?" with the question's own default under
-`autonomy.questions=default`, and it delivered a PR with tests and no change.
+A ticket the tracker read cannot write to `RUN/ticket-source.md` stops the run before `start` (`blocked`,
+with the read's own reason and the `--description` way out). Planning from the title can let a run answer
+the Planner's "what does the ticket ask?" with the question's own default under
+`autonomy.questions=default`, and deliver a PR with tests and no change.
 
 The agents run on the agent that started `CLI run` unless `--host`, `ANDROID_WORKFLOW_DRIVER_HOST` or
 `orchestrator.host` says otherwise: a ticket started from Codex fell back to Claude when the session forgot
 `--host codex`. On Codex the sandbox is set with `-c sandbox_mode="workspace-write"`, not a flag:
-codex-cli 0.179 dropped `--full-auto`, which made both driver runs of 2026-12-18 fall back to the session
-loop, and `codex exec resume` takes no `--sandbox`.
+codex-cli 0.179 dropped `--full-auto`, which made the driver fall back to the session loop, and
+`codex exec resume` takes no `--sandbox`.
 
 ## A follower process keeps a reviewed PR followed after its session stops
 
@@ -1225,10 +1216,10 @@ them with adb and answers pass or fail per check:
 
 ## A driver bug ends the run as `crashed`, and the session takes it over
 
-A real run's driver died on its first PR comment (`pr wait` prints `items` as a count; the driver took its
-`len`). The exception killed the process without writing `ended`, so `--await` answered `stopped`, the
-session resumed it, it died the same way, and `--status` said `running` because the dead pid was a zombie
-under the session's background task. Nobody read the comment for an hour.
+An exception in the driver (`pr wait` prints `items` as a count; the driver took its `len`) used to kill
+the process without writing `ended`, so `--await` answered `stopped`, the session resumed it, it died the
+same way, and `--status` said `running` because the dead pid was a zombie under the session's background
+task. Nobody read the PR's comments meanwhile.
 
 - `drive()` catches any exception: it writes `ended: crashed` with the error and its line, the traceback in
   `driver.log`, stops its agents, releases the conductor claim and notifies the developer.
@@ -1239,11 +1230,11 @@ under the session's background task. Nobody read the comment for an hour.
 
 ## Setup keeps an accepted profile current by code
 
-Measured on a real run: Setup ran on the strong tier and did a full `profile` in a worktree, because
-the main checkout's setup was no longer accepted after the base branch moved (and rule documents under `.ai/`
-counted as build files). The build facts the gate uses (formatter tasks, flavors, modules, app id, launcher)
-were already detected by `configure()`; what the agent added on every such run was re-confirming a profile
-whose knowledge (code patterns, conventions, seams, accounts) no build file changes.
+Setup used to run on the strong tier and do a full `profile` in a worktree when the main checkout's setup
+was no longer accepted after the base branch moved (and rule documents under `.ai/` counted as build
+files). The build facts the gate uses (formatter tasks, flavors, modules, app id, launcher) were already
+detected by `configure()`; what the agent added on every such run was re-confirming a profile whose
+knowledge (code patterns, conventions, seams, accounts) no build file changes.
 
 - `setup_recheck.py` settles `build_changed`, `cited_file_missing` and `profile_edited` by code and accepts.
   Only a recorded fact the build contradicts goes to the agent, as `facts_changed`, on the standard tier.
@@ -1256,26 +1247,26 @@ whose knowledge (code patterns, conventions, seams, accounts) no build file chan
 
 ## The driver's contract with the CLI is tested from the CLI's side
 
-Four driver bugs reached real runs in one day, each an answer the driver's fake CLI never produced: `pr wait`
-prints `items` as a count, the Render spawn names the command its analyst runs, the Device "before" spawn logs
-itself with `done`, an artifact resume carries `then … --note "<summary>"`. Fakes written by hand agree with the
+A driver bug can reach a run as an answer the driver's fake CLI never produced: `pr wait` prints `items`
+as a count, the Render spawn names the command its analyst runs, the Device "before" spawn logs itself
+with `done`, an artifact resume carries `then … --note "<summary>"`. Fakes written by hand agree with the
 driver's assumptions, not with the CLI.
 
 - `tests/test_driver_contract.py` builds answers with the CLI's own producers (`watch._compact`,
   `render.render_agent`, `decide.missing_artifact_step`, the literal `done` in `decide.py`) and scans
   `decide.py`, `render.py` and `panel.py` for every `next` value and spawn field: a new `next` needs a
-  `Driver.on_<next>`, a new field must be declared the driver's (`NOT_INPUT`) or the agent's (`AGENT_INPUT`).
-  Run against the morning's driver it fails all four; against today's, none.
+  `Driver.on_<next>`, a new field must be declared the driver's (`NOT_INPUT`) or the agent's
+  (`AGENT_INPUT`). It fails on a driver that mishandles any of the answers above.
 - The driver writes each step off its deterministic path to `RUN/driver/anomalies.jsonl`; the e2e evals check
   it is absent, so a real headless run of the whole loop also proves the contract.
 
-## New untracked files under `src/` are the change (2026-12-21)
+## New untracked files under `src/` are the change
 
 A new untracked file under a `src/` folder (a journey, a resource in a new folder) now counts as the change
 in `fingerprint_paths`, as `deliver` already staged it: before, `next` saw "no diff" and sent the
 Implementer back for a round with nothing to do.
 
-## `device again` instead of a spawn in an option (2026-12-21)
+## `device again` instead of a spawn in an option
 
 The partial-device question's `again` option said "spawn aw-device …": a session could follow it, but the
 driver runs only CLI commands, so it handed the text to its cheap model, which may not spawn agents, and the

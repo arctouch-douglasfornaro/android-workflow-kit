@@ -3996,7 +3996,7 @@ UNREACHABLE_SKIP = "the changed surface is not reachable by navigation on the de
 def device_unreachable(target: Path, agent_dir: Path) -> str | None:
     """Why the Device could not reach the changed surface by navigation, or None: a BLOCKED or PARTIAL
     device-report.md of the current source with an `Unreachable: <why>` line and nothing under Anomalies.
-    The developer's standing rule: such a device check is skipped without asking."""
+    The kit's rule: such a device check is skipped without asking."""
     path = agent_dir / "device-report.md"
     if not path.is_file():
         return None

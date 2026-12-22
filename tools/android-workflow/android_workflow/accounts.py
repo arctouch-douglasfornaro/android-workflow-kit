@@ -3,7 +3,7 @@
 Everything here is local to the developer's machine, like the rest of `.ai/`:
 
 - The kinds (`device.accounts` in `.ai/android-workflow.json`) are names the project chooses (`free`,
-  `plus`, `admin`; `editor` and `viewer` in another app), each with a description the Planner reads to
+  `pro`, `admin`; `editor` and `viewer` in another app), each with a description the Planner reads to
   pick the account an AC needs. `default` is the one a flow without a choice uses; `required: true` says
   the app opens on its login screen when logged out, so every flow needs an account.
 - The credentials live outside the repository, in `~/.config/android-workflow/<repo>/accounts.env`

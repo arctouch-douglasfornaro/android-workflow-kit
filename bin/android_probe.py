@@ -96,8 +96,8 @@ def scan_tree(root: str) -> dict[str, list[str]]:
 
     Previously each of `gradle_files`, `find_application_ids`, `find_sdk`, `find_launcher` and
     `feature_doc_candidates` ran its own `glob.glob(recursive=True)` over the whole tree -- nine
-    full walks, and `build/` output was filtered only *after* being traversed. Measured on a large
-    repo that was 60-120 s, which Phase 0.3 experiences as a hang.
+    full walks, and `build/` output was filtered only *after* being traversed. On a large
+    repo that takes long enough for Phase 0.3 to look hung.
 
     Pruning happens in-place on `dirnames`, so Gradle output and VCS metadata are never descended
     into at all. Results are **sorted**, because the "first wins" rows (SDK, applicationId,

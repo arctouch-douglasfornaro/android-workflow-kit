@@ -437,10 +437,10 @@ class RunLayoutTests(unittest.TestCase):
                 encoding="utf-8",
             )
             (folder / "pr-description.md").write_text(
-                "# Summary\n\nReal summary\n\n# Why\n\nBecause the daily copy was stale.\n\n"
-                "# What changed\n\n- ReminderPlanner owns delivery copy.\n\n"
+                "# Summary\n\nReal summary\n\n# Why\n\nBecause the note title was stale.\n\n"
+                "# What changed\n\n- NoteScheduler owns the notification text.\n\n"
                 "# Verification performed\n\n- Host tests.\n\n# Verification not performed\n\n- iOS device.\n\n"
-                "# Visual evidence\n\nSee device-report.md.\n\n# Risks and assumptions\n\n- UTC daily roll.\n\n"
+                "# Visual evidence\n\nSee device-report.md.\n\n# Risks and assumptions\n\n- UTC dates only.\n\n"
                 "# Reviewer notes\n\n- Check timezone tests.\n",
                 encoding="utf-8",
             )
@@ -451,7 +451,7 @@ class RunLayoutTests(unittest.TestCase):
             code = main(["finish", "--target", str(root)])
             body = (folder / "pr-description.md").read_text(encoding="utf-8")
             self.assertEqual(code, 0)
-            self.assertIn("ReminderPlanner owns delivery copy", body)
+            self.assertIn("NoteScheduler owns the notification text", body)
             self.assertNotIn("See the diff and `implementation-notes.md`", body)
 
     def test_finish_keeps_short_host_body_without_invented_headings(self) -> None:
@@ -529,10 +529,10 @@ class RunLayoutTests(unittest.TestCase):
                 encoding="utf-8",
             )
             (folder / "pr-description.md").write_text(
-                "# Summary\n\nReal summary\n\n# Why\n\nBecause the daily copy was stale.\n\n"
-                "# What changed\n\n- ReminderPlanner owns delivery copy.\n\n"
+                "# Summary\n\nReal summary\n\n# Why\n\nBecause the note title was stale.\n\n"
+                "# What changed\n\n- NoteScheduler owns the notification text.\n\n"
                 "# Verification performed\n\n- Host tests.\n\n# Verification not performed\n\n- iOS device.\n\n"
-                "# Visual evidence\n\nSee device-report.md.\n\n# Risks and assumptions\n\n- UTC daily roll.\n\n"
+                "# Visual evidence\n\nSee device-report.md.\n\n# Risks and assumptions\n\n- UTC dates only.\n\n"
                 "# Reviewer notes\n\n- Check timezone tests.\n\n"
                 "Made with Cloud Code\n"
                 "Co-Authored-By: Cloud Code <cloudcode@google.com>\n"
@@ -546,7 +546,7 @@ class RunLayoutTests(unittest.TestCase):
             code = main(["finish", "--target", str(root)])
             body = (folder / "pr-description.md").read_text(encoding="utf-8")
             self.assertEqual(code, 0)
-            self.assertIn("ReminderPlanner owns delivery copy", body)
+            self.assertIn("NoteScheduler owns the notification text", body)
             self.assertNotIn("Cloud Code", body)
             self.assertNotIn("Co-Authored-By", body)
             self.assertNotIn("Generated with", body)
@@ -556,7 +556,7 @@ class RunLayoutTests(unittest.TestCase):
 class AttributionTests(unittest.TestCase):
     def test_strips_agent_footers_keeps_product_prose(self) -> None:
         text = (
-            "ReminderPlanner owns delivery copy.\n"
+            "NoteScheduler owns the notification text.\n"
             "The enum file is generated with buildSrc.\n"
             "Made with Cloud Code\n"
             "Co-Authored-By: Gemini <gemini@google.com>\n"
@@ -564,7 +564,7 @@ class AttributionTests(unittest.TestCase):
             "Generated with [Claude Code](https://claude.com/claude-code)\n"
         )
         out = strip_agent_attribution(text)
-        self.assertIn("ReminderPlanner owns delivery copy", out)
+        self.assertIn("NoteScheduler owns the notification text", out)
         self.assertIn("generated with buildSrc", out)
         self.assertIn("Jane Doe", out)
         self.assertNotIn("Cloud Code", out)
@@ -761,6 +761,11 @@ class VerificationTests(unittest.TestCase):
                 "commands": {"build": true, "unit_tests": true, "android_lint": true},
                 "module_commands": {"compile": true, "unit_tests": true, "android_lint": true},
             }), encoding="utf-8")
+            # Its own repository: inside the kit's, the gate would scan the kit's branch for secrets.
+            git = ["git", "-C", str(root)]
+            subprocess.run([*git, "init", "-q"], check=True)
+            subprocess.run([*git, "add", "-A"], check=True)
+            subprocess.run([*git, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base"], check=True)
             configure(root, overrides)
             run(root, {"id": "V-4", "title": "Change ProfileScreen", "type": "chore"})
             implement(root)

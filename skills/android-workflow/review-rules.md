@@ -7,7 +7,7 @@ Findings that keep coming back become ast-grep rules that never enter the app's 
 (every app; an app file of the same name wins). A rule's `severity: error` is `block` (gate fails,
 the Implementer fixes it), anything else `warn` (reported to the Implementer and the Reviewer, never a
 failure). They match only lines the change adds, so old code never trips them. Without `ast-grep`
-(`brew install ast-grep`) the step is skipped, never failed.
+installed the step is skipped, never failed.
 
 When the developer asks for patterns or a new rule ("review patterns", "vira regra", "cria uma regra local"):
 

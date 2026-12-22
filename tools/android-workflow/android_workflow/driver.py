@@ -1,8 +1,8 @@
 """The driver: a deterministic loop that takes a ticket from `start` to its PR's merge without an LLM orchestrator.
 
 `next` already decides every step from the run's files; an orchestrator session only carried each answer out,
-rereading a large context on every turn (about 60% of the workflow's spend). The driver carries the answers
-out by code instead:
+rereading a large context on every turn (the largest part of the workflow's spend). The driver carries
+the answers out by code instead:
 
 - a command (`command`, `then`, `also`, the gate, a build) runs as a process;
 - a `spawn` launches the `aw-*` agent headless (`claude -p --agent`, or `codex exec`), and its end is

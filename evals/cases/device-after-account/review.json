@@ -5,7 +5,7 @@
   "concerns": [],
   "suggestions": [],
   "verified": [
-    "the badge shows only for Session.tier == \"plus\"; a null tier still redirects to LoginActivity"
+    "the badge shows only for Session.tier == \"pro\"; a null tier still redirects to LoginActivity"
   ],
   "reviewed_tree": "{TREE}"
 }

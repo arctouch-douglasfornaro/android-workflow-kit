@@ -125,7 +125,7 @@ it runs once per build configuration and every later run trusts what it records.
 | PR Watcher | `gh`, logged in (GitHub only) |
 | Device check | A phone or emulator in `adb devices`, or just an emulator created once in Android Studio (Device Manager): the workflow opens it when nothing is connected. Maestro is installed automatically on first use |
 | Jira tickets | A Jira connector (MCP) in your coding tool, so the ticket text is fetched for you |
-| An app behind a login | Test accounts by kind in `device.accounts` (e.g. `free`, `plus`), their values in a local file outside the repo and the app's `.ai/flows/_login.yaml`: `android-workflow accounts init --target .` adds an empty entry per kind for you to fill. The CLI logs each flow's account in; agents never see the credentials |
+| An app behind a login | Test accounts by kind in `device.accounts` (e.g. `free`, `pro`), their values in a local file outside the repo and the app's `.ai/flows/_login.yaml`: `android-workflow accounts init --target .` adds an empty entry per kind for you to fill. The CLI logs each flow's account in; agents never see the credentials |
 | A state no account reaches | The Device climbs: other data, data it creates on the test account, another account kind, then a forced scenario: a small patch at the seam the code decides that state (`## Scenario seams` in the profile), built into the APK by `CLI device scenario` and reverted at once, never in the PR, and disclosed per AC. An AC nothing reached but this change's unit tests prove opens the PR ready, saying so |
 | A condition hard to set by hand | device-driving §7 says how per condition (background and return, process death, rotation, a runtime theme or font change, a window size, split screen, offline, event payload fields). The Device writes an AC off only with what it tried (`tried:`), which `log` checks; an AC proved by unit tests, renders or a follow-up never counts as "not verified" in the PR or the review |
 
@@ -221,7 +221,7 @@ CLI picks render, device or both per acceptance criterion. `CLI render prefer --
 With the Android CLI installed, a state can also be an existing @Preview drawn by `android preview render`
 in layoutlib: a few seconds per run, one frame per multipreview variant, and the component tree's texts and
 test tags to check against the AC. Static states the Render analyst writes are drawn the same way, as a
-generated @Preview (9-18 s instead of 24-78 s on a real module); taps and typing, qualifiers and font weight
+generated @Preview (a fraction of Robolectric's time); taps and typing, qualifiers and font weight
 stay on Robolectric, which draws a custom font's weight right where layoutlib may not. A @Preview that needs
 Hilt fails there. The same @Preview can be drawn on the base commit too, so the PR and the review show it
 before and after.

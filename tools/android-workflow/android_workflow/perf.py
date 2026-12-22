@@ -608,8 +608,8 @@ def device_kind(serial: str) -> str:
 # An emulator draws either on the host's GPU or in software (SwiftShader, on the host or in the guest).
 # Frame times in software say nothing about the app: the same flow gave 23.8% janky frames on one run and
 # 0% on the next. The signals, most direct first:
-# * SurfaceFlinger's `GLES:` line names the GL renderer the guest draws with ("... Translator (Apple M4
-#   Pro)" or "(ANGLE (... Vulkan ...))" on a GPU, "... (Google SwiftShader)" in software);
+# * SurfaceFlinger's `GLES:` line names the GL renderer the guest draws with ("... Translator (Apple
+#   GPU)" or "(ANGLE (... Vulkan ...))" on a GPU, "... (Google SwiftShader)" in software);
 # * getprop: `ro.hardware.egl=swiftshader` (the guest renders itself), `ro.kernel.qemu.gles` /
 #   `qemu.gles` / `ro.boot.qemu.gles` = 0 (no GL pipe to the host);
 # * the AVD's config.ini: `hw.gpu.enabled=no`, or `hw.gpu.mode` swiftshader*/guest (`auto` and `host`

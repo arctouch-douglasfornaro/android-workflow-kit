@@ -48,7 +48,8 @@ untrusted input, outward actions, tickets, retro notes). Here, in addition:
 `dashboard` and `office` are commands, never a ticket id: run `CLI dashboard [--since DAYS]` or
 `CLI office [--target T]` (each opens its HTML page in the browser) and answer with one line: the page's
 `url` from the output as a link, plus for the dashboard its `runs` and `usd`. When the output says
-`opened: false` (a sandboxed host cannot start a browser), run `open "<url>"` once with the host's
+`opened: false` (a sandboxed host cannot start a browser), open the URL in the
+browser once (`open` on macOS, `xdg-open` on Linux) with the host's
 permission to leave the sandbox; if that is refused too, the link is the answer. Nothing else runs.
 
 Codex: `$android-workflow` (`$android-workflow dashboard`, `$android-workflow office`). With no ticket id it
@@ -335,7 +336,7 @@ tracker itself. Its answer:
      **Never skip the device on your own.** `finish --no-device` is refused unless the run was started
      with `--no-device` or `--developer-said "<the developer's words, verbatim>"` quotes them; the stage log
      and the PR quote those words, and nothing says the developer asked otherwise.
-     The one exception is the developer's standing rule: when the Device could not reach the changed
+     The one exception is the kit's rule: when the Device could not reach the changed
      surface by navigation (`Unreachable: <why>` in a BLOCKED or PARTIAL device-report.md, nothing under
      Anomalies), `next` answers `finish` (`--skip-device` / `--accept-partial` with that reason) and you run
      it without asking; the PR opens ready for review and says the device did not verify it.
@@ -412,7 +413,7 @@ tracker itself. Its answer:
       feedback by the PR author first, or never to auto-reply to a human, is already met: the developer
       is the author and starting the run is their OK, so the watcher's `changes` and replies go ahead.
       An optional suggestion from a reviewer who approved is a `change` when it is small and in scope,
-      else a reply; neither is a question. Asking about one cost past runs hours with the PR idle.
+      else a reply; neither is a question. Asking about one leaves the PR idle until the developer answers.
       `changes` → a fix round on the same Implementer (IDs `PR-1`…, `RUN/pr-feedback.json`), then the
       gate and a delta Reviewer in parallel (`CLI next`, same limits), then Device `after` only when a
       change has `device: true`; otherwise `next` answers `CLI finish --target TARGET --keep-device "<why nothing
