@@ -65,7 +65,7 @@ commit, so a change is judged against the run before it.
 The same cases run with Codex as the agent, so a kit change is measured on both hosts:
 `EVAL run --host codex --cases A,B` (or `--affected --host codex`, which compares with Codex's own
 history) does every step. By hand, after `prepare`, `EVAL agent --run ID` (background Bash, up to 3 h) runs the case's agent with `codex exec`
-on the case's tier (strong `gpt-6.1-sol` high, standard `gpt-6.1-terra` medium, fast `gpt-6-luna` low),
+with the Codex role profile, or the case's tier for an end-to-end run (strong `gpt-6.2-sol` high, standard `gpt-6.1-terra` medium, fast `gpt-6-luna` low),
 pointed at the role file as Codex's `spawn_agent` would, and saves its last message to `return_file`;
 its log is `runs/<run>/agent.log`. Then `check`, `judge` (it picks Claude for a Codex agent and refuses
 Codex) and `record` as above. Each host keeps its own history: `report` shows a row per case and host,

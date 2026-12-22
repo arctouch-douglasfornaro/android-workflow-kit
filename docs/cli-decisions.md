@@ -1262,3 +1262,12 @@ driver runs only CLI commands, so it handed the text to its cheap model, which m
 run asked the same question again in a loop. `CLI device again` records the choice against the current
 report's hash, and `next` answers the normal Device spawn (serial, replay, capture plan). Keyed to the
 report, the choice lapses when the Device rewrites it, so a second partial report asks again.
+
+## Codex launches use the role's profile
+
+Claude Code maps each stage's tier to its Claude model. Codex roles keep the model and effort in
+their TOML profile for each launch and resume. The driver passes both as CLI arguments, including
+for small reviews and fix rounds. Native Codex delegation uses the same profiles. When a session
+cannot spawn the named role, the orchestrator uses the headless launcher with the same stage
+prompt, and keeps the returned session id for later rounds. Launching a generic subagent would
+inherit the parent model and can change both the work and its cost.

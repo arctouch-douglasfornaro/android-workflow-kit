@@ -28,14 +28,14 @@ import time
 from pathlib import Path
 from typing import Any
 
+from android_workflow import codex_profiles
+
 SECOND_FILE = "review.second.json"
 FIRST_FILE = "review.first.json"  # the first Reviewer's own review.json, kept when a second one is merged
 REQUEST_FILE = "review.second.request.json"  # the second Reviewer's entry when the CLI runs it on another provider
 REPLY_FILE = "review.second.reply.md"
 MODES = ("auto", "single", "always")
 ENGINES = ("same", "other", "claude", "codex")
-# The second Reviewer's model per provider (`review.second_model` overrides it): the strong tier.
-SECOND_MODELS = {"codex": ("gpt-6.2-sol", "high"), "claude": ("opus", None)}
 SECOND_TIMEOUT_SECONDS = 3600
 DEFAULT_THRESHOLD = 4
 FOCUS = {
@@ -250,7 +250,7 @@ def remote(target: Path, agent_dir: Path, entry: dict[str, Any], host: str | Non
                                  + str(entry.get("note") or "")}
     if not engine:
         return entry
-    model, effort = SECOND_MODELS[engine]
+    model, effort = codex_profiles.profile("aw-reviewer") if engine == "codex" else ("opus", None)
     model = config(target)["second_model"] or model
     request = {key: value for key, value in entry.items() if key not in {"agent", "note"}}
     request.update({"engine": engine, "model": model, "effort": effort, "status": "requested",
@@ -311,19 +311,21 @@ def run_second(target: Path, agent_dir: Path, runner: Any = None) -> dict[str, A
     wrote a valid `review.second.json`. A failure is recorded, so the next answer spawns the host's own."""
     request = _read(agent_dir / REQUEST_FILE)
     engine = request.get("engine")
-    if engine not in SECOND_MODELS:
+    if engine not in ("claude", "codex"):
         return {"status": "error", "error": f"no second Reviewer requested on another provider ({REQUEST_FILE})"}
     from android_workflow.review_inbox import child_env
 
     prompt = second_prompt(target, agent_dir, request)
     reply = agent_dir / REPLY_FILE
-    model = str(request.get("model") or SECOND_MODELS[engine][0])
     if engine == "codex":
-        effort = request.get("effort") or SECOND_MODELS["codex"][1]
+        default_model, default_effort = codex_profiles.profile("aw-reviewer")
+        model = str(request.get("model") or default_model)
+        effort = request.get("effort") or default_effort
         command = ["codex", "exec", "-C", str(target), "--skip-git-repo-check",
                    "--dangerously-bypass-approvals-and-sandbox", "-m", model,
                    "-c", f"model_reasoning_effort={effort}", "-o", str(reply), prompt]
     else:
+        model = str(request.get("model") or "opus")
         command = ["claude", "-p", "--agent", "aw-reviewer", "--model", model, "--permission-mode",
                    "bypassPermissions", "--strict-mcp-config", "--output-format", "text", "--", prompt]
     (agent_dir / SECOND_FILE).unlink(missing_ok=True)

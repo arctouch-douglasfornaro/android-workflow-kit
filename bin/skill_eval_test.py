@@ -180,7 +180,9 @@ class SkillEvalTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 skill_eval.judge(prepared["id"], "codex")
             judged = skill_eval.judge(prepared["id"])
-        self.assertEqual((ran["host"], ran["model"]), ("codex", skill_eval.CODEX_TIERS[prepared["tier"] or "standard"][0]))
+        self.assertEqual(prepared["tier"], "standard")
+        self.assertEqual((ran["host"], ran["model"]), ("codex", "gpt-6.2-sol"))
+        self.assertIn("model_reasoning_effort=high", calls[0])
         self.assertIn("agents/aw-setup.md", calls[0][-1])
         self.assertTrue(calls[0][-1].endswith(prepared["prompt"]))
         self.assertEqual((calls[-1][0], judged["score"]), ("claude", 8))

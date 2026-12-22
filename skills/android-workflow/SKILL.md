@@ -110,7 +110,7 @@ A tracker with no GitHub autolink (Linear) gets a clickable ticket in the PR bod
 | Delivery | `aw-delivery` | fast | after `finish`, unless `--no-commit`: writes the PR body, runs `CLI deliver` |
 | PR Watcher | `aw-pr-watcher` | standard | after the PR opens, unless `--no-watch`: triages new comments and failing checks, answers on the PR |
 
-Tier maps to opus/sonnet/haiku on Claude Code; Codex models per tier are in the kit README (*Hosts*);
+Tier maps to opus/sonnet/haiku on Claude Code; Codex uses the model and effort declared for each role;
 Cursor and Gemini inherit the session model.
 
 ### Terms
@@ -140,8 +140,13 @@ its prompt is not readable on disk, so the name is how the office tells whose to
 | Other with subagents | generic subagent: "Read `<skill>/agents/aw-<role>.md` and act as that role. Inputs: …" | same |
 | No subagents | run the role inline: read only that role file, do it, write its artifact, then drop it from working memory | — |
 
-If a named agent is not registered, use the generic-subagent row, never skip the role. Missing
-registrations: run `~/.ai/link.sh` once (it links every host's folder to this kit).
+On Codex, if the named type is unavailable, put the same stage prompt in a temporary file and run
+`CLI codex-agent --target TARGET --role aw-<role> --prompt-file PROMPT` in the background.
+It returns the agent's `text`, `tokens` and `session`; use `--resume SESSION` for later rounds.
+Use the named role or this command for every Codex stage. A generic Codex agent inherits the session
+model, so a previous generic thread needs a new named or headless agent. If the configured launch
+fails, report the error and pause that stage. For other hosts, an unavailable named agent uses the
+generic-subagent row. Missing registrations: run `~/.ai/link.sh` once.
 
 ## Commands (exact syntax; do not probe with `--help`)
 
@@ -277,9 +282,8 @@ tracker itself. Its answer:
      visible change is `ui`), then `next`.
    - `spawn`: spawn (or, with `resume`, resume) `agent` with `mode`, `level`, `ids` (fix-round
      finding IDs), `read` (the reports they come from) and `premise` when present (the same check failed
-     two rounds in a row: pass it as is), as in *How to delegate*. With `tier:
-     standard` use the standard tier (Claude Code: `model: sonnet`; Codex: `model: gpt-6.1-terra`, reasoning
-     `medium`, when `spawn_agent` takes model overrides, else the agent's own `.toml` model).
+     two rounds in a row: pass it as is), as in *How to delegate*. On Claude Code, `tier: standard`
+     uses Sonnet. On Codex, each role keeps its configured model and reasoning effort for all rounds.
      `also` lists commands to start in the same turn, in the background (the emulator, the base
      build, a second `next` that says whether to capture the device `before`). `slices` → one
      `aw-implementer` per slice in the same turn, each logged with `--stage Implementer --slice S<n>`.

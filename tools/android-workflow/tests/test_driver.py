@@ -753,6 +753,21 @@ class HelpersTest(unittest.TestCase):
         for argv in (host.agent_command("aw-planner", "hi", "strong", None), resumed, host.step_command("hi", "x")):
             self.assertIn("--json", argv, "the driver reads the agent's events while it works")
 
+    def test_codex_agent_model_and_effort_follow_the_role_even_on_resume(self) -> None:
+        host = driver.CodexHost(Path("/app"))
+        cases = (("aw-planner", "strong", "gpt-6.2-sol", "high"),
+                 ("aw-reviewer", "standard", "gpt-6.2-sol", "high"),
+                 ("aw-implementer", "standard", "gpt-6.1-terra", "medium"),
+                 ("aw-delivery", "fast", "gpt-6-luna", "low"))
+        for role, tier, model, effort in cases:
+            for session in (None, "prior-session"):
+                with self.subTest(role=role, session=session):
+                    argv = host.agent_command(role, "stage input", tier, session)
+                    self.assertEqual(argv[argv.index("--model") + 1], model)
+                    self.assertIn(f'model_reasoning_effort="{effort}"', argv)
+        with self.assertRaisesRegex(ValueError, "no Codex profile"):
+            host.agent_command("aw-unknown", "stage input", "strong", None)
+
     def test_agent_results_from_the_event_streams(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             out, err = Path(tmp) / "out", Path(tmp) / "err"

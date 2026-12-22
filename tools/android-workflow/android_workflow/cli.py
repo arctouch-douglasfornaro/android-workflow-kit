@@ -5124,6 +5124,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     work_parser.add_argument("--title", help="launch: the ticket's title")
     work_parser.add_argument("--agent", choices=("claude", "codex"), help="launch: the agent the tab runs")
     work_parser.add_argument("--dry-run", action="store_true", dest="dry_run", help="launch: write the launcher only")
+    codex_role_parser = subparsers.add_parser("codex-agent", help="run a workflow role at its configured Codex model and effort")
+    codex_role_parser.add_argument("--target", required=True, type=Path)
+    codex_role_parser.add_argument("--role", required=True, help="workflow role name, such as aw-planner")
+    codex_role_parser.add_argument("--prompt-file", required=True, type=Path, help="file with the stage inputs and prompt")
+    codex_role_parser.add_argument("--resume", help="resume the session id returned by an earlier call for this role")
     office_parser = subparsers.add_parser("office", help="open the page that shows the agents of every app and run")
     office_parser.add_argument("--target", type=Path, help="open it at this app's current run (and refresh its runs)")
     office_parser.add_argument("--no-open", action="store_true", help="only print the page's path")
@@ -5348,6 +5353,10 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
     if (target / ".ai").resolve() == KIT_ROOT.resolve() or target == KIT_ROOT.resolve() or toolkit(target / ".ai") or toolkit(target):
         # `--target ~` would write runs (and the office) inside the toolkit itself.
         raise ValueError(f"{target} is not an Android app: pass the app folder with --target")
+    if args.command == "codex-agent":
+        from android_workflow.driver import run_codex_agent
+
+        return run_codex_agent(target, args.role, args.prompt_file.read_text(encoding="utf-8"), args.resume)
     ensure_gitignore(target)
     guarded = args.command if args.command in {"next", "gate", "finish", "deliver"} else (
         "sync" if args.command == "pr" and getattr(args, "action", None) == "sync" else None)
@@ -5919,7 +5928,7 @@ def main(argv: list[str] | None = None) -> int:
     toolenv.prepare(args.target.resolve() if getattr(args, "target", None) else None)
     try:
         result, code = _dispatch(args)
-        if args.target:
+        if args.target and args.command != "codex-agent":
             refresh_office(args.target.resolve())
         banner = None
         if (args.command in OFFICE_URL_COMMANDS or (args.command == "triage" and args.triage_action == "start")) \

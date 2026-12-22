@@ -547,7 +547,7 @@ Answer with JSON only: {{"scores": [{{"id": "...", "score": 0, "reason": "..."}}
 
 
 # The agent's tier on Codex: the same models the `~/.codex/agents/aw-*.toml` set.
-CODEX_TIERS = {"strong": ("gpt-6.1-sol", "high"), "standard": ("gpt-6.1-terra", "medium"), "fast": ("gpt-6-luna", "low")}
+CODEX_TIERS = {"strong": ("gpt-6.2-sol", "high"), "standard": ("gpt-6.1-terra", "medium"), "fast": ("gpt-6-luna", "low")}
 AGENT_TIMEOUT_SECONDS = 3 * 3600
 
 
@@ -575,8 +575,14 @@ def run_agent(run_id: str, host: str = "codex", model: str | None = None, effort
     if host != "codex":
         raise ValueError("host must be codex or claude")
     run = load_run(run_id)
-    tier_model, tier_effort = CODEX_TIERS.get(str(run.get("tier") or "standard"), CODEX_TIERS["standard"])
-    model, effort = model or tier_model, effort or tier_effort
+    if run["agent"].startswith("aw-"):
+        sys.path.insert(0, str(KIT / "tools" / "android-workflow"))
+        from android_workflow.codex_profiles import profile
+
+        default_model, default_effort = profile(run["agent"])
+    else:
+        default_model, default_effort = CODEX_TIERS.get(str(run.get("tier") or "standard"), CODEX_TIERS["standard"])
+    model, effort = model or default_model, effort or default_effort
     flags = ["--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox", "-m", model,
              "-c", f"model_reasoning_effort={effort}", "-o", run["return_file"]]
     started = dt.datetime.now()
@@ -967,7 +973,7 @@ def main(argv: list[str] | None = None) -> int:
     agent_parser.add_argument("--run", required=True)
     agent_parser.add_argument("--host", default="codex", choices=("codex", "claude"))
     agent_parser.add_argument("--model", help="default: the case's tier (Claude strong opus, standard sonnet, fast haiku; "
-                                              "Codex strong gpt-6.1-sol, standard gpt-6.1-terra, fast gpt-6-luna)")
+                                              "Codex workflow role profile, or the case tier for end-to-end runs)")
     agent_parser.add_argument("--effort", choices=("low", "medium", "high", "xhigh"))
     prepare_parser = sub.add_parser("prepare")
     prepare_parser.add_argument("--case", required=True)

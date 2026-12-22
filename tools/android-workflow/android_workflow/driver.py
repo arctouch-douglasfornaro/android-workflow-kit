@@ -29,6 +29,7 @@ import shlex
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -47,7 +48,6 @@ NOTES_FILE = "notes.jsonl"  # what the developer told the run while it went (`CL
 LOG_FILE = "driver.log"
 ANOMALIES_FILE = "anomalies.jsonl"  # every step off the deterministic path: what tests and evals count
 CLAUDE_MODELS = {"strong": "opus", "standard": "sonnet", "fast": "haiku"}
-CODEX_STANDARD = "gpt-6.1-terra"
 ROLES = {"aw-planner": "Planner", "aw-implementer": "Implementer", "aw-tech-lead": "Tech Lead",
          "aw-reviewer": "Reviewer", "aw-device": "Device", "aw-delivery": "Delivery", "aw-pr-watcher": "PR Watcher",
          "aw-setup": "Setup", "aw-media": "Media"}
@@ -366,15 +366,15 @@ class CodexHost(Host):
 
     def agent_command(self, agent: str, prompt: str, tier: str, session: str | None,
                       new_session: str | None = None) -> list[str]:
-        pointer = ""
-        if agent.startswith("aw-"):
-            pointer = (f"Read `{AGENTS_DIR / (agent + '.md')}` and act exactly as that role: it is the "
-                       "agent the workflow spawned.\n\n")
-        model = ["-m", CODEX_STANDARD] if tier == "standard" else []
-        flags = [*CODEX_SANDBOX, *model]
+        from android_workflow.codex_profiles import profile
+
+        model, effort = profile(agent)
+        pointer = (f"Read `{AGENTS_DIR / (agent + '.md')}` and act exactly as that role: it is the "
+                   "agent the workflow spawned.\n\n")
+        flags = [*CODEX_SANDBOX, "--model", model, "-c", f"model_reasoning_effort={json.dumps(effort)}"]
         if session:
-            return ["codex", "exec", "resume", "--json", *flags, session, prompt]
-        return ["codex", "exec", "--json", "-C", str(self.target), *flags, pointer + prompt]
+            return ["codex", "exec", "resume", "--json", *flags, "--", session, prompt]
+        return ["codex", "exec", "--json", "-C", str(self.target), *flags, "--", pointer + prompt]
 
     def step_command(self, prompt: str, model: str) -> list[str]:
         return ["codex", "exec", "--json", "-C", str(self.target), *CODEX_SANDBOX, prompt]
@@ -1627,6 +1627,27 @@ def _popen(argv: list[str], out: Path, err: Path, cwd: Path, env: dict[str, str]
     with out.open("w", encoding="utf-8") as stdout, err.open("w", encoding="utf-8") as stderr:
         return subprocess.Popen(argv, cwd=str(cwd), stdout=stdout, stderr=stderr, stdin=subprocess.DEVNULL, env=env,
                                 start_new_session=True)
+
+
+def run_codex_agent(target: Path, role: str, prompt: str, resume: str | None) -> tuple[dict[str, Any], int]:
+    """A Codex orchestrator can delegate with the same model selection as the driver."""
+    if not prompt.strip():
+        raise ValueError("the Codex agent prompt is empty")
+    host = CodexHost(target)
+    argv = host.agent_command(role, "AW_DRIVER=1\n" + prompt, agent_tier(role), resume)
+    with tempfile.TemporaryDirectory(prefix="aw-codex-agent-") as temp:
+        out, err = Path(temp) / "events.jsonl", Path(temp) / "stderr"
+        proc = _popen(argv, out, err, target, os.environ.copy())
+        try:
+            proc.wait(timeout=AGENT_TIMEOUT)
+        except (subprocess.TimeoutExpired, KeyboardInterrupt):
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+            raise ValueError(f"{role} was interrupted before it returned") from None
+        result = host.result(out, err, proc.returncode)
+    return {"status": "ok" if result.ok else "error", "session": result.session,
+            "text": result.text, "tokens": result.tokens}, 0 if result.ok else 1
 
 
 # ---------------------------------------------------------------- before `start`
