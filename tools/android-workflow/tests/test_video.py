@@ -47,8 +47,8 @@ class DecisionTests(unittest.TestCase):
             "Offline, the error banner offers Retry and retrying loads the list": "video",
             "The title uses the brand color": "still",
             "O ícone de favorito tem 24dp": "still",
-            "Logs the analytics event set_created once": "events",
-            "Plays the pronunciation audio": "events",
+            "Logs the analytics event note_created once": "events",
+            "Plays the alert sound": "events",
             "The feature works as described": "video",  # on doubt, a clip
             "Opening note 1 shows Edited on Nov 14, 2023 under the title": "still",  # a state, once open
             "Tapping a note opens its detail": "video",

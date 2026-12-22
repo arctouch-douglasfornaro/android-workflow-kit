@@ -229,16 +229,16 @@ class RoutingTests(unittest.TestCase):
         with AndroidProject() as root:
             run(root, {"id": "APP-3", "title": "Apply eligibility", "type": "feature", "business_questions": [
                 {"id": "q1", "question": "Which users?"}, {"id": "q2", "question": "Which screen?"}]})
-            second = resume(root, "q2", "Set page")
-            self.assertEqual(second["last_answer"], {"id": "q2", "question": "Which screen?", "answer": "Set page"})
+            second = resume(root, "q2", "Note list")
+            self.assertEqual(second["last_answer"], {"id": "q2", "question": "Which screen?", "answer": "Note list"})
             self.assertEqual(second["pending_question"]["id"], "q1")
             with self.assertRaises(ValueError):
                 resume(root, "q2", "Home")  # already answered
             corrected = resume(root, "q2", "Home", correct=True)
             self.assertEqual(corrected["answers"]["q2"], "Home")
-            done = resume(root, "q1", "Teachers")
+            done = resume(root, "q1", "Admins")
         self.assertEqual(done["status"], "awaiting_host")
-        self.assertEqual(done["answers"], {"q1": "Teachers", "q2": "Home"})
+        self.assertEqual(done["answers"], {"q1": "Admins", "q2": "Home"})
 
 
 class HostDrivenTests(unittest.TestCase):

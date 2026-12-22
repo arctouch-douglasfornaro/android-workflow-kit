@@ -1439,25 +1439,25 @@ class ReplayTests(unittest.TestCase):
 
     def test_event_flows_run_in_one_call_and_each_counts_only_its_own_lines(self) -> None:
         self.event_flows()
-        tap = '"eventName":"step_clicked","set_id":7,"email":"x@y.z"'
-        (self.flows / "a-games.yaml").write_text(
-            "- launchApp\n# aw-events: \"eventName\":\"step_clicked\"\n# aw-events-tag: QZ_EVENTLOG\n"
-            "# aw-events-count: 1\n# aw-events-fields: eventName set_id\n"
-            f"# EMIT QZ_EVENTLOG {{{tap}}}\n# EMIT Other {{{tap}}}\n", encoding="utf-8")
+        tap = '"eventName":"step_clicked","note_id":7,"email":"x@y.z"'
+        (self.flows / "a-taps.yaml").write_text(
+            "- launchApp\n# aw-events: \"eventName\":\"step_clicked\"\n# aw-events-tag: APP_EVENTLOG\n"
+            "# aw-events-count: 1\n# aw-events-fields: eventName note_id\n"
+            f"# EMIT APP_EVENTLOG {{{tap}}}\n# EMIT Other {{{tap}}}\n", encoding="utf-8")
         (self.flows / "b-order.yaml").write_text(
-            "- launchApp\n# aw-events: QZ_EVENTLOG: .*\"eventName\":\"shown\"\n# aw-events-count: 2..\n"
-            '# EMIT QZ_EVENTLOG {"eventName":"shown"}\n# EMIT QZ_EVENTLOG {"eventName":"shown"}\n'
-            '# EMIT QZ_EVENTLOG {"eventName":"noise"}\n', encoding="utf-8")
+            "- launchApp\n# aw-events: APP_EVENTLOG: .*\"eventName\":\"shown\"\n# aw-events-count: 2..\n"
+            '# EMIT APP_EVENTLOG {"eventName":"shown"}\n# EMIT APP_EVENTLOG {"eventName":"shown"}\n'
+            '# EMIT APP_EVENTLOG {"eventName":"noise"}\n', encoding="utf-8")
         result, code = self.replay()
         self.assertEqual((result["status"], code), ("replayed", 0))
-        self.assertEqual(result["batch"]["flows"], ["a-games.yaml", "b-order.yaml"])
+        self.assertEqual(result["batch"]["flows"], ["a-taps.yaml", "b-order.yaml"])
         self.assertEqual(result["batch"]["alone"], [])
-        games, order = result["flows"]
-        self.assertEqual((games["events"]["matches"], games["events"]["expected"]), (1, "1..1"))
+        taps, order = result["flows"]
+        self.assertEqual((taps["events"]["matches"], taps["events"]["expected"]), (1, "1..1"))
         self.assertEqual((order["events"]["matches"], order["events"]["expected"]), (2, "2.."))
-        kept = Path(games["events"]["file"]).read_text(encoding="utf-8")
-        self.assertEqual(kept, 'eventName="step_clicked" set_id=7\n')  # only the named fields, never the email
-        self.assertEqual((self.bin / "maestro-batches.log").read_text(), "a-games b-order\n")
+        kept = Path(taps["events"]["file"]).read_text(encoding="utf-8")
+        self.assertEqual(kept, 'eventName="step_clicked" note_id=7\n')  # only the named fields, never the email
+        self.assertEqual((self.bin / "maestro-batches.log").read_text(), "a-taps b-order\n")
         calls = (self.bin / "adb-calls.log").read_text()
         self.assertEqual(calls.count("logcat -v epoch"), 1)  # one read for the whole call
         self.assertNotIn("logcat -c", calls)  # never cleared between flows
@@ -1466,7 +1466,7 @@ class ReplayTests(unittest.TestCase):
         self.event_flows()
         (self.flows / "a.yaml").write_text(
             '- launchApp\n# aw-events: "eventName":"clicked"\n# aw-events-count: 1\n'
-            '# EMIT QZ_EVENTLOG {"eventName":"clicked"}\n# EMIT QZ_EVENTLOG {"eventName":"clicked"}\n', encoding="utf-8")
+            '# EMIT APP_EVENTLOG {"eventName":"clicked"}\n# EMIT APP_EVENTLOG {"eventName":"clicked"}\n', encoding="utf-8")
         before, _ = self.replay("--phase", "before")  # the base build lacks the event by design: not checked
         self.assertNotEqual(before["flows"][0]["status"], "failed")
         result, _ = self.replay()

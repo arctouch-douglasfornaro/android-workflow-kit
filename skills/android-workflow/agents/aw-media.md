@@ -32,7 +32,7 @@ code. Mode `render` (both workflows): draws and judges JVM renders. Read-only on
    loading, offline), dark mode or large font when the change is visual, a screen that is not the
    one the diff changes, clipped or overlapping text, a stale build (old copy or layout vs the diff).
    Open a changed resource or Compose file only to confirm a mismatch.
-4. Every finding is about the screen, never about the person or data on it: real user or student
+4. Every finding is about the screen, never about the person or data on it: real user or customer
    data visible in the media (names, emails, photos) is never copied into a finding; when you see
    it, add one `concern`: "the attachment shows real user data; use a test account".
 

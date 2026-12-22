@@ -12,9 +12,9 @@ from android_workflow.cli import setup_spawns
 
 MANIFEST = """<manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <application>
-    <activity android:name=".set.SetPageActivity" />
+    <activity android:name=".list.NoteListActivity" />
     <activity
-        android:name="com.example.learn.LearnActivity" />
+        android:name="com.example.editor.EditorActivity" />
     <activity android:name=".debug.DebugMenuActivity" />
   </application>
 </manifest>
@@ -31,10 +31,10 @@ class FeatureMapTests(unittest.TestCase):
         (self.root / "app/src/main/res/navigation/home.xml").write_text("<navigation/>")
         (self.root / "app/src/test").mkdir(parents=True)
         (self.root / "app/src/test/AndroidManifest.xml").write_text(
-            MANIFEST.replace("SetPageActivity", "TestOnlyActivity"))
-        (self.root / "feature/folders/src/main/kotlin").mkdir(parents=True)
-        (self.root / "feature/folders/src/main/kotlin/FoldersNav.kt").write_text(
-            "fun NavGraphBuilder.folders() { composable(\"folders\") { } }\n")
+            MANIFEST.replace("NoteListActivity", "TestOnlyActivity"))
+        (self.root / "feature/settings/src/main/kotlin").mkdir(parents=True)
+        (self.root / "feature/settings/src/main/kotlin/SettingsNav.kt").write_text(
+            "fun NavGraphBuilder.settings() { composable(\"settings\") { } }\n")
 
     def write_map(self, surfaces: str, not_mapped: str = "") -> None:
         path = feature_map.map_path(self.root)
@@ -45,9 +45,9 @@ class FeatureMapTests(unittest.TestCase):
 
     def test_entry_points_are_release_activities_and_navigation_graphs(self) -> None:
         keys = {entry["key"] for entry in feature_map.entry_points(self.root)}
-        self.assertEqual(keys, {"SetPageActivity", "LearnActivity", "DebugMenuActivity",
+        self.assertEqual(keys, {"NoteListActivity", "EditorActivity", "DebugMenuActivity",
                                 "app/src/main/res/navigation/home.xml",
-                                "feature/folders/src/main/kotlin/FoldersNav.kt"})
+                                "feature/settings/src/main/kotlin/SettingsNav.kt"})
 
     def test_no_map_is_missing(self) -> None:
         result = feature_map.status(self.root, self.root)
@@ -55,44 +55,44 @@ class FeatureMapTests(unittest.TestCase):
         self.assertEqual(result["uncovered_count"], 5)
 
     def test_unmapped_entry_points_make_it_stale_and_not_mapped_globs_cover_them(self) -> None:
-        self.write_map("| Set page | `SetPageActivity` | 1. Launch → tap a set | | | | `app/src/main/Set.kt:3` |\n")
+        self.write_map("| Note list | `NoteListActivity` | 1. Launch → tap Notes | | | | `app/src/main/NoteList.kt:3` |\n")
         stale = feature_map.status(self.root, self.root)
         self.assertEqual(stale["status"], "stale")
-        self.assertNotIn("SetPageActivity", stale["uncovered"])
+        self.assertNotIn("NoteListActivity", stale["uncovered"])
         self.write_map(
-            "| Set page | `SetPageActivity` | 1. Launch → tap a set | | | | `app/src/main/Set.kt:3` |\n"
-            "| Learn | LearnActivity | Set page → Learn | example://learn | | | |\n"
+            "| Note list | `NoteListActivity` | 1. Launch → tap Notes | | | | `app/src/main/NoteList.kt:3` |\n"
+            "| Editor | EditorActivity | Note list → Editor | example://editor | | | |\n"
             "| Home | | Launch | | | | app/src/main/res/navigation/home.xml |\n",
-            "| *Debug* | debug only |\n| feature/folders/** | not shipped |\n")
+            "| *Debug* | debug only |\n| feature/settings/** | not shipped |\n")
         result = feature_map.status(self.root, self.root)
         self.assertEqual(result["uncovered"], [])
-        self.assertEqual(result["incomplete_rows"], ["Learn"])  # no Source
+        self.assertEqual(result["incomplete_rows"], ["Editor"])  # no Source
         self.assertEqual(result["status"], "stale")
-        self.assertEqual(result["orphans"], ["Set page"])  # app/src/main/Set.kt does not exist
+        self.assertEqual(result["orphans"], ["Note list"])  # app/src/main/NoteList.kt does not exist
 
     def test_an_activity_name_inside_another_does_not_cover_it(self) -> None:
-        self.write_map("| New set page | NewSetPageActivity | Launch | | | | x.kt |\n")
-        self.assertIn("SetPageActivity", feature_map.status(self.root, self.root)["uncovered"])
+        self.write_map("| New note list | NewNoteListActivity | Launch | | | | x.kt |\n")
+        self.assertIn("NoteListActivity", feature_map.status(self.root, self.root)["uncovered"])
 
     def test_learn_adds_and_replaces_rows_and_keeps_human_text(self) -> None:
-        self.write_map("| Set page | SetPageActivity | old route | | | | a.kt |\n")
+        self.write_map("| Note list | NoteListActivity | old route | | | | a.kt |\n")
         path = feature_map.map_path(self.root)
         path.write_text(path.read_text() + "\n## Notes\n\nHuman note stays.\n")
         rows = self.root / "rows.md"
         rows.write_text("## Surfaces\n\n| Surface | Entry | How to reach | Source |\n|---|---|---|---|\n"
-                        "| set page | SetPageActivity | Launch → Recents → tap set | a.kt:9 |\n"
-                        "| Learn | LearnActivity | Set page → Learn | b.kt:1 |\n")
+                        "| note list | NoteListActivity | Launch → Recents → tap Notes | a.kt:9 |\n"
+                        "| Editor | EditorActivity | Note list → Editor | b.kt:1 |\n")
         result = feature_map.learn(self.root, rows)
-        self.assertEqual((result["added"], result["replaced"]), (["Learn"], ["set page"]))
+        self.assertEqual((result["added"], result["replaced"]), (["Editor"], ["note list"]))
         text = path.read_text()
         surfaces, _ = feature_map.parse(text)
-        self.assertEqual([row["How to reach"] for row in surfaces], ["Launch → Recents → tap set", "Set page → Learn"])
+        self.assertEqual([row["How to reach"] for row in surfaces], ["Launch → Recents → tap Notes", "Note list → Editor"])
         self.assertIn("Human note stays.", text)
 
     def test_learn_refuses_logins_and_secrets(self) -> None:
         rows = self.root / "rows.md"
         rows.write_text("## Surfaces\n\n| Surface | How to reach | Prerequisites | Source |\n|---|---|---|---|\n"
-                        "| Learn | Launch | log in as qa.user@example.com | b.kt |\n")
+                        "| Editor | Launch | log in as qa.user@example.com | b.kt |\n")
         with self.assertRaises(ValueError):
             feature_map.learn(self.root, rows)
         self.assertFalse(feature_map.map_path(self.root).exists())

@@ -62,7 +62,7 @@ class InputTests(unittest.TestCase):
                         .endswith("-slack-c0abc123-1732800000123456"))
 
     def test_a_mix_lists_every_source(self) -> None:
-        text = ("The deck crashes when a student opens it offline, QA saw it twice on Pixel 7 with the 9.12 build. "
+        text = ("The note crashes when a user opens it offline, QA saw it twice on Pixel 7 with the 9.12 build. "
                 "Thread: https://acme.slack.com/archives/C01/p1732800000123456, also ABC-55 and "
                 "https://acme.sentry.io/issues/4242/. See https://github.com/acme/app/issues/9.")
         source = triage.classify(text, self.CONFIG)
@@ -205,7 +205,7 @@ class SequenceTests(unittest.TestCase):
         self.assertIn("slack_read_thread", thread["how"])
         (agent_dir / "ticket").mkdir()
         (agent_dir / f"ticket/{thread['id']}.md").write_text(
-            "reporter: the deck crashes offline, mail me at jane@example.com. Filed ABC-55, "
+            "reporter: the note crashes offline, mail me at jane@example.com. Filed ABC-55, "
             "crash at https://acme.sentry.io/issues/4242/ and a doc https://docs.google.com/d/1\n", encoding="utf-8")
 
         # One level deep: the ticket and the crash it names, not the doc.
@@ -214,7 +214,7 @@ class SequenceTests(unittest.TestCase):
         self.assertEqual(sorted((item["kind"], item["depth"]) for item in refs["sources"]), [("linear", 1), ("sentry", 1)])
         sentry = next(item["id"] for item in refs["sources"] if item["kind"] == "sentry")
         self.assertEqual(triage.ticket(self.root, "no Sentry tool here", source=sentry)["source"], sentry)
-        (agent_dir / "ticket/ABC-55.md").write_text("Crash on offline deck open. See ABC-56.\n", encoding="utf-8")
+        (agent_dir / "ticket/ABC-55.md").write_text("Crash on offline note open. See ABC-56.\n", encoding="utf-8")
 
         spawn = self.next()
         self.assertEqual((spawn["agent"], spawn["mode"]), ("aw-device", "repro"))

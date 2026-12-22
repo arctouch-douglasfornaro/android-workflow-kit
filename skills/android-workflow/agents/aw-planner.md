@@ -75,9 +75,9 @@ The only planning role for `/android-workflow`. One pass, short output.
    reviewer; an audio or event change is usually `visual: no`).
 5. Write the **navigation recipe** for the device agent: launch activity or deep link and the
    taps to reach the changed surface, grounded in code (NavHost routes, intents, test tags). Start
-   from what already worked: the feature map's row for that surface, `## Device recipes` and `featureFlagPins`/flag steps in
+   from what already worked: the feature map's row for that surface, `## Device recipes` and the feature-flag steps in
    `project-profile.md`, and any project skill under `.ai/skills/` about launching, deep links or
-   feature flags (e.g. `launch-with-feature-pins`): cite it by name in the recipe instead of
+   feature flags (e.g. `launch-with-flags`): cite it by name in the recipe instead of
    reinventing the launch. A deep link uses the app's own scheme from the manifest (an `https://`
    link opens the browser unless it is a verified App Link); never guess the path, read the intent
    filter. The Device
@@ -96,7 +96,7 @@ The only planning role for `/android-workflow`. One pass, short output.
    it, which then covers the captures after it): pick it from the kinds' descriptions and the AC (a
    paywall needs an account without the subscription). The CLI logs that account in before the flow;
    never write login steps, an email or a password in the recipe. An AC no listed kind can show (a
-   school admin in an app that lists `free` and `plus`) gets a new kind: add it to `device.accounts.types`
+   team admin in an app that lists `free` and `plus`) gets a new kind: add it to `device.accounts.types`
    in the main checkout's `.ai/android-workflow.json` with a one-line description, run
    `CLI accounts init --target TARGET`, and say in plan.md which key the developer fills in.
    An error, retry or empty/offline state: how that one state looks is `render` (the proofs under

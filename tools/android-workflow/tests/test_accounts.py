@@ -69,7 +69,7 @@ class AccountFileTests(unittest.TestCase):
         self.assertEqual(accounts.settings({"accounts": ["admin", "viewer"]})["types"], {"admin": "", "viewer": ""})
         self.assertEqual(accounts.settings({"accounts": {"types": ["only"]}})["default"], "only")
         self.assertEqual(accounts.settings(KINDS)["default"], "free")
-        self.assertEqual(accounts.key("school-admin", "USER"), "AW_ACCOUNT_SCHOOL_ADMIN_USER")
+        self.assertEqual(accounts.key("team-admin", "USER"), "AW_ACCOUNT_TEAM_ADMIN_USER")
 
     def test_init_writes_empty_keys_outside_the_repo_private_and_never_touches_a_value(self) -> None:
         result = accounts.init(self.root, KINDS)
@@ -82,14 +82,14 @@ class AccountFileTests(unittest.TestCase):
         self.assertEqual((result["ready"], result["missing"]), ([], ["free", "plus"]))
         path.write_text(path.read_text().replace("AW_ACCOUNT_PLUS_USER=", f"AW_ACCOUNT_PLUS_USER={USER}")
                         .replace("AW_ACCOUNT_PLUS_PASSWORD=", f"AW_ACCOUNT_PLUS_PASSWORD='{PASSWORD}'"))
-        teacher = {"accounts": {"types": {**KINDS["accounts"]["types"], "teacher": "Creates classes"}}}
-        again = accounts.init(self.root, teacher)
+        extended = {"accounts": {"types": {**KINDS["accounts"]["types"], "admin": "Manages members"}}}
+        again = accounts.init(self.root, extended)
         self.assertEqual((again["status"], again["added"]),
-                         ("extended", ["AW_ACCOUNT_TEACHER_USER", "AW_ACCOUNT_TEACHER_PASSWORD"]))
+                         ("extended", ["AW_ACCOUNT_ADMIN_USER", "AW_ACCOUNT_ADMIN_PASSWORD"]))
         self.assertIn(f"AW_ACCOUNT_PLUS_PASSWORD='{PASSWORD}'", path.read_text())
         self.assertEqual(again["ready"], ["plus"])
-        self.assertEqual(accounts.credentials(self.root, teacher, "plus"), (USER, PASSWORD))
-        self.assertNotIn(PASSWORD, json.dumps(again) + json.dumps(accounts.check(self.root, teacher)))
+        self.assertEqual(accounts.credentials(self.root, extended, "plus"), (USER, PASSWORD))
+        self.assertNotIn(PASSWORD, json.dumps(again) + json.dumps(accounts.check(self.root, extended)))
 
     def test_the_plan_names_an_account_with_no_credentials_and_the_developer_hears_it_once(self) -> None:
         from android_workflow import decide
@@ -148,7 +148,7 @@ class AccountFileTests(unittest.TestCase):
 
     def test_an_unknown_kind_or_an_empty_value_is_missing_never_another_account(self) -> None:
         accounts.init(self.root, KINDS)
-        for kind in ("teacher", "free"):
+        for kind in ("admin", "free"):
             with self.subTest(kind=kind), self.assertRaises(accounts.Missing):
                 accounts.credentials(self.root, KINDS, kind)
 

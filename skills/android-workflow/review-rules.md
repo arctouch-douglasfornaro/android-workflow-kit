@@ -43,4 +43,4 @@ When the developer asks for patterns or a new rule ("review patterns", "vira reg
    custom rule or a Konsist test, in the repo's existing setup) as a patch to
    `MAIN/.ai/review-rules/promote/<id>.patch`. Never apply, commit or open a PR with it yourself.
 
-Never put user or student data in a rule; a rule's `message` names the API, not a person or PR text.
+Never put user or customer data in a rule; a rule's `message` names the API, not a person or PR text.

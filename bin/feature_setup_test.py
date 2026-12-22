@@ -262,10 +262,10 @@ class StructuralRefreshTests(unittest.TestCase):
 
     def test_a_learned_device_recipe_keeps_the_profile_accepted(self):
         profile = self._accepted()
-        profile.write_text(profile.read_text() + "\n## Device recipes\n\n- Set page: open Recents, tap the set\n")
+        profile.write_text(profile.read_text() + "\n## Device recipes\n\n- Note list: open Recents, tap Notes\n")
         result = setup.ensure(self.root, no_probe=True)
         self.assertFalse(result["requires_explorer"])
-        profile.write_text(profile.read_text() + "- Learn: deep link example://learn\n")
+        profile.write_text(profile.read_text() + "- Editor: deep link example://editor\n")
         self.assertFalse(setup.ensure(self.root, no_probe=True)["requires_explorer"])
 
     def test_an_edit_outside_learned_sections_still_needs_review_and_names_the_snapshot(self):

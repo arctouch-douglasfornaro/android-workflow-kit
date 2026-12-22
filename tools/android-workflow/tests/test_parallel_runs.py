@@ -362,7 +362,7 @@ class DecideDeviceTests(test_decide.RunTests):
     def partial_report(self, scenarios: str) -> None:
         (self.rundir / "device-report.md").write_text(
             "## Status: PARTIAL\n\n## Device\n\nemulator " + "x" * 420 + f"\n\n## Scenarios\n\n{scenarios}\n\n"
-            "## Not verified\n\n- set_id in the logged event: only the unit tests read it\n\n## Anomalies\n\nNone.\n",
+            "## Not verified\n\n- note_id in the logged event: only the unit tests read it\n\n## Anomalies\n\nNone.\n",
             encoding="utf-8")
         (self.rundir / "replay.json").write_text(json.dumps({
             "fingerprint": source_fingerprint(self.root), "flows": [{"status": "passed"}]}), encoding="utf-8")
@@ -379,7 +379,7 @@ class DecideDeviceTests(test_decide.RunTests):
             done = cli("finish", "--target", self.target, "--accept-partial", answer["command"].split('"')[1])
         self.assertEqual(answer["next"], "finish")
         self.assertIn("decided by the CLI", answer["command"])
-        self.assertIn("set_id in the logged event", answer["command"])
+        self.assertIn("note_id in the logged event", answer["command"])
         self.assertEqual((done["status"], done.get("draft")), ("completed", None))
 
     def test_a_partial_check_with_an_ac_nothing_proved_opens_a_draft_without_asking(self) -> None:
@@ -769,7 +769,7 @@ Navigation recipe (debug build):
 1. launchApp, tap `"Cart"`, wait for id `cart_content`.
 2. Swipe every card → id `cart_summary`. Capture `cart-summary-browse`.
 3. Wifi off, tap the row → error with Retry. Capture `checkout-error-retry`.
-Evidence: `study-gfxinfo` (frame stats).
+Evidence: `list-gfxinfo` (frame stats).
 
 Test plan: unit tests.
 """
@@ -801,19 +801,19 @@ class ScaffoldTests(test_decide.RunTests):
         self.start("--level", "express")
         spec = read_json(self.rundir / "ticket-spec.json")
         (self.rundir / "ticket-spec.json").write_text(json.dumps({**spec, "surfaces": ["audio"]}), encoding="utf-8")
-        result = scaffold(self.root, {"device": {"event_log_source": "EventLogInterceptorManager",
-                                                 "pins_extra": "featureFlagPins"}})
+        result = scaffold(self.root, {"device": {"event_log_source": "AnalyticsLogger",
+                                                 "pins_extra": "flagOverrides"}})
         name = result["evidence_names"][0]
         flows = self.rundir / "media/flows"
         flow = (flows / f"{name}.yaml").read_text(encoding="utf-8")
         self.assertFalse((flows / f"{name}.sh").exists())  # a yaml, so it runs in the single maestro call
-        self.assertIn("# aw-events: EventLogInterceptorManager.*TODO_event_name", flow)
+        self.assertIn("# aw-events: AnalyticsLogger.*TODO_event_name", flow)
         self.assertIn("# aw-events-count: 1..", flow)
         check = event_check(flows / f"{name}.yaml")
         self.assertIn("fill `# aw-events:`", check["error"])  # an unfilled pattern fails instead of matching all
         nav = (flows / "_nav.yaml").read_text(encoding="utf-8")
         self.assertIn("- launchApp:\n    stopApp: true", nav)
-        self.assertIn("#   featureFlagPins: ", nav)
+        self.assertIn("#   flagOverrides: ", nav)
 
     def test_a_device_recipe_heading_names_the_flows_too(self) -> None:
         from android_workflow.flows import evidence_names, recipe
@@ -825,7 +825,7 @@ class ScaffoldTests(test_decide.RunTests):
     def test_an_ac_about_audio_keeps_the_device_stage(self) -> None:
         self.start("--level", "express")
         test_decide.cli("update-spec", "--target", str(self.root), "--surfaces", "",
-                        "--acceptance", "Opening a card plays its audio once|One autoplay event is logged")
+                        "--acceptance", "Opening a message plays its audio once|One playback event is logged")
         spec = read_json(self.rundir / "ticket-spec.json")
         self.assertEqual(spec["surfaces_from_ac"], ["audio", "analytics"])
         self.assertIn("T7", spec["route"])
@@ -933,10 +933,10 @@ class DeviceBuildTests(test_decide.ReplayTests):
         self.assertFalse((self.bin / "adb-calls.log").exists())
 
     def test_a_logcat_flow_passes_on_its_event_count(self) -> None:
-        (self.flows / "autoplay-events.yaml").write_text("- launchApp\n", encoding="utf-8")
-        (self.flows / "autoplay-events.sh").write_text(
-            '#!/bin/sh\nprintf "I EventLog: autoplay_audio\\n" > "$AW_OUT/autoplay-events-events.txt"\n', encoding="utf-8")
-        os.chmod(self.flows / "autoplay-events.sh", 0o755)
+        (self.flows / "playback-events.yaml").write_text("- launchApp\n", encoding="utf-8")
+        (self.flows / "playback-events.sh").write_text(
+            '#!/bin/sh\nprintf "I EventLog: playback_started\\n" > "$AW_OUT/playback-events-events.txt"\n', encoding="utf-8")
+        os.chmod(self.flows / "playback-events.sh", 0o755)
         with StateHome():
             result, code = self.replay()
         self.assertEqual(result["flows"][0]["status"], "passed")

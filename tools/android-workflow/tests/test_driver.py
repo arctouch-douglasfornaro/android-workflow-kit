@@ -520,7 +520,7 @@ class DriverTest(unittest.TestCase):
             return run
 
         interactive = {100: "  90 /bin/zsh -c python3 cli run", 90: "  80 /usr/local/bin/claude --resume abc",
-                       80: "  1 /Applications/TerminalOne.app/x"}
+                       80: "  1 /Applications/iTerm.app/x"}
         with mock.patch.object(driver.subprocess, "run", side_effect=chain(interactive)):
             self.assertEqual(driver.session_owner(100), 90)
         headless = {100: "  90 /bin/zsh -c x", 90: "  80 claude -p --output-format json -- prompt"}
