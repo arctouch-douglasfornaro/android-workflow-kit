@@ -1368,6 +1368,8 @@ def locate_change_set(target: Path, spec: dict[str, Any], repo_map: dict[str, An
         "para", "com", "uma", "que", "the", "and", "android", "quando", "deve", "from",
         "with", "this", "that", "into", "your", "have",
         "for", "not", "are", "was", "been", "will", "can", "should", "when",
+        # Common in code too (`bodySmall`): they fill the list, and a look-only change loses the express level.
+        "small", "correct",
         "user", "users", "show", "add", "fix", "update", "new", "make", "after", "before",
         "must", "only", "also", "all", "any", "some", "screen", "app", "feature", "bug",
         # Portuguese function words, for tickets written in Portuguese.

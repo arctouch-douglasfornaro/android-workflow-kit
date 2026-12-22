@@ -434,8 +434,7 @@ class RunLayoutTests(unittest.TestCase):
 
     def test_locate_searches_for_a_word_that_can_name_a_file(self) -> None:
         for number, (title, name) in enumerate((
-            ("Plus shows twice", "PlusBadge"), ("Small layout is cut off", "SmallLayout"),
-            ("Correct answer stays hidden", "CorrectMark"), ("Smarter search is slow", "SmarterSearch"),
+            ("Plus shows twice", "PlusBadge"), ("Smarter search is slow", "SmarterSearch"),
         )):
             with self.subTest(title=title), AndroidProject() as root:
                 (root / f"app/src/main/java/com/example/{name}.kt").write_text(
@@ -446,6 +445,19 @@ class RunLayoutTests(unittest.TestCase):
                 word = title.split()[0].lower()
                 found = {Path(item["path"]).stem: item["matched_terms"] for item in change_set["candidate_files"]}
                 self.assertIn(word, found.get(name, []))
+
+    def test_a_common_word_of_the_title_does_not_cost_a_look_only_change_its_express_level(self) -> None:
+        for number, title in enumerate(("Small color change in ProfileHeader", "Correct the ProfileHeader color")):
+            with self.subTest(title=title), AndroidProject() as root:
+                source = root / "app/src/main/java/com/example"
+                (source / "ProfileHeader.kt").write_text("package com.example\nclass ProfileHeader\n", encoding="utf-8")
+                for card in range(4):
+                    (source / f"Card{card}.kt").write_text(
+                        "package com.example\n// correct\nval style = typography.bodySmall\n", encoding="utf-8")
+                run(root, {"id": f"N-{number}", "title": title, "type": "chore", "risk": "low", "complexity": "low"})
+                change_set = read_json(artifacts(root, f"N-{number}") / "change-set-map.json")
+                self.assertEqual([Path(item["path"]).stem for item in change_set["candidate_files"]], ["ProfileHeader"])
+                self.assertEqual(read_json(artifacts(root, f"N-{number}") / "ticket-spec.json")["level"], "express")
 
     def test_a_ticket_that_names_only_an_analytics_vendor_is_analytics_work(self) -> None:
         for vendor in ("Amplitude", "Mixpanel", "PostHog", "AppsFlyer", "mParticle", "RudderStack", "CleverTap",
