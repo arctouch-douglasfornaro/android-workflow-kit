@@ -66,7 +66,8 @@ class Rollout:
     mentions: set[Path] = field(default_factory=set)
     invoked: bool = False
     automated: bool = False
-    entries: list[tuple[str, tuple[int, int, int]]] = field(default_factory=list)
+    stage: str | None = None
+    entries: list[tuple[str, tuple[int, int, int], tuple[str, str | None] | None]] = field(default_factory=list)
 
 
 def estimate(models: dict[str, dict[str, int]], rates: dict[str, tuple[float, float, float]]) -> float | None:
@@ -81,7 +82,7 @@ def _usage(data: dict) -> tuple[int, int, int]:
 
 
 def _read(path: Path, roots: set[Path], since: float, deadline: float) -> Rollout | None:
-    from android_workflow.usage import _epoch, _text, run_mentions
+    from android_workflow.usage import ATTEMPT, _epoch, _marker, _text, run_mentions, stage_of
 
     with path.open("rb") as stream:
         first = json.loads(stream.readline())
@@ -99,9 +100,12 @@ def _read(path: Path, roots: set[Path], since: float, deadline: float) -> Rollou
         if subagent and not isinstance(spawn, dict):
             return None
         item = Rollout(meta["id"], spawn.get("parent_thread_id") if spawn else None)
+        if spawn:
+            item.stage = stage_of(spawn.get("agent_type") or spawn.get("agent_nickname"))
         first_own = meta.get("subagent_history_start_ordinal") or 0
         model = "unknown"
         previous = None
+        attempt = None
         for raw in stream:
             if time.monotonic() > deadline:
                 raise TimeoutError
@@ -137,7 +141,7 @@ def _read(path: Path, roots: set[Path], since: float, deadline: float) -> Rollou
                 if stamp is not None and stamp >= since and all(x >= 0 for x in delta) and any(delta):
                     input_tokens, cached, output = delta
                     cached = min(input_tokens, cached)
-                    item.entries.append((model, (input_tokens - cached, cached, output)))
+                    item.entries.append((model, (input_tokens - cached, cached, output), attempt))
             elif kind == "response_item":
                 if event == "message" and payload.get("role") == "user":
                     text = _text(payload.get("content"))
@@ -147,6 +151,10 @@ def _read(path: Path, roots: set[Path], since: float, deadline: float) -> Rollou
                     if found:
                         item.explicit.add(Path(found[1].strip()))
                         item.automated = True
+                        item.stage = _marker(text)[0] or item.stage or (
+                            "orchestrator" if "AW_DRIVER=step" in text else None)
+                        marker = ATTEMPT.search(text)
+                        attempt = (marker[1], marker[2]) if marker else None
                     if INVOCATION.search(text):
                         item.invoked = True
                 elif event in ("function_call", "custom_tool_call"):
@@ -159,6 +167,7 @@ def _read(path: Path, roots: set[Path], since: float, deadline: float) -> Rollou
                         found = DRIVER_RUN.search(text)
                         if found:
                             item.explicit.add(Path(found[1].strip()))
+                            item.stage = _marker(text)[0] or item.stage
                 elif event != "message" or payload.get("role") != "assistant":
                     continue
                 for base, name in run_mentions(raw.decode("utf-8", "replace")):
@@ -169,6 +178,7 @@ def _read(path: Path, roots: set[Path], since: float, deadline: float) -> Rollou
 
 
 def measure(target: Path, run: Path, since: float, deadline: float) -> dict | None:
+    from android_workflow.retro import STAGE_NAMES
     from android_workflow.usage import PRE_START_SECONDS, _codex_home
     from android_workflow.review_rules import main_checkout
 
@@ -208,18 +218,33 @@ def measure(target: Path, run: Path, since: float, deadline: float) -> dict | No
             return next(iter(item.mentions))
         return None
 
-    models: dict[str, Counter] = defaultdict(Counter)
-    requests = Counter()
+    groups: dict[str, dict] = {}
+    stages: dict[str, dict] = {}
+    attempts: dict[str, dict] = {}
+
+    def add(group: dict, model: str, counts: tuple[int, int, int]) -> None:
+        group.setdefault("models", defaultdict(Counter))[model].update(dict(zip(KINDS, counts)))
+        group["requests"] = group.get("requests", 0) + 1
+
+    def measured(group: dict) -> dict:
+        models = group["models"]
+        return {**group, "tokens": dict(sum(models.values(), Counter())), "credits": estimate(models, RATES)}
+
     interactive = False
     for item in found.values():
         if owner(item, set()) != run:
             continue
         interactive |= not item.automated
-        for model, counts in item.entries:
-            models[model].update(dict(zip(KINDS, counts)))
-            requests[model] += 1
-    if not models:
+        stage = STAGE_NAMES.get(item.stage, item.stage) or (
+            "orchestrator" if item.invoked and not item.parent else "unattributed")
+        for model, counts, attempt in item.entries:
+            add(groups, model, counts)
+            add(stages.setdefault(stage, {}), model, counts)
+            if attempt:
+                ident, head = attempt
+                add(attempts.setdefault(ident, {"stage": stage, "head": head}), model, counts)
+    if not groups:
         return None
-    return {"tokens": dict(sum(models.values(), Counter())), "requests": sum(requests.values()),
-            "credits": estimate(models, RATES), "models": {model: dict(counts) for model, counts in sorted(models.items())},
+    return {**measured(groups), "stages": {key: measured(value) for key, value in stages.items()},
+            **({"attempts": {key: measured(value) for key, value in attempts.items()}} if attempts else {}),
             "partial": partial or interactive}

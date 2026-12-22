@@ -189,6 +189,20 @@ class DashboardTests(unittest.TestCase):
         incomplete = dashboard.build(self.store, 30, now=self.now)
         self.assertIsNone(incomplete["providers"]["totals"][1]["usd"])
 
+    def test_unknown_prices_keep_attributed_tokens_without_importing_mixed_legacy_stages(self) -> None:
+        now = int(self.now)
+        record_with_unknown = record("legacy", "review", "unposted", now, 2.0)
+        record_with_unknown["cost"]["stages"]["reviewer"] = stage_cost(None, "claude-future", 200)
+        self.put(record_with_unknown)
+        data = dashboard.build(self.store, 30, now=self.now)
+        self.assertEqual(1000, data["providers"]["runs"][0]["tokens"])
+        self.assertTrue(data["providers"]["runs"][0]["partial"])
+        record_with_unknown["cost"]["claude_stages_attributed"] = True
+        self.put(record_with_unknown)
+        data = dashboard.build(self.store, 30, now=self.now)
+        self.assertEqual(1200, data["providers"]["runs"][0]["tokens"])
+        self.assertIsNone(next(r for r in data["providers"]["stages"] if r["stage"] == "reviewer")["usd"])
+
     def test_history_adds_missing_runs_and_deduplicates_same_run_captures(self) -> None:
         now = int(self.now)
         captured = record("duplicate", "development", "merged", now, 2, started=now - DAY)
@@ -260,6 +274,30 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(0, data["runs"])
         for fmt in dashboard.FORMATS:
             self.assertTrue(dashboard.render(data, fmt))
+
+
+    def test_review_stage_and_attempt_cost_keeps_unpublished_spend_and_hides_shared_shas(self) -> None:
+        now, head = int(self.now), "a" * 40
+        staged = {"tokens": {"input": 500_000, "cache_read": 500_000, "output": 100_000},
+                  "models": {"gpt-6.2-sol": {"input": 500_000, "cache_read": 500_000, "output": 100_000}},
+                  "requests": 4, "credits": 51.25}
+        completed = record("first", "review", "posted", now, published_reviews=2)
+        stopped = record("second", "review", "unposted", now, published_reviews=0)
+        for row in (completed, stopped):
+            row["cost"] = {"codex": {**staged, "stages": {"reviewer": staged}}}
+        completed["cost"]["codex"]["attempts"] = {"1" * 32: {**staged, "stage": "reviewer", "head": head}}
+        self.put(completed, stopped)
+        data = dashboard.build(self.store, 30, now=self.now)
+        providers = data["providers"]
+        total = providers["workflows"][0]
+        self.assertEqual((2, 1, 2.05), (total["published_reviews"], total["finished_usd_measurements"],
+                                        total["finished_usd_p90"]))
+        self.assertEqual((4.10, 8), (providers["stages"][0]["usd"], providers["stages"][0]["requests"]))
+        self.assertEqual(2.05, total["observed_usd_per_published_review"])
+        self.assertEqual(head, providers["attempts"][0]["head"])
+        self.assertIn("Attempt usage", dashboard.page(data))
+        shared = dashboard.build(self.store, 30, now=self.now, share=True)
+        self.assertNotIn(head, dashboard.render(shared, "json"))
 
 
 if __name__ == "__main__":

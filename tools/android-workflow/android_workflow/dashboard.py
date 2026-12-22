@@ -311,12 +311,17 @@ def _outcome_rows(data: dict[str, Any]) -> list[list[Any]]:
 
 
 PROVIDER_NOTE = ("Claude uses API list prices. Codex shows Standard credits and a USD benchmark at Enterprise Standard rates. "
-                 "Both reflect measured token usage. Finished medians exclude partial measurements and separate steps.")
+                 "Finished percentiles use complete, priced runs.")
 CODEX_USD_RATE_CARD = "https://help.openai.com/en/articles/20001415-chatgpt-rate-card-for-enterprise-usd-pricing"
-PROVIDER_HEAD = ["Provider", "Workflow", "Runs", "Partial measurements", "Tokens", "US$ estimate", "Credits estimate",
-                 "Finished median US$", "Finished median credits"]
+PROVIDER_HEAD = ["Provider", "Workflow", "Runs", "Reviews published", "Partial measurements", "Tokens", "US$ estimate",
+                 "USD coverage", "Credits estimate", "Finished median US$", "Finished p90 US$", "Finished USD sample",
+                 "Finished median credits", "Observed US$ / published review"]
 PROVIDER_RUN_HEAD = ["Date", "Project", "Run", "Workflow", "Outcome", "Provider", "Tokens",
                      "US$ estimate", "Credits estimate", "Coverage"]
+PROVIDER_STAGE_HEAD = ["Provider", "Workflow", "Stage", "Models", "Measurements", "Requests", "Uncached input", "Cached input",
+                       "Output", "US$ estimate", "Credits estimate"]
+PROVIDER_ATTEMPT_HEAD = ["Run date", "Run", "Workflow", "Stage", "Attempt", "Commit", "Provider", "Models", "Requests",
+                         "Uncached input", "Cached input", "Output", "US$ estimate", "Credits estimate"]
 
 
 def _number(value: Any) -> str:
@@ -325,8 +330,30 @@ def _number(value: Any) -> str:
 
 def _provider_summary(providers: dict, section: str) -> list[list[Any]]:
     return [[provider_dashboard.LABELS.get(r["provider"], r["provider"]), r.get("workflow", "All"),
-             r["runs"], r["partial"], _count(r["tokens"]), _money(r["usd"]), _number(r["credits"]),
-             _money(r["finished_usd_median"]), _number(r["finished_credits_median"])] for r in providers[section]]
+             r["runs"], r["published_reviews"], r["partial"], _count(r["tokens"]), _money(r["usd"]),
+             f'{r["usd_measurements"]}/{r["measurements"]}', _number(r["credits"]),
+             _money(r["finished_usd_median"]), _money(r["finished_usd_p90"]),
+             r["finished_usd_measurements"], _number(r["finished_credits_median"]),
+             _money(r["observed_usd_per_published_review"])] for r in providers[section]]
+
+
+def _provider_usage_cells(row: dict) -> list[Any]:
+    tokens = row["token_kinds"]
+    uncached = sum(tokens.get(kind, 0) for kind in ("input", "cache_write_5m", "cache_write_1h"))
+    return [_count(row["requests"]), _count(uncached), _count(tokens.get("cache_read", 0)),
+            _count(tokens.get("output", 0)), _money(row["usd"]), _number(row["credits"])]
+
+
+def _provider_stages(providers: dict) -> list[list[Any]]:
+    return [[provider_dashboard.LABELS.get(r["provider"], r["provider"]), r["workflow"], r["stage"],
+             ", ".join(r["models"]), r["measurements"], *_provider_usage_cells(r)] for r in providers["stages"]]
+
+
+def _provider_attempts(providers: dict) -> list[list[Any]]:
+    labels = {(r["provider"], r["key"]): r.get("ticket") for r in providers["runs"]}
+    return [[r["day"], labels.get((r["provider"], r["key"])) or r["key"], r["workflow"], r["stage"],
+             r["attempt"][:8], (r.get("head") or "")[:12], provider_dashboard.LABELS.get(r["provider"], r["provider"]),
+             ", ".join(r["models"]), *_provider_usage_cells(r)] for r in providers["attempts"]]
 
 
 def _provider_run_row(row: dict) -> list[Any]:
@@ -354,7 +381,7 @@ def _provider_note(providers: dict) -> str:
     if rate is None:
         return PROVIDER_NOTE
     return (f"Claude uses API list prices. Codex uses Standard credits and converts them at the supplied US${rate:g} per credit "
-            "where credits are available. Finished medians exclude partial measurements and separate steps.")
+            "where credits are available. Finished percentiles use complete, priced runs.")
 
 
 def markdown(data: dict[str, Any]) -> str:
@@ -368,6 +395,10 @@ def markdown(data: dict[str, Any]) -> str:
         "## Usage by provider",
         f"{_provider_note(providers)} [Codex USD rate card]({CODEX_USD_RATE_CARD})",
         _table(PROVIDER_HEAD, _provider_summary(providers, "totals") + _provider_summary(providers, "workflows")),
+        "### Usage by stage",
+        _table(PROVIDER_STAGE_HEAD, _provider_stages(providers)),
+        "### Attempt usage",
+        _table(PROVIDER_ATTEMPT_HEAD, _provider_attempts(providers)),
         "### Weekly usage by provider",
         _table(["Week", "Provider", "Runs", "Tokens", "US$ estimate", "Credits estimate"], _provider_weekly(providers)),
         "### Run usage by provider",
@@ -436,6 +467,7 @@ font-variant-numeric:tabular-nums}.tile span{color:var(--text-2);font-size:12px}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:24px}@media (max-width:820px){.grid{grid-template-columns:1fr}}
 table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}th,td{text-align:left;padding:6px 8px;
 border-bottom:1px solid var(--grid)}th{color:var(--text-2);font-weight:500;font-size:12px}td.n,th.n{text-align:right}
+td.n{white-space:nowrap}
 .legend{display:flex;gap:16px;color:var(--text-2);font-size:12px;margin:4px 0 8px}.legend i{display:inline-block;
 width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
 svg text{fill:var(--text-2);font-size:11px}svg .val{fill:var(--text)}svg rect.bar:hover{opacity:.8}
@@ -546,9 +578,18 @@ def _provider_html(providers: dict, share: bool) -> str:
                f'<a href="{CODEX_USD_RATE_CARD}">Codex USD rate card</a></p>']
     if not rows:
         return "".join(content) + '<p class="note">No attributed usage in this period.</p>'
-    content += [f'<div class="scroll">{_html_table(PROVIDER_HEAD, summary, range(2, 9))}</div>',
+    stages = _html_table(PROVIDER_STAGE_HEAD, _provider_stages(providers), range(4, len(PROVIDER_STAGE_HEAD)))
+    content += [f'<div class="scroll">{_html_table(PROVIDER_HEAD, summary, range(2, len(PROVIDER_HEAD)))}</div>',
+                f'<h3>Usage by stage</h3><div class="scroll">{stages}</div>',
                 f'<details><summary>Weekly usage by provider</summary><div class="scroll">{weekly}</div></details>',
                 '<h3>Run usage by provider</h3>']
+    if providers["attempts"]:
+        attempt_table = _html_table(PROVIDER_ATTEMPT_HEAD, _provider_attempts(providers),
+                                    range(8, len(PROVIDER_ATTEMPT_HEAD)))
+        attempt_content = f'<div class="scroll provider-run-list">{attempt_table}</div>'
+    else:
+        attempt_content = '<p class="note">Attempt usage appears after the driver records a launch.</p>'
+    content.insert(-1, f'<details><summary>Attempt usage</summary>{attempt_content}</details>')
     headers = "".join(f"<th>{_esc(col)}</th>" for col in PROVIDER_RUN_HEAD)
     body = []
     for row in rows:

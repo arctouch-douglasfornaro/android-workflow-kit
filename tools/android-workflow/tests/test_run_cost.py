@@ -112,6 +112,23 @@ class RunCostTests(unittest.TestCase):
         self.subagent("aw-implementer", self.run, [request(self.now - 4000, SONNET), request(self.now - 100, SONNET)])
         self.assertEqual(self.cost()["stages"]["T4"]["requests"], 1)
 
+    def test_headless_resume_attributes_requests_to_the_attempt_that_sent_them(self) -> None:
+        before, after, head = "1" * 32, "2" * 32, "a" * 40
+        opus, sonnet = "claude-opus-5-6", "claude-sonnet-5-6"
+        prompt = f"AW_DRIVER=1\nRUN={self.run}\nAW_STAGE=Reviewer\nAW_ATTEMPT="
+        duplicate = request(self.now - 250, opus, ident="duplicate", output=20)
+        self.session([user(self.now - 300, prompt + before + " " + head), duplicate,
+                      user(self.now - 200, prompt + after + " " + head), duplicate,
+                      request(self.now - 100, sonnet)])
+        result = retro.record_cost(self.target, self.run)
+        self.assertEqual(2, result["stages"]["T6"]["requests"])
+        self.assertEqual({before, after}, set(result["attempts"]))
+        self.assertEqual({opus}, set(result["attempts"][before]["models"]))
+        self.assertEqual({sonnet}, set(result["attempts"][after]["models"]))
+        self.assertAlmostEqual(0.001404, result["attempts"][before]["usd"])
+        self.assertAlmostEqual(0.000602, result["attempts"][after]["usd"])
+        self.assertEqual("reviewer", retro._cost(self.run)["attempts"][after]["stage"])
+
     def test_an_agent_of_another_run_is_not_counted(self) -> None:
         other = self.make_run("TICK-2", self.now - 600)
         self.subagent("aw-reviewer", other, [request(self.now - 100, OPUS)])

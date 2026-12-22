@@ -99,3 +99,16 @@ class CodexUsageTests(unittest.TestCase):
         result = codex_usage.measure(self.target, self.run, self.since, time.monotonic() + 10)
         self.assertEqual(1, result["requests"])
         self.assertIsNone(result["credits"])
+
+    def test_a_resumed_thread_keeps_distinct_attempts_and_one_stage_total(self):
+        first, second, head = "1" * 32, "2" * 32, "a" * 40
+        prompt = f"AW_DRIVER=1\nRUN={self.run}\nAW_STAGE=Reviewer\nAW_ATTEMPT="
+        self.rollout("resumed", self.user(prompt + first + " " + head), self.model("gpt-6.2-sol"),
+                     self.count((100, 30, 5)), self.user(prompt + second + " " + head), self.model("gpt-6.1-terra"),
+                     self.count((280, 150, 10)), self.count((280, 150, 10)))
+        result = retro.record_cost(self.target, self.run)["codex"]
+        self.assertEqual(2, result["stages"]["reviewer"]["requests"])
+        self.assertEqual(result["tokens"], result["stages"]["reviewer"]["tokens"])
+        self.assertEqual({first, second}, set(result["attempts"]))
+        self.assertEqual({"input": 60, "cache_read": 120, "output": 5}, result["attempts"][second]["tokens"])
+        self.assertEqual(head, retro._cost(self.run)["codex"]["attempts"][second]["head"])

@@ -1003,6 +1003,7 @@ def start(main_target: Path, pr_ref: str, worktree: Path | None = None, download
     context["copies"] = copied_code(path, agent_dir, base, head)
     context["reviewer"] = reviewer_tier(path, base, head, files, int(config.get("small_diff_lines") or 0))
     _write(agent_dir / CONTEXT_FILE, context)
+    state.setdefault("usage_started_at", state.get("started_at") or int(time.time()))
     state.update({"schema_version": 1, "pr": number, "head": head, "base": base, "main": str(main_target),
                   "started_at": int(time.time())})
     state.setdefault("posted", [])

@@ -1291,3 +1291,14 @@ normal artifact checks on return. The lock covers the PR across worktrees of one
 the kit treats the PR as one run. The pilot refreshes CI before returning the draft to catch new
 commits during an agent round. Previewing through the pilot leaves the draft's publication state
 untouched. The existing review path applies the publishing policy when the developer continues.
+
+### Dashboard usage by stage and attempt
+
+The Dashboard reads provider usage from transcripts, including cache reads and retries. Headless agent
+prompts carry an attempt ID and commit so a resumed session can attribute each request to its own
+attempt. Stage and attempt views describe the same spend at different levels. Existing run totals
+with no stage attribution appear under Unattributed. The shared report omits app commit hashes.
+
+Claude API list pricing comes from the model documentation for
+[Opus 5.6](https://platform.claude.com/docs/en/models/opus-5-6/overview) and
+[Sonnet 5.6](https://platform.claude.com/docs/en/models/sonnet-5-6/overview).

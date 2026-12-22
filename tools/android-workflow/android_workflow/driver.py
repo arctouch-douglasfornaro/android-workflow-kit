@@ -876,6 +876,11 @@ class Driver:
         key = key or (f"{agent}/{slice_id}" if slice_id else agent)
         session = self.sessions.get(key) if resume else None
         tier = str(answer.get("tier") or agent_tier(agent))
+        from android_workflow.cli import git_lines
+
+        revision = next(iter(git_lines(self.target, "rev-parse", "HEAD") or []), "")
+        prompt_marker = f"AW_ATTEMPT={uuid.uuid4().hex} {revision}"
+        extra = f"{prompt_marker}\n{extra}"
         prompt = self.prompt(agent, answer, role, slice_id, extra)
         if session:
             prompt = "Resumed by the driver for a new round.\n" + prompt

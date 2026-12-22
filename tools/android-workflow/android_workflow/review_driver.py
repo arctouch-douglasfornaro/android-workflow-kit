@@ -48,7 +48,14 @@ class ReviewDriver(Driver):
             self.take_over()
             conductor.claim(self.target, self.id)
             try:
-                return self.drive_claimed()
+                result = self.drive_claimed()
+                measurable = {"drafted", "handoff", "blocked", "head_changed", "inputs_changed", "closed"}
+                if result["status"] in measurable and (self.run / "run-state.json").is_file():
+                    from android_workflow.retro import auto_capture
+
+                    auto_capture(self.target, agent_dir=self.run, workflow="review",
+                                 outcome="unposted" if result["status"] == "drafted" else "unfinished")
+                return result
             finally:
                 if conductor.status(self.target).get("conductor") == self.id:
                     conductor.release(self.target)

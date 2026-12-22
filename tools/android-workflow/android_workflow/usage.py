@@ -36,9 +36,10 @@ ROLE_STAGES = (
     ("watcher", "T10"),
     ("tech_lead", "T4L"), ("tech-lead", "T4L"), ("techlead", "T4L"), ("tech lead", "T4L"),
     ("setup", "T0"), ("planner", "T3"), ("implementer", "T4"), ("reviewer", "T6"),
-    ("device", "T7"), ("delivery", "T8"),
+    ("device", "T7"), ("delivery", "T8"), ("media", "media"),
 )
 MARKER = re.compile(r"AW_STAGE=([A-Za-z][A-Za-z _-]*?)(?:/(S[1-9]))?(?=\s|$|[\\\"',;])")
+ATTEMPT = re.compile(r"^AW_ATTEMPT=([0-9a-f]{32})(?: ([0-9a-f]{40}|[0-9a-f]{64}))?[ \t]*$", re.M)
 TWO_WORDS = re.compile(r"([A-Za-z][A-Za-z_-]* [A-Za-z][A-Za-z_-]*?)(?:/(S[1-9]))?(?=\s|$|[\\\"',;])")
 SLICE_TEXT = re.compile(r"(?:--slice|\bslice)\s+(S[1-9])\b", re.IGNORECASE)
 SLICE_NAME = re.compile(r"(?:^|[_\-\s])s([1-9])$", re.IGNORECASE)
@@ -337,6 +338,8 @@ TOKEN_KINDS = ("input", "cache_write_1h", "cache_write_5m", "cache_read", "outpu
 # a 5 min one 1.25x, a cache read 0.05x. A model missing here leaves its stage's `cost_usd` null.
 DEFAULT_PRICES: dict[str, dict[str, float]] = {
     "claude-fable-5-2": {"input": 8.0, "cache_write_1h": 16.0, "cache_write_5m": 10.0, "cache_read": 0.2, "output": 40.0},
+    "claude-opus-5-6": {"input": 4.0, "cache_write_1h": 8.0, "cache_write_5m": 5.0, "cache_read": 0.2, "output": 20.0},
+    "claude-sonnet-5-6": {"input": 2.0, "cache_write_1h": 4.0, "cache_write_5m": 2.5, "cache_read": 0.1, "output": 10.0},
     "claude-opus-5-5": {"input": 4.0, "cache_write_1h": 8.0, "cache_write_5m": 5.0, "cache_read": 0.2, "output": 20.0},
     "claude-sonnet-5-5": {"input": 2.0, "cache_write_1h": 4.0, "cache_write_5m": 2.5, "cache_read": 0.1, "output": 10.0},
     "claude-haiku-5-5": {"input": 0.1, "cache_write_1h": 0.2, "cache_write_5m": 0.125, "cache_read": 0.01, "output": 0.5},
@@ -377,6 +380,8 @@ class Session:
     """One Claude Code transcript, parsed once and then only its tail: requests and run mentions."""
     path: Path
     first_prompt: str | None = None
+    attempt: tuple[str, str | None] | None = None
+    request_attempts: dict[str, tuple[str, str | None]] = field(default_factory=dict)
     requests: dict[str, tuple[float, str, dict[str, int]]] = field(default_factory=dict)  # id -> (when, model, tokens)
     mentions: list[tuple[float, str]] = field(default_factory=list)  # (when, run folder named)
     roots: set[str] = field(default_factory=set)  # the app folders those mentions were under
@@ -500,7 +505,7 @@ def _session(path: Path) -> Session:
     for raw in chunk[:end].splitlines():
         if not item.workflow and b"android-workflow" in raw:
             item.workflow = _runs_workflow(raw)
-        if item.first_prompt is not None and b'"usage"' not in raw and b".ai/workflow/" not in raw:
+        if item.first_prompt is not None and b'"usage"' not in raw and b".ai/workflow/" not in raw and b"AW_ATTEMPT=" not in raw:
             continue  # tool output and text with nothing to count: not worth parsing
         try:
             obj = json.loads(raw)
@@ -510,8 +515,12 @@ def _session(path: Path) -> Session:
             continue
         when = _epoch(obj.get("timestamp"))
         message = obj.get("message") if isinstance(obj.get("message"), dict) else {}
-        if item.first_prompt is None and obj.get("type") == "user":
-            item.first_prompt = _text(message.get("content"))
+        if obj.get("type") == "user" and (item.first_prompt is None or b"AW_ATTEMPT=" in raw):
+            prompt = _text(message.get("content"))
+            if item.first_prompt is None:
+                item.first_prompt = prompt
+            if (attempt := ATTEMPT.search(prompt)) and DRIVER_AGENT in prompt and "RUN=" in prompt:
+                item.attempt = (attempt[1], attempt[2])
         if when is not None and b".ai/workflow/" in raw:
             named = set()
             for root, name in run_mentions(raw.decode("utf-8", "replace")):
@@ -526,6 +535,8 @@ def _session(path: Path) -> Session:
         if obj.get("type") == "assistant" and isinstance(usage, dict) and when is not None:
             ident = str(message.get("id") or obj.get("uuid") or f"line{item.offset}:{len(item.requests)}")
             earlier = item.requests.get(ident)
+            if not earlier and item.attempt:
+                item.request_attempts[ident] = item.attempt
             # The same request is written once per content block: keep its last usage, at its first time.
             item.requests[ident] = (earlier[0] if earlier else when, str(message.get("model") or "?"), claude_tokens(usage))
     item.offset += end + 1
@@ -622,6 +633,7 @@ def run_cost(target: Path, run: Path, since: float, prices: dict[str, dict[str, 
     except OSError:
         pass
     stages: dict[str, dict[str, Any]] = {}
+    attempts: dict[str, dict[str, Any]] = {}
     for path in _recent("projects/*/*/subagents/*.jsonl", since):
         if time.monotonic() > deadline:
             incomplete = True
@@ -653,9 +665,13 @@ def run_cost(target: Path, run: Path, since: float, prices: dict[str, dict[str, 
             # The driver's headless agent (`claude -p --agent aw-…`): a session of its own, billed to its stage.
             stage, _ = _marker(prompt)
             item = _session(path)
-            for when, model, tokens in item.requests.values():
+            for request, (when, model, tokens) in item.requests.items():
                 if when >= since:
                     _add(stages, stage or "other", "claude", model, tokens)
+                    if attempt := item.request_attempts.get(request):
+                        ident, head = attempt
+                        _add(attempts, ident, "claude", model, tokens)
+                        attempts[ident].update(stage=stage or "other", head=head)
             continue
         if prompt and DRIVER_STEP in prompt and _names_run(prompt, target, run):
             item = _session(path)  # one step of the driver's cheap model: the orchestrator's cost
@@ -694,12 +710,18 @@ def run_cost(target: Path, run: Path, since: float, prices: dict[str, dict[str, 
         processed += sum(entry["processed_tokens"].values())
     result: dict[str, Any] = {
         "measured_at": int(time.time()),
+        "claude_stages_attributed": True,
         "stages": dict(sorted(stages.items())),
         "processed_tokens": processed + (sum(codex["tokens"].values()) if codex else 0),
         "cost_usd": round(total_usd, 4) if len(unpriced) < len(stages) else None,
     }
     if codex:
         result["codex"] = codex
+    if attempts:
+        result["attempts"] = {ident: {"stage": entry["stage"], "head": entry["head"],
+                                     "tokens": entry["processed_tokens"], "requests": entry["requests"],
+                                     "models": entry["_by_model"], "usd": price(entry["_by_model"], prices)}
+                              for ident, entry in attempts.items()}
     if incomplete:
         result["incomplete"] = True  # the budget ran out: some transcripts were not read
     if unpriced:

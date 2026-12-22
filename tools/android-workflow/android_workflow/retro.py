@@ -553,8 +553,9 @@ def _review(agent_dir: Path, outcome: str | None) -> dict[str, Any]:
     media = _read(agent_dir / "media-review.json")
     return {
         # The PR's own fate (merged, closed) is the author's, not our review's.
-        "outcome": outcome if outcome in {"posted", "unposted"} else ("posted" if posted else "unposted"),
+        "outcome": outcome if outcome in {"posted", "unposted", "unfinished"} else ("posted" if posted else "unposted"),
         "rounds": _int(state.get("round")),
+        "published_reviews": sum(events[name] for name in ("approve", "comment", "request_changes")),
         "posted": {key: value for key, value in {
             "reviews": len(posted), "comments": sum(_int(item.get("comments")) or 0 for item in posted),
             "approve": events.get("approve", 0), "comment": events.get("comment", 0),
@@ -636,9 +637,14 @@ def record_cost(target: Path, agent_dir: Path) -> dict[str, Any] | None:
         since = run_started(agent_dir)
         if since is None:
             return None
+        review_started = _int(_read(agent_dir / "review-state.json").get("usage_started_at"))
+        if review_started:
+            since = min(since, review_started)
         cost = run_cost(Path(target), agent_dir, since, prices(target))
         if not cost:
             return None
+        if review_started:
+            cost["usage_started_at"] = review_started
         path = agent_dir / "stage-metrics.json"
         metrics = _read(path) if path.exists() else {"schema_version": 1, "stages": {}}
         earlier = _codex_cost((metrics.get("cost") or {}).get("codex"))
@@ -685,21 +691,37 @@ def _cost(agent_dir: Path) -> dict[str, Any] | None:
         "usd": round(float(usd), 4) if isinstance(usd, (int, float)) else None,
         "tokens": _int(cost.get("processed_tokens")),
         "stages": stages,
+        **({"claude_stages_attributed": True} if cost.get("claude_stages_attributed") is True else {}),
         "unpriced": sorted(name for name in (_word(STAGE_NAMES.get(code, code)) for code in cost.get("unpriced") or [])
                            if name),
         **({"codex": codex} if codex else {}),
+        **({"attempts": attempts} if (attempts := _cost_attempts(cost.get("attempts"))) else {}),
+        **({"usage_started_at": start} if (start := _int(cost.get("usage_started_at"))) else {}),
         **({"incomplete": True} if cost.get("incomplete") else {}),
     }
 
 
-def _codex_cost(value: Any) -> dict[str, Any] | None:
-    from android_workflow.codex_usage import KINDS
+def _cost_attempts(value: Any) -> dict[str, Any]:
+    attempts = {}
+    for ident, item in (value.items() if isinstance(value, dict) else ()):
+        if not re.fullmatch(r"[0-9a-f]{32}", ident) or not isinstance(item, dict):
+            continue
+        stage = item.get("stage")
+        stage = (_word(STAGE_NAMES.get(stage, stage)) if isinstance(stage, str) else None) or "unattributed"
+        head = item.get("head")
+        counters = _cost_counts(item, ("input", "cache_read", "output", "cache_write_5m", "cache_write_1h"))
+        if counters:
+            attempts[ident] = {**counters, "stage": stage, **({"head": head} if isinstance(head, str)
+                                and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", head) else {})}
+    return attempts
 
+
+def _cost_counts(value: Any, kinds: tuple[str, ...]) -> dict[str, Any] | None:
     if not isinstance(value, dict) or not isinstance(value.get("tokens"), dict):
         return None
 
     def tokens(counts: dict) -> dict:
-        return {kind: int(counts[kind]) for kind in KINDS if type(counts.get(kind)) is int and counts[kind] >= 0}
+        return {kind: counts[kind] for kind in kinds if type(counts.get(kind)) is int and counts[kind] >= 0}
 
     credits = value.get("credits")
     models = value.get("models") or {}
@@ -709,8 +731,22 @@ def _codex_cost(value: Any) -> dict[str, Any] | None:
         "credits": credits if isinstance(credits, (int, float)) and math.isfinite(credits) and credits >= 0 else None,
         "models": {name: tokens(counts) for name, counts in models.items()
                    if MODEL.fullmatch(name) and isinstance(counts, dict)} if isinstance(models, dict) else {},
-        "partial": value.get("partial") is True,
+        **({"usd": round(float(usd), 4)} if isinstance(usd := value.get("usd"), (int, float))
+           and math.isfinite(usd) and usd >= 0 else {}),
     }
+
+
+def _codex_cost(value: Any) -> dict[str, Any] | None:
+    from android_workflow.codex_usage import KINDS
+
+    if (cost := _cost_counts(value, KINDS)) is None:
+        return None
+    stages = value.get("stages")
+    clean_stages = {label: counters for name, item in (stages.items() if isinstance(stages, dict) else ())
+                    if (label := _word(STAGE_NAMES.get(name, name))) and (counters := _cost_counts(item, KINDS))}
+    return {**cost, "partial": value.get("partial") is True,
+            **({"stages": clean_stages} if clean_stages else {}),
+            **({"attempts": attempts} if (attempts := _cost_attempts(value.get("attempts"))) else {})}
 
 
 def build_record(agent_dir: Path, workflow: str, outcome: str | None, app: str, key: str) -> dict[str, Any]:
