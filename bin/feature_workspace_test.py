@@ -298,13 +298,13 @@ class TestSyncWithRemote(RepoCase):
         self.assertEqual("unknown-ref", fw.sync_with_remote("me/XYZ-9-ghost", self.dir))
 
     def test_lowercase_ticket_is_upper_cased_not_turned_into_LOCAL(self) -> None:
-        """`mf-2333` failed TICKET_RE and fell through to a `LOCAL-<MMDD>-` id, so the ticket
+        """`xyz-7` failed TICKET_RE and fell through to a `LOCAL-<MMDD>-` id, so the ticket
         vanished from the branch, the commit subject and the PR with no error."""
-        rc = fw.main(["--ticket", "mf-2333", "--title", "thing", "--username", "me",
+        rc = fw.main(["--ticket", "xyz-7", "--title", "thing", "--username", "me",
                       "--repo-root", self.dir, "--dry-run"])
         self.assertEqual(0, rc)
-        self.assertTrue(fw.is_valid_ticket("XYZ-2333"))
-        self.assertEqual("XYZ-2333-thing", fw.build_feature_id("XYZ-2333", "thing", None))
+        self.assertTrue(fw.is_valid_ticket("XYZ-7"))
+        self.assertEqual("XYZ-7-thing", fw.build_feature_id("XYZ-7", "thing", None))
 
     def test_branch_without_a_remote_counterpart(self) -> None:
         run(self.dir, "checkout", "-q", "-b", "me/XYZ-8-local")
