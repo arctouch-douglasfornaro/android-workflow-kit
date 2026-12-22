@@ -855,7 +855,7 @@ def _decide(target: Path, agent_dir: Path, no_device: bool, no_watch: bool = Fal
 
             unreachable = device_unreachable(target, agent_dir)
             if unreachable:
-                # The developer's standing rule: a surface navigation cannot reach skips the device, no question.
+                # The kit's rule: a surface navigation cannot reach skips the device, no question.
                 if device_verdict == "partial":
                     accepted = f"{UNREACHABLE_SKIP}: {unreachable}".replace('"', "'")
                     return _answer("finish", "every check passed; the rest of the device check is unreachable: " + unreachable,
@@ -1253,7 +1253,7 @@ STATE_GAP_RE = re.compile(r"(?im)^\W*(AC\d+)\b[^\n]*?\bstate unreachable\b[^\n]*
 def state_gaps(target: Path, report: str) -> set[str]:
     """AC the Device could not show because no account, data or forced scenario reached the state they
     need, each naming unit tests this change added or edited that prove it (`AC1: state unreachable: <state>;
-    tried: <what>; unit tests: <Test.name>`). The developer's rule: the PR then opens ready for review and
+    tried: <what>; unit tests: <Test.name>`). The kit's rule: the PR then opens ready for review and
     says so. A named test the change's test files do not contain proves nothing."""
     from android_workflow.cli import changed_paths
 

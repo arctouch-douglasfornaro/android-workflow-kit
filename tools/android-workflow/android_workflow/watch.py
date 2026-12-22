@@ -1319,7 +1319,7 @@ ASK_REASONS = {
 AUTO_REPLY_RULE = re.compile(
     r"auto[- ]?(?:reply|replies|replying|respond)|(?:reply|replies|respond|answer)\w*\s+automatically"
     r"|never\s+(?:auto[- ]?)?reply\s+to\s+(?:a\s+)?human", re.I)
-# A `change` whose `what` still waits on someone ("types depend on the web-alignment decision", "once we
+# A `change` whose `what` still waits on someone ("types depend on the date-format decision", "once we
 # decide", "TBD", a question): the watcher returned a question in disguise and the round stalled on it.
 OPEN_DECISION = re.compile(
     r"\?|\bTBD\b|to be decided|\bdepend(?:s|ing)? on (?:the |a |our |your )?[\w\s-]{0,40}decision"

@@ -85,8 +85,8 @@ Write `RUN/pr-feedback.json`:
                "recommendation": "<the option you would take, and why>", "question": "<one question, with the options>"}]}
 ```
 
-A change is made in this round, so its `what` never waits on anyone ("once we decide", "depends on the
-alignment with web", "TBD", a question). A detail the comment leaves open (a field's type, a name, which
+A change is made in this round, so its `what` never waits on anyone ("once we decide", "depends on a
+pending decision", "TBD", a question). A detail the comment leaves open (a field's type, a name, which
 of two shapes) is yours to settle: from the code, the ticket and its AC, the analytics or API spec, the
 reviewer's own words, or the pattern the sibling platform or feature already uses in this repo; write
 the option you took in `what` and say it in the reply. Only when all of those leave a product or

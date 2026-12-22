@@ -27,8 +27,8 @@ class MainActivity : ComponentActivity() {
         setContent {
             val navController = rememberNavController()
             Column(Modifier.semantics { testTagsAsResourceId = true }) {
-                if (tier == "plus") {
-                    Text("Plus", Modifier.testTag("plus_badge"))
+                if (tier == "pro") {
+                    Text("Pro", Modifier.testTag("pro_badge"))
                 }
                 NavHost(navController = navController, startDestination = "notes") {
                     notesGraph(

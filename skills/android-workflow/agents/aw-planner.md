@@ -35,7 +35,7 @@ The only planning role for `/android-workflow`. One pass, short output.
    so every question has one. Pick it in this order: what another platform of the same product
    already does (web, iOS: the same event names, fields and triggers, found in its code or repo); the
    closest pattern in this app; the ticket's literal text. Sign-off another team owns ("which contract
-   does Data approve?") is never the question: ask what to build, with that reference as the default,
+   does the other team approve?") is never the question: ask what to build, with that reference as the default,
    and the PR states the assumption. A ticket that says it waits on another ticket: check in the code
    whether that prerequisite is really missing before you ask; when it is and fits the change set's
    area, the default is to include it in this PR (say so in `plan.md`), and a question with no way
@@ -43,8 +43,8 @@ The only planning role for `/android-workflow`. One pass, short output.
    **Questions first:** when a business question would change the plan (base branch, scope,
    parity with a sibling screen), record them with `CLI update-spec --target TARGET --question "q1|q2"`
    (it pauses the run, so `next` asks the developer instead of starting the Implementer) and return
-   `NEEDS_INPUT` with every question batched right after triage, before steps 3–8. Planning on a guess and redoing it after the answer cost a past run
-   40 minutes; the orchestrator resumes you with the answers.
+   `NEEDS_INPUT` with every question batched right after triage, before steps 3–8. Planning on a guess and redoing it after the answer costs
+   more than waiting for it; the orchestrator resumes you with the answers.
    **AC rules** (each AC must hold up on its own):
    - **Behavior, not implementation:** "the title is empty while loading", not "the UI state has a
      Loading variant" (that is the Implementer's choice).
@@ -52,7 +52,7 @@ The only planning role for `/android-workflow`. One pass, short output.
      "looks good", "fast", "intuitive" are not AC.
    - **No floors:** "compiles", "lint passes", "tests pass" are the gate's job, never AC.
    - **Boundaries:** numeric, progress or threshold logic gets AC at 0, 1 and the max, its rounding
-     (1 of 355 is not shown as 0%) and divide-by-zero; an event gets one AC per exit that fires it.
+     (1 of 300 is not shown as 0%) and divide-by-zero; an event gets one AC per exit that fires it.
    - **Parity:** when `project-profile.md` → Parity references says this feature mirrors another,
      an AC states it (same event names, fields and behavior as the reference, at `file:line`).
    - **Scope kept:** an AC that adds or drops scope against the ticket is a business question, and
@@ -96,7 +96,7 @@ The only planning role for `/android-workflow`. One pass, short output.
    it, which then covers the captures after it): pick it from the kinds' descriptions and the AC (a
    paywall needs an account without the subscription). The CLI logs that account in before the flow;
    never write login steps, an email or a password in the recipe. An AC no listed kind can show (a
-   team admin in an app that lists `free` and `plus`) gets a new kind: add it to `device.accounts.types`
+   team admin in an app that lists `free` and `pro`) gets a new kind: add it to `device.accounts.types`
    in the main checkout's `.ai/android-workflow.json` with a one-line description, run
    `CLI accounts init --target TARGET`, and say in plan.md which key the developer fills in.
    An error, retry or empty/offline state: how that one state looks is `render` (the proofs under
@@ -108,7 +108,7 @@ The only planning role for `/android-workflow`. One pass, short output.
    the server sets) gets `state: <the state>` on its recipe step, and how to reach it in order: data the
    account already has, data the app can create (a new item, a progress reset), another account kind,
    then a forced scenario at the seam the code decides it (`## Scenario seams` in the profile, else the
-   `path:line` you read). A step that spends that state (finishing a round, completing the item) says so,
+   `path:line` you read). A step that spends that state (completing the item) says so,
    so the Device makes or picks fresh data for the next capture.
 6. Test plan: which unit/Compose/Robolectric tests prove each AC and fail without the change. Pick
    each AC's proof from the definitions under *Writes* (`unit`, `render`, `interaction`, `device`,

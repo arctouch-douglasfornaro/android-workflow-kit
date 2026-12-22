@@ -45,7 +45,7 @@ first.
    compiles the changed modules on the PR and on the base with the Compose compiler reports and writes
    `RUN/compose-stability.json`; elsewhere it answers `skipped` at once. Each `changes` entry is a candidate: confirm it on the code at its `location` (a class that
    became unstable, a composable that stopped being skippable or restartable, a parameter that became
-   unstable) and report the real ones as concerns, never `blocking`: the developer's rule is that
+   unstable) and report the real ones as concerns, never `blocking`: the kit's rule is that
    performance reports and never blocks (a measured regression already makes the device check PARTIAL).
    Judge each against the `compose-performance` skill's *Skipping* rules (with `strong_skipping` true, an
    unstable parameter matters only when a new instance reaches it each composition: say that mechanism).
@@ -150,9 +150,9 @@ proved, never a guess:
   line), `keep`, `why`. `keep: true` only when the ticket asks for it (its text, labels or comments
   name it); the CLI removes every block without `keep: true`.
 
-Example: `"pr_checklist": {"items": [{"item": "Strings have translator context", "verdict": "done",
-"evidence": "values/strings.xml:41, :44 carry it"}], "optional": [{"block": "For external QA", "keep":
-false, "why": "the ticket asks for no QA pass"}]}`. Delta round: re-check only the rows the fix hunks
+Example: `"pr_checklist": {"items": [{"item": "Texts are in strings.xml", "verdict": "done",
+"evidence": "values/strings.xml:41, :44 hold them"}], "optional": [{"block": "For manual testing", "keep":
+false, "why": "the ticket asks for no manual test"}]}`. Delta round: re-check only the rows the fix hunks
 touch; keep the rest.
 
 ## Mode `pr` / `pr-delta` (android-review: someone else's open PR)

@@ -146,7 +146,7 @@ def check(target: Path, base: str | None) -> dict[str, Any]:
     if not rules:
         return {"status": "skipped", "reason": "no local review rules", "rules": 0, "findings": []}
     if not binary():
-        return {"status": "skipped", "reason": "ast-grep is not installed (brew install ast-grep)",
+        return {"status": "skipped", "reason": "ast-grep is not installed",
                 "rules": len(rules), "findings": []}
     added = added_lines(target, base)
     if not added:

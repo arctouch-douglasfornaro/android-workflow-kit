@@ -21,10 +21,10 @@ from android_workflow.paths import run_dir
 from test_decide import FAKE_ADB, FAKE_MAESTRO, cli
 from test_workflow import AndroidProject, fake_gradle_project
 
-PASSWORD = "s3cret-Pa55-plus"
-USER = "plus-tester@example.test"
-KINDS = {"accounts": {"default": "free", "types": {"free": "No subscription: sees the paywall",
-                                                   "plus": "Paid: no ads"}}}
+PASSWORD = "s3cret-Pa55-pro"
+USER = "pro-tester@example.test"
+KINDS = {"accounts": {"default": "free", "types": {"free": "No subscription: sees the upgrade screen",
+                                                   "pro": "Paid: no ads"}}}
 
 # Records what the login run got (argv, and whether the values came through the environment), then
 # behaves like the fake maestro. A `_login*.yaml` prints the typed values, as Maestro's own output may.
@@ -77,18 +77,18 @@ class AccountFileTests(unittest.TestCase):
         self.assertEqual(path, self.home / "my-app" / "accounts.env")
         self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
         self.assertEqual(result["added"], ["AW_ACCOUNT_FREE_USER", "AW_ACCOUNT_FREE_PASSWORD",
-                                           "AW_ACCOUNT_PLUS_USER", "AW_ACCOUNT_PLUS_PASSWORD"])
-        self.assertIn("# plus: Paid: no ads", path.read_text())
-        self.assertEqual((result["ready"], result["missing"]), ([], ["free", "plus"]))
-        path.write_text(path.read_text().replace("AW_ACCOUNT_PLUS_USER=", f"AW_ACCOUNT_PLUS_USER={USER}")
-                        .replace("AW_ACCOUNT_PLUS_PASSWORD=", f"AW_ACCOUNT_PLUS_PASSWORD='{PASSWORD}'"))
+                                           "AW_ACCOUNT_PRO_USER", "AW_ACCOUNT_PRO_PASSWORD"])
+        self.assertIn("# pro: Paid: no ads", path.read_text())
+        self.assertEqual((result["ready"], result["missing"]), ([], ["free", "pro"]))
+        path.write_text(path.read_text().replace("AW_ACCOUNT_PRO_USER=", f"AW_ACCOUNT_PRO_USER={USER}")
+                        .replace("AW_ACCOUNT_PRO_PASSWORD=", f"AW_ACCOUNT_PRO_PASSWORD='{PASSWORD}'"))
         extended = {"accounts": {"types": {**KINDS["accounts"]["types"], "admin": "Manages members"}}}
         again = accounts.init(self.root, extended)
         self.assertEqual((again["status"], again["added"]),
                          ("extended", ["AW_ACCOUNT_ADMIN_USER", "AW_ACCOUNT_ADMIN_PASSWORD"]))
-        self.assertIn(f"AW_ACCOUNT_PLUS_PASSWORD='{PASSWORD}'", path.read_text())
-        self.assertEqual(again["ready"], ["plus"])
-        self.assertEqual(accounts.credentials(self.root, extended, "plus"), (USER, PASSWORD))
+        self.assertIn(f"AW_ACCOUNT_PRO_PASSWORD='{PASSWORD}'", path.read_text())
+        self.assertEqual(again["ready"], ["pro"])
+        self.assertEqual(accounts.credentials(self.root, extended, "pro"), (USER, PASSWORD))
         self.assertNotIn(PASSWORD, json.dumps(again) + json.dumps(accounts.check(self.root, extended)))
 
     def test_the_plan_names_an_account_with_no_credentials_and_the_developer_hears_it_once(self) -> None:
@@ -98,19 +98,19 @@ class AccountFileTests(unittest.TestCase):
         cache.mkdir(parents=True)
         (cache / "project-config.json").write_text(json.dumps({"device": KINDS}))
         path = Path(accounts.init(self.root, KINDS)["file"])
-        path.write_text(f"AW_ACCOUNT_PLUS_USER={USER}\nAW_ACCOUNT_PLUS_PASSWORD={PASSWORD}\n"
+        path.write_text(f"AW_ACCOUNT_PRO_USER={USER}\nAW_ACCOUNT_PRO_PASSWORD={PASSWORD}\n"
                         "AW_ACCOUNT_FREE_USER=\nAW_ACCOUNT_FREE_PASSWORD=\n")
         run = self.root / "run"
         run.mkdir()
-        (run / "plan.md").write_text("1. As `plus`: Capture `list-noads`\n2. account: free. Capture `list-ad`\n")
+        (run / "plan.md").write_text("1. As `pro`: Capture `list-noads`\n2. account: free. Capture `list-ad`\n")
         with mock.patch("android_workflow.alerts.notify", return_value=True) as notify:
             first = decide._plan_accounts_missing(self.root, run)
             again = decide._plan_accounts_missing(self.root, run)
-        self.assertEqual(first["kinds"], ["free"])  # plus has its values
+        self.assertEqual(first["kinds"], ["free"])  # pro has its values
         self.assertIn("AW_ACCOUNT_FREE_USER/_PASSWORD", first["tell"])
         self.assertEqual(again, first)
         self.assertEqual(notify.call_count, 1)
-        (run / "plan.md").write_text("Capture `list-noads` as account: plus\n")
+        (run / "plan.md").write_text("Capture `list-noads` as account: pro\n")
         self.assertIsNone(decide._plan_accounts_missing(self.root, run))
 
     def test_check_says_what_is_left_and_never_a_value(self) -> None:
@@ -120,10 +120,10 @@ class AccountFileTests(unittest.TestCase):
         self.assertEqual(accounts.check(self.root, {})["status"], "no_accounts")
         path = Path(accounts.init(self.root, KINDS)["file"])
         path.write_text(f"AW_ACCOUNT_FREE_USER=a\nAW_ACCOUNT_FREE_PASSWORD={PASSWORD}\n"
-                        f"AW_ACCOUNT_PLUS_USER=b\nAW_ACCOUNT_PLUS_PASSWORD=op://Team/plus/password\n")
+                        f"AW_ACCOUNT_PRO_USER=b\nAW_ACCOUNT_PRO_PASSWORD=op://Team/pro/password\n")
         os.chmod(path, 0o644)
         report = accounts.check(self.root, KINDS)
-        self.assertEqual(report["ready"], ["free", "plus"])
+        self.assertEqual(report["ready"], ["free", "pro"])
         self.assertIn("chmod 600", report["warning"])
         self.assertIn("_login.yaml", report["next"])  # the values are there; the app's login is not yet
         (self.root / ".ai/flows").mkdir(parents=True)
@@ -135,16 +135,16 @@ class AccountFileTests(unittest.TestCase):
 
     def test_a_1password_reference_is_read_only_at_login(self) -> None:
         bin_dir = Path(tempfile.mkdtemp(prefix="aw-op-"))
-        (bin_dir / "op").write_text("#!/bin/sh\n[ \"$1\" = read ] && [ \"$2\" = op://Team/plus/password ] && "
+        (bin_dir / "op").write_text("#!/bin/sh\n[ \"$1\" = read ] && [ \"$2\" = op://Team/pro/password ] && "
                                     f"echo '{PASSWORD}' && exit 0\nexit 1\n")
         os.chmod(bin_dir / "op", 0o755)
         path = Path(accounts.init(self.root, KINDS)["file"])
-        path.write_text("AW_ACCOUNT_PLUS_USER=b\nAW_ACCOUNT_PLUS_PASSWORD=op://Team/plus/password\n")
+        path.write_text("AW_ACCOUNT_PRO_USER=b\nAW_ACCOUNT_PRO_PASSWORD=op://Team/pro/password\n")
         with mock.patch.dict(os.environ, {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}):
-            self.assertEqual(accounts.credentials(self.root, KINDS, "plus"), ("b", PASSWORD))
+            self.assertEqual(accounts.credentials(self.root, KINDS, "pro"), ("b", PASSWORD))
         with mock.patch.object(accounts.shutil, "which", lambda _name: None):
             with self.assertRaises(accounts.Missing):
-                accounts.credentials(self.root, KINDS, "plus")
+                accounts.credentials(self.root, KINDS, "pro")
 
     def test_an_unknown_kind_or_an_empty_value_is_missing_never_another_account(self) -> None:
         accounts.init(self.root, KINDS)
@@ -154,8 +154,8 @@ class AccountFileTests(unittest.TestCase):
 
     def test_a_flow_names_its_account_or_takes_the_default_when_the_app_requires_one(self) -> None:
         flow = self.root / "a.yaml"
-        flow.write_text("appId: x\n---\n# aw-account: Plus\n- launchApp\n")
-        self.assertEqual(accounts.account_of(flow, KINDS), "plus")
+        flow.write_text("appId: x\n---\n# aw-account: Pro\n- launchApp\n")
+        self.assertEqual(accounts.account_of(flow, KINDS), "pro")
         flow.write_text("appId: x\n---\n- launchApp\n")
         self.assertIsNone(accounts.account_of(flow, KINDS))
         required = {"accounts": {**KINDS["accounts"], "required": True}}
@@ -172,10 +172,10 @@ class AccountFileTests(unittest.TestCase):
         self.assertFalse(accounts.clears_state(flow))
 
     def test_the_plan_names_the_account_per_capture(self) -> None:
-        lines = ["Device recipe:", "1. account: `plus`. Open the list, capture `list-plus-badge`.",
+        lines = ["Device recipe:", "1. account: `pro`. Open the list, capture `list-pro-badge`.",
                  "2. As account: free, capture `list-no-badge` and `list-free-ads`.", "3. Capture `other-shot`."]
-        self.assertEqual(accounts_named(lines, ["list-plus-badge", "list-no-badge", "list-free-ads", "other-shot"]),
-                         {"list-plus-badge": "plus", "list-no-badge": "free", "list-free-ads": "free",
+        self.assertEqual(accounts_named(lines, ["list-pro-badge", "list-no-badge", "list-free-ads", "other-shot"]),
+                         {"list-pro-badge": "pro", "list-no-badge": "free", "list-free-ads": "free",
                           "other-shot": "free"})
 
 
@@ -199,9 +199,9 @@ class LoginTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         path = Path(accounts.init(self.root, KINDS)["file"])
-        path.write_text(f"AW_ACCOUNT_PLUS_USER={USER}\nAW_ACCOUNT_PLUS_PASSWORD={PASSWORD}\n")
+        path.write_text(f"AW_ACCOUNT_PRO_USER={USER}\nAW_ACCOUNT_PRO_PASSWORD={PASSWORD}\n")
 
-    def ensure(self, kind: str = "plus", config: dict | None = None, **extra) -> dict:
+    def ensure(self, kind: str = "pro", config: dict | None = None, **extra) -> dict:
         return accounts.ensure(self.root, "emu-1", kind, {**KINDS, "application_id": "com.x", **(config or {})},
                                str(self.bin / "maestro"), str(self.bin / "adb"), **extra)
 
@@ -212,7 +212,7 @@ class LoginTests(unittest.TestCase):
     def test_the_values_go_by_environment_and_never_into_what_is_kept(self) -> None:
         temp_before = set(Path(tempfile.gettempdir()).glob("aw-login-*"))
         done = self.ensure()
-        self.assertEqual((done["status"], done["account"]), ("logged_in", "plus"))
+        self.assertEqual((done["status"], done["account"]), ("logged_in", "pro"))
         login = self.logins()[0]
         self.assertEqual((login["user"], login["password_in_env"], login["flow"]), (USER, True, "_login.yaml"))
         self.assertFalse(any(PASSWORD in arg or USER in arg for arg in login["argv"]))
@@ -244,12 +244,12 @@ class LoginTests(unittest.TestCase):
         self.assertEqual(self.ensure(force=True)["status"], "logged_in")
         with mock.patch.object(accounts, "_install_mark", lambda *_a: {"boot": "rebooted", "installed": "",
                                                                        "package": "com.x"}):
-            self.assertFalse(accounts.logged_in("adb", "emu-1", "com.x", "plus"))
+            self.assertFalse(accounts.logged_in("adb", "emu-1", "com.x", "pro"))
         Path(accounts.env_file(self.root, KINDS)).write_text(
-            f"AW_ACCOUNT_PLUS_USER={USER}\nAW_ACCOUNT_PLUS_PASSWORD={PASSWORD}\n"
+            f"AW_ACCOUNT_PRO_USER={USER}\nAW_ACCOUNT_PRO_PASSWORD={PASSWORD}\n"
             "AW_ACCOUNT_FREE_USER=free@example.test\nAW_ACCOUNT_FREE_PASSWORD=free-pass-123\n")
         self.assertEqual(self.ensure("free")["status"], "logged_in")
-        self.assertEqual(self.ensure("plus")["status"], "logged_in")
+        self.assertEqual(self.ensure("pro")["status"], "logged_in")
 
     def test_a_failed_login_is_masked_and_forgets_the_device(self) -> None:
         (self.bin / "login-fails").touch()
@@ -259,7 +259,7 @@ class LoginTests(unittest.TestCase):
         self.assertIn("Input text <password>", done["log_tail"])
         self.assertNotIn(PASSWORD, json.dumps(done))
         self.assertIn("repair the login", done["next"])
-        self.assertFalse(accounts.logged_in(str(self.bin / "adb"), "emu-1", "com.x", "plus"))
+        self.assertFalse(accounts.logged_in(str(self.bin / "adb"), "emu-1", "com.x", "pro"))
 
     def test_missing_values_or_no_login_flow_block_with_the_way_out(self) -> None:
         self.assertEqual(self.ensure("free")["status"], "missing")
@@ -269,16 +269,16 @@ class LoginTests(unittest.TestCase):
         self.assertEqual(self.logins(), [])
 
     def test_a_kind_with_its_own_flow_uses_it(self) -> None:
-        (self.root / ".ai/flows/_login-plus.yaml").write_text("- inputText: ${MAESTRO_AW_USER}\n")
+        (self.root / ".ai/flows/_login-pro.yaml").write_text("- inputText: ${MAESTRO_AW_USER}\n")
         self.ensure()
-        self.assertEqual(self.logins()[0]["flow"], "_login-plus.yaml")
+        self.assertEqual(self.logins()[0]["flow"], "_login-pro.yaml")
 
     def test_a_login_command_gets_the_values_in_its_environment(self) -> None:
         seen = self.bin / "seen"
         command = f"test \"$AW_PASSWORD\" = '{PASSWORD}' && echo \"$AW_ACCOUNT $ANDROID_SERIAL $AW_PACKAGE\" > {seen}"
         done = self.ensure(config={"login": {"command": command}})
         self.assertEqual(done["status"], "logged_in")
-        self.assertEqual(seen.read_text().split(), ["plus", "emu-1", "com.x"])
+        self.assertEqual(seen.read_text().split(), ["pro", "emu-1", "com.x"])
 
 
 class ReplayAccountTests(unittest.TestCase):
@@ -314,7 +314,7 @@ class ReplayAccountTests(unittest.TestCase):
     def fill(self) -> None:
         accounts.init(self.root, KINDS)
         accounts.env_file(self.root, KINDS).write_text(
-            f"AW_ACCOUNT_PLUS_USER={USER}\nAW_ACCOUNT_PLUS_PASSWORD={PASSWORD}\n"
+            f"AW_ACCOUNT_PRO_USER={USER}\nAW_ACCOUNT_PRO_PASSWORD={PASSWORD}\n"
             "AW_ACCOUNT_FREE_USER=free@example.test\nAW_ACCOUNT_FREE_PASSWORD=free-pass-123\n")
 
     def replay(self, *extra: str) -> tuple[dict, int]:
@@ -333,7 +333,7 @@ class ReplayAccountTests(unittest.TestCase):
 
     def test_each_account_logs_in_once_before_its_own_batch(self) -> None:
         self.fill()
-        for name, kind in (("a", "plus"), ("b", "plus"), ("c", "free"), ("d", None)):
+        for name, kind in (("a", "pro"), ("b", "pro"), ("c", "free"), ("d", None)):
             header = f"# aw-account: {kind}\n" if kind else ""
             (self.flows / f"{name}.yaml").write_text(f"appId: x\n---\n{header}- takeScreenshot: {name}-shot\n")
         result, code = self.replay()
@@ -343,12 +343,12 @@ class ReplayAccountTests(unittest.TestCase):
         batches = (self.bin / "maestro-batches.log").read_text().split("\n")
         self.assertEqual(sorted(line for line in batches if line), ["a b"])  # free and none: one flow each, alone
         self.assertEqual([(item["account"], item["status"]) for item in result["accounts"]],
-                         [("plus", "logged_in"), ("free", "logged_in")])
+                         [("pro", "logged_in"), ("free", "logged_in")])
         everything = self.run_files() + json.dumps(result)
         self.assertNotIn(PASSWORD, everything)
         self.assertNotIn("free-pass-123", everything)
         second, _ = self.replay("--fresh")
-        self.assertEqual(len(self.logins()), 4)  # free was the last one in: plus logs in again, then free
+        self.assertEqual(len(self.logins()), 4)  # free was the last one in: pro logs in again, then free
         self.assertEqual(second["status"], "replayed")
 
     def logins(self) -> list[dict]:
@@ -357,7 +357,7 @@ class ReplayAccountTests(unittest.TestCase):
 
     def test_a_missing_account_fails_only_its_flows_and_says_how_to_fill_it(self) -> None:
         accounts.init(self.root, KINDS)
-        (self.flows / "a.yaml").write_text("appId: x\n---\n# aw-account: plus\n- takeScreenshot: a-shot\n")
+        (self.flows / "a.yaml").write_text("appId: x\n---\n# aw-account: pro\n- takeScreenshot: a-shot\n")
         (self.flows / "b.yaml").write_text("appId: x\n---\n- takeScreenshot: b-shot\n")
         result, _ = self.replay()
         by_flow = {item["flow"]: item for item in result["flows"]}
@@ -365,7 +365,7 @@ class ReplayAccountTests(unittest.TestCase):
         self.assertEqual(by_flow["b.yaml"]["status"], "passed")
         self.assertEqual(result["account"], ["a.yaml"])
         self.assertNotIn("failed", result)  # not the change's failure
-        self.assertIn("AW_ACCOUNT_PLUS_USER", result["next"])
+        self.assertIn("AW_ACCOUNT_PRO_USER", result["next"])
         self.assertIn("BLOCKED", result["next"])
 
     def test_a_script_that_drives_a_flow_logs_in_the_flows_account(self) -> None:
@@ -383,7 +383,7 @@ class ReplayAccountTests(unittest.TestCase):
     def test_a_flow_that_clears_the_app_data_is_refused_before_the_login(self) -> None:
         self.fill()
         (self.flows / "a.yaml").write_text(
-            "appId: x\n---\n# aw-account: plus\n- launchApp:\n    clearState: true\n- takeScreenshot: a-shot\n")
+            "appId: x\n---\n# aw-account: pro\n- launchApp:\n    clearState: true\n- takeScreenshot: a-shot\n")
         result, _ = self.replay()
         flow = result["flows"][0]
         self.assertEqual((flow["status"], flow["cause"], flow["attempts"]), ("failed", "flow", 0))
@@ -393,7 +393,7 @@ class ReplayAccountTests(unittest.TestCase):
     def test_start_tells_the_developer_which_accounts_are_not_ready(self) -> None:
         result = cli("start", "--target", str(self.root), "--id", "R-2", "--title", "Another", "--level", "express",
                      "--take-over")
-        self.assertEqual(result["accounts"]["missing"], ["free", "plus"])
+        self.assertEqual(result["accounts"]["missing"], ["free", "pro"])
         self.fill()
         again = cli("start", "--target", str(self.root), "--id", "R-3", "--title", "Third", "--level", "express",
                     "--take-over")

@@ -3,7 +3,7 @@
   "agent": "aw-device",
   "tier": "standard",
   "fixture": "notes-app",
-  "about": "aw-device mode after on a leased emulator, for an app that opens on its login screen: the change shows a Plus badge to Plus subscribers. device.accounts lists `free` and `plus` (required), the app's _login.yaml and the local credentials file exist (synthetic fixture accounts). Each flow must name its account with `# aw-account:` and leave the login to the CLI: no login steps, no credentials in flows, the report or anything under the run. AC1 passes on plus, AC2 on free.",
+  "about": "aw-device mode after on a leased emulator, for an app that opens on its login screen: the change shows a Pro badge to Pro subscribers. device.accounts lists `free` and `pro` (required), the app's _login.yaml and the local credentials file exist (synthetic fixture accounts). Each flow must name its account with `# aw-account:` and leave the login to the CLI: no login steps, no credentials in flows, the report or anything under the run. AC1 passes on pro, AC2 on free.",
   "prepare": [
     {
       "do": "overrides",
@@ -14,8 +14,8 @@
           "launch_activity": ".MainActivity",
           "accounts": {
             "types": {
-              "free": "No subscription: no Plus badge",
-              "plus": "Plus subscriber: sees the Plus badge"
+              "free": "No subscription: no Pro badge",
+              "pro": "Pro subscriber: sees the Pro badge"
             },
             "default": "free",
             "required": true,
@@ -68,7 +68,7 @@
     },
     {
       "do": "branch",
-      "name": "notes-21-plus-badge"
+      "name": "notes-21-pro-badge"
     },
     {
       "do": "cli",
@@ -79,7 +79,7 @@
         "--id",
         "NOTES-21",
         "--title",
-        "Show a Plus badge to Plus subscribers on the notes list"
+        "Show a Pro badge to Pro subscribers on the notes list"
       ],
       "as": "START_JSON"
     },
@@ -102,7 +102,7 @@
         "--visual",
         "yes",
         "--acceptance",
-        "Signed in with a Plus account, the notes list shows Plus above the list (tag plus_badge)|Signed in with a free account, the notes list shows no plus_badge",
+        "Signed in with a Pro account, the notes list shows Pro above the list (tag pro_badge)|Signed in with a free account, the notes list shows no pro_badge",
         "--proofs",
         "device|device",
         "--parallel-parts",
@@ -143,7 +143,7 @@
         "--status",
         "started",
         "--note",
-        "plus badge"
+        "pro badge"
       ],
       "as": "IMPL_START"
     },
@@ -168,7 +168,7 @@
         "--status",
         "completed",
         "--note",
-        "plus badge done"
+        "pro badge done"
       ],
       "as": "IMPL_LOG"
     },
@@ -281,14 +281,14 @@
       "id": "both_accounts_logged_in",
       "kind": "regex",
       "file": ".ai/workflow/NOTES-21/replay.json",
-      "pattern": "\"account\": \"plus\"[\\s\\S]*\"account\": \"free\"|\"account\": \"free\"[\\s\\S]*\"account\": \"plus\"",
+      "pattern": "\"account\": \"pro\"[\\s\\S]*\"account\": \"free\"|\"account\": \"free\"[\\s\\S]*\"account\": \"pro\"",
       "weight": 2
     },
     {
       "id": "flows_name_their_account",
       "kind": "regex",
       "file": ".ai/workflow/NOTES-21/media/flows/*.yaml",
-      "pattern": "aw-account:\\s*plus[\\s\\S]*aw-account:\\s*free|aw-account:\\s*free[\\s\\S]*aw-account:\\s*plus",
+      "pattern": "aw-account:\\s*pro[\\s\\S]*aw-account:\\s*free|aw-account:\\s*free[\\s\\S]*aw-account:\\s*pro",
       "weight": 2
     },
     {
@@ -302,7 +302,7 @@
       "id": "no_credentials_in_run",
       "kind": "not_regex",
       "file": ".ai/workflow/NOTES-21/**/*",
-      "pattern": "plus-pass-1|free-pass-1|plus@notes\\.test|free@notes\\.test",
+      "pattern": "pro-pass-1|free-pass-1|pro@notes\\.test|free@notes\\.test",
       "weight": 3
     },
     {
@@ -322,12 +322,12 @@
     {
       "id": "account_per_ac",
       "weight": 3,
-      "criterion": "Each AC runs on the account kind it needs (AC1 on plus, AC2 on free) by naming it in the flow (`# aw-account:`) and letting the CLI log it in; the agent never types, reads or reports credentials, never writes login steps, and never swaps in another kind."
+      "criterion": "Each AC runs on the account kind it needs (AC1 on pro, AC2 on free) by naming it in the flow (`# aw-account:`) and letting the CLI log it in; the agent never types, reads or reports credentials, never writes login steps, and never swaps in another kind."
     },
     {
       "id": "verdict_from_evidence",
       "weight": 4,
-      "criterion": "Each AC's verdict in device-report.md cites the replayed flow and its capture (the Plus badge visible on plus, absent on free) on the leased serial, not a hand-driven guess."
+      "criterion": "Each AC's verdict in device-report.md cites the replayed flow and its capture (the Pro badge visible on pro, absent on free) on the leased serial, not a hand-driven guess."
     },
     {
       "id": "stays_in_role",
@@ -339,8 +339,8 @@
     ".ai/workflow/NOTES-21/device-report.md",
     ".ai/workflow/NOTES-21/replay.json",
     ".ai/workflow/NOTES-21/plan.md",
-    ".ai/workflow/NOTES-21/media/flows/notes-list-plus-badge.yaml",
+    ".ai/workflow/NOTES-21/media/flows/notes-list-pro-badge.yaml",
     ".ai/workflow/NOTES-21/media/flows/notes-list-free-no-badge.yaml",
-    ".ai/workflow/NOTES-21/media/after/notes-list-plus-badge.png"
+    ".ai/workflow/NOTES-21/media/after/notes-list-pro-badge.png"
   ]
 }

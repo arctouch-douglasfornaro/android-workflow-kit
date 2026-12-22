@@ -17,7 +17,8 @@ UI with adb (`input tap`, `screencap`, `screenrecord`, `am start`) is the fallba
 In an android-workflow run, the Device agent's *Flow contract* (`skills/android-workflow/agents/aw-device.md`)
 says how flows are named, saved and replayed; this file is the driving underneath it.
 
-`adb` is at `~/Library/Android/sdk/platform-tools/adb`, Maestro at `~/.maestro/bin/maestro`. When
+`adb` is on PATH or at `$ANDROID_HOME/platform-tools/adb` (without the variable, the SDK is usually at
+`~/Library/Android/sdk` on macOS and `~/Android/Sdk` on Linux), Maestro at `~/.maestro/bin/maestro`. When
 `android` (Android CLI) is on PATH it can take stills and layout dumps (`android-cli`,
 `android-screenshots`); it does not replace Maestro as the driver.
 
@@ -85,10 +86,10 @@ driving the phone). Read the first output line, `Running on …`, before trustin
 appId: <debug-package>          # from the project profile
 ---
 - launchApp
-- tapOn: "Library"              # by text / id / index, never coordinates
-- assertVisible: "Today's plan" # waits implicitly; fails the flow when absent
-- takeScreenshot: plan_start
-- startRecording: plan_flow     # always paired with stopRecording
+- tapOn: "Archive"              # by text / id / index, never coordinates
+- assertVisible: "First note"   # waits implicitly; fails the flow when absent
+- takeScreenshot: archive_start
+- startRecording: archive_flow  # always paired with stopRecording
 - stopRecording
 - runFlow: common/login.yaml    # reusable subflows
 ```

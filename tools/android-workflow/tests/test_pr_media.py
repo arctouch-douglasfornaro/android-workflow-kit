@@ -22,11 +22,11 @@ from android_workflow.paths import run_dir
 from tests.test_delivery_prebuild import finished_run
 from tests.test_workflow import AndroidProject
 
-# The shape of a real project template: a Before/After table with placeholder rows, tips in comments.
-TEMPLATE = """### Traceability
-Addresses [D-1]
+# A project template: a Before/After table with placeholder rows, tips in comments.
+TEMPLATE = """### Ticket
+Closes [D-1]
 
-### What has changed in this PR and why?
+### Summary
 Adds the summary.
 
 ### Screenshots (for UI changes)
@@ -315,7 +315,7 @@ class OpenWithAttachTests(unittest.TestCase):
 
 
 class KeepBodyUploadsNewCapturesTests(unittest.TestCase):
-    PROSE = "### What has changed in this PR and why?\nThe developer's own words.\n\n"
+    PROSE = "### Summary\nThe developer's own words.\n\n"
 
     def open_pr(self, root: Path, live: str, local: dict[str, bytes]) -> tuple[dict, list[str], Path]:
         from android_workflow.delivery import open_pull_request
