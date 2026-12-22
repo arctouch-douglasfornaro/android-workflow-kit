@@ -444,7 +444,7 @@ def main(argv=None):
         print("error: could not derive <username>; pass --username", file=sys.stderr)
         return 2
 
-    # Upper-case before matching: `mf-2333` otherwise failed TICKET_RE and fell through to a
+    # Upper-case before matching: `xyz-7` otherwise failed TICKET_RE and fell through to a
     # `LOCAL-<MMDD>-` id, so the ticket vanished from the branch, the commit subject and the PR
     # with no error anywhere.
     if args.ticket:
