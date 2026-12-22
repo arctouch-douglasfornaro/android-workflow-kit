@@ -967,10 +967,10 @@ stages' wall clock (a stage the host slept through still counts it); only the en
 
 ## PR listeners can run without a task board
 
-A terminal app with a task board can create a task from the PR number in a launched session's name. A project with
-`review.inbox.board_tasks: false` uses plain names for review and watch tabs and tells both the
-listeners and their agents to leave the board alone. The main checkout's opt-out also applies to
-worktrees that carry their own copy of the settings.
+Where the agent has a task board, the listeners add a task per PR, and a board that reads session names can
+add one from the PR number in a launched session's name. A project with `review.inbox.board_tasks: false`
+uses plain names for review and watch tabs and tells both the listeners and their agents to leave the board
+alone. The main checkout's opt-out also applies to worktrees that carry their own copy of the settings.
 
 ## The Android CLI is probed once per binary
 
@@ -1068,12 +1068,14 @@ developer opens a page with `/android-workflow office` or `/android-workflow das
 session cannot start a browser, so the link is the fallback). `CLI dashboard` takes `--target` like every
 other command, because `$android-workflow dashboard` in Codex passed it and failed on the unknown flag.
 
-A driver step (the ticket read included) gets the terminal app's MCP server through `--mcp-config` when
-`TERMINAL_ONE_HOOK_URL` and `TERMINAL_ONE_MCP_TOKEN` are set, with its read-only tracker tools allowed: a
-headless `claude -p` loads only the user's servers, so on 2026-12-18 every ticket the autopilot started on
-Claude was planned from its title ("Linear connector unauthorized") and stopped on a question, while the
-session that started it could read Linear. The config names the token variable; the token never lands in
-an argument.
+A driver step (the ticket read included) gets the MCP server of the app the run was started in, when that app
+offers one: a `<APP>_HOOK_URL` and `<APP>_MCP_TOKEN` pair in the environment names it, and `--mcp-config` hands
+it over with its read-only tracker tools allowed. No app is named and nothing is configured; under an app that
+sets no such pair, a step has only the servers the user registered. Only an address of this machine counts, so
+a pair that belongs to something else never sends its token out. A headless `claude -p` loads only the user's
+servers, so on 2026-12-18 every ticket the autopilot started on Claude was planned from its title ("Linear
+connector unauthorized") and stopped on a question, while the session that started it could read Linear. The
+config names the token variable; the token never lands in an argument.
 
 A ticket the tracker read cannot write to `RUN/ticket-source.md` stops the run before `start` (`blocked`, with
 the read's own reason and the `--description` way out). Planning from the title let one of those runs

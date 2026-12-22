@@ -118,24 +118,31 @@ def permission_mode(target: Path) -> str:
     return chosen
 
 
-# Read-only tracker tools of the terminal's server that a headless step may call without a prompt.
+# Read-only tracker tools of the app's server that a headless step may call without a prompt.
 TERMINAL_TRACKER_TOOLS = ("linear__get_issue", "linear__list_comments", "linear__get_attachment",
                           "linear__extract_images", "linear__get_document")
+LOCAL_ORIGIN = re.compile(r"(https?://(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?)(?:/|$)")
 
 
 def terminal_mcp_args() -> list[str]:
-    """`--mcp-config` for the MCP server of the terminal app the driver runs under, if any. A headless
-    `claude -p` loads only the user's servers, and the terminal's server is passed to its sessions on their
-    command line, so a step lost the tracker (a Linear ticket read as "connector unauthorized") while the
-    session that started the run could read it. The token stays in the environment: the config names it."""
-    hook, token = os.environ.get("TERMINAL_ONE_HOOK_URL", ""), os.environ.get("TERMINAL_ONE_MCP_TOKEN", "")
-    match = re.match(r"(https?://[^/]+)/", hook + "/")
-    if not (match and token):
+    """`--mcp-config` for the MCP server of the app the driver runs under, if it offers one. A headless
+    `claude -p` loads only the user's servers, not one the app gave to the session that started the run, so a
+    step lost the tracker (a Linear ticket read as "connector unauthorized") while that session could read
+    it. The app is found by the pair it sets in its sessions,
+    `<APP>_HOOK_URL` and `<APP>_MCP_TOKEN`, and only at an address of this machine: a pair that belongs to
+    something else must not send its token out. The token stays in the environment: the config names it."""
+    servers = {}
+    for key, value in sorted(os.environ.items()):
+        app = re.fullmatch(r"([A-Z][A-Z0-9_]*)_HOOK_URL", key)
+        origin = LOCAL_ORIGIN.match(value)
+        if app and origin and os.environ.get(f"{app.group(1)}_MCP_TOKEN"):
+            servers[app.group(1).lower().replace("_", "-")] = {
+                "type": "http", "url": f"{origin.group(1)}/mcp",
+                "headers": {"Authorization": f"Bearer ${{{app.group(1)}_MCP_TOKEN}}"}}
+    if not servers:
         return []
-    server = {"type": "http", "url": f"{match.group(1)}/mcp",
-              "headers": {"Authorization": "Bearer ${TERMINAL_ONE_MCP_TOKEN}"}}
-    tools = ",".join(f"mcp__terminal-one__{name}" for name in TERMINAL_TRACKER_TOOLS)
-    return ["--mcp-config", json.dumps({"mcpServers": {"terminal-one": server}}), "--allowedTools", tools]
+    tools = ",".join(f"mcp__{server}__{name}" for server in servers for name in TERMINAL_TRACKER_TOOLS)
+    return ["--mcp-config", json.dumps({"mcpServers": servers}), "--allowedTools", tools]
 
 
 def agent_tier(agent: str) -> str:

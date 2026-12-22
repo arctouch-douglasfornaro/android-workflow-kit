@@ -310,8 +310,8 @@ _VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?:\|(origin))?\}")
 def next_work_servers(config: dict[str, Any], env: Any) -> tuple[dict[str, Any], list[str]]:
     """The MCP servers the headless next-work gets, and why any was left out.
 
-    A host hands its MCP servers (a task board, a tracker) only to the tabs it opens; the headless run
-    the supervisor starts sees only what the agent itself registered. `autopilot.next_work_mcp` (or the
+    The headless run the supervisor starts sees only the MCP servers registered with the agent, not one (a
+    task board, a tracker) that a session got some other way. `autopilot.next_work_mcp` (or the
     `ANDROID_WORKFLOW_NEXT_WORK_MCP` JSON a launcher sets) names them in the `.mcp.json` shape. In `url`,
     `${VAR}` is the variable and `${VAR|origin}` its scheme://host:port, filled in here; every other
     `${VAR}` (a token in a header) is left for the agent to expand, so no secret lands in the command
