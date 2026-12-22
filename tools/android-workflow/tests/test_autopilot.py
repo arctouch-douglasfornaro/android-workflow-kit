@@ -145,6 +145,52 @@ class WorkInboxTest(AppTest):
         self.assertIn("launched before", work_inbox.refusal(self.main, "ABC-4"))
         self.assertEqual(work_inbox.launch(self.main, "ABC-4", "Thing")["status"], "refused")
 
+    def launched(self, **tickets: dict) -> None:
+        entries = {key.replace("_", "-"): {"title": "First title", "launches": 1, "launched_at": 1000, **entry}
+                   for key, entry in tickets.items()}
+        work_inbox._write(work_inbox.state_path(self.main), {"tickets": entries})
+
+    def test_a_ticket_whose_session_ended_with_no_pr_may_start_again(self) -> None:
+        self.launched(A_1={}, A_10={}, A_2={}, A_3={}, A_4={}, A_5={"launches": 3}, A_6={"launched_at": time.time()},
+                      A_7={})
+        self.add_run("A-7", status="completed")
+        prs = [{"number": 1, "state": "MERGED", "title": "A-10: done", "headRefName": "x/A-10-done"},
+               {"number": 2, "state": "OPEN", "title": "Thing", "headRefName": "x/A-2-thing"},
+               {"number": 3, "state": "CLOSED", "title": "A-3: no", "headRefName": "x/other"}]
+        with mock.patch.object(work_inbox, "session_alive", side_effect=lambda _m, key: key == "A-4"):
+            again, left = work_inbox.interrupted(self.main, prs)
+        self.assertEqual(list(again), ["A-1"])
+        self.assertEqual(sorted(left), ["A-3", "A-5", "A-6"])
+        self.assertIn("#3 was closed", left["A-3"])
+        self.assertIn("3 times", left["A-5"])
+
+    def test_an_interrupted_run_waits_until_nobody_works_on_it(self) -> None:
+        tree = Path(self.tmp.name) / "wt-a"
+        subprocess.run(["git", "-C", str(self.main), "worktree", "add", "-q", "-b", "x/A-1-first", str(tree)], check=True)
+        self.add_run("A-1", checkout=tree)
+        self.launched(A_1={})
+        self.assertIn("changed", work_inbox.interrupted(self.main, [])[1]["A-1"])
+        state = tree / ".ai" / "workflow" / "A-1" / "run-state.json"
+        os.utime(state, (1, 1))
+        self.assertEqual(work_inbox.interrupted(self.main, [])[0]["A-1"]["run"], "running")
+        with mock.patch("android_workflow.conductor.status", return_value={"status": "claimed"}):
+            self.assertIn("another session", work_inbox.interrupted(self.main, [])[1]["A-1"])
+        subprocess.run(["git", "-C", str(self.main), "checkout", "-q", "-b", "x/A-1-by-hand"], check=True)
+        self.assertIn("main checkout", work_inbox.interrupted(self.main, [])[1]["A-1"])
+
+    def test_starting_again_keeps_the_first_title_so_the_branch_is_the_same(self) -> None:
+        self.launched(A_1={})
+        self.assertEqual(work_inbox.launch(self.main, "A-1", "Renamed")["status"], "refused")
+        result = work_inbox.launch(self.main, "A-1", "Renamed", agent="claude", again={"A-1": {}})
+        self.assertEqual(result["status"], "launched")
+        entry = work_inbox._read(work_inbox.state_path(self.main))["tickets"]["A-1"]
+        self.assertEqual((entry["title"], entry["launches"]), ("First title", 2))
+
+    def test_unread_prs_are_an_error_never_an_empty_list(self) -> None:
+        failed = subprocess.CompletedProcess([], 1, "", "offline")
+        with mock.patch("android_workflow.watch._gh", return_value=failed), self.assertRaises(ValueError):
+            work_inbox.own_prs({}, self.main)
+
     def test_a_ticket_counts_while_its_session_lives_and_its_pr_is_not_open(self) -> None:
         now = time.time()
         state = {"tickets": {"A-1": {"launched_at": now}, "A-2": {"launched_at": 1}, "A-3": {"launched_at": now}}}
@@ -266,7 +312,7 @@ class TicketSlotsTest(AppTest):
         self.launches: list[tuple] = []
         self.started: list[tuple] = []
 
-        def fake_launch(main, key, title, agent=None, dry_run=False, runs=None):
+        def fake_launch(main, key, title, agent=None, dry_run=False, runs=None, again=()):
             self.launches.append((key, agent))
             return {"status": "launched", "ticket": key}
 
@@ -303,6 +349,32 @@ class TicketSlotsTest(AppTest):
         self.assertTrue(self.supervisor.next_work.answer()["consumed"])  # the next answer must know they run
         self.tick()
         self.assertEqual(len(self.started), 1)
+
+    def test_an_interrupted_ticket_is_offered_to_next_work_and_started_again(self) -> None:
+        work_inbox._write(work_inbox.state_path(self.main),
+                          {"tickets": {"A-1": {"title": "One", "launched_at": 1000, "launches": 1}}})
+        contexts: list = []
+        with mock.patch.object(self.supervisor, "env", return_value=({}, "o/r")), \
+                mock.patch.object(work_inbox, "own_prs", return_value=[]) as prs:
+            with mock.patch.object(self.supervisor.next_work, "start",
+                                   side_effect=lambda *args: contexts.append(args[3])):
+                self.tick()
+            self.assertEqual(contexts[0]["retry"]["A-1"]["launches"], 1)
+            self.answer("A-1")
+            prs.side_effect = ValueError("offline")  # no PR list: never started on a guess
+            self.assertIn("launched before", self.tick()["left"][0])
+            self.assertEqual(self.launches, [])
+            prs.side_effect = None
+            self.tick()
+        self.assertEqual(self.launches, [("A-1", "codex")])
+
+    def test_why_a_suggested_ticket_did_not_start_is_logged_once_and_in_status(self) -> None:
+        subprocess.run(["git", "-C", str(self.main), "branch", "dev/A-1-thing"], check=True)
+        self.answer("A-1")
+        self.tick()
+        self.tick()
+        self.assertEqual(autopilot.log_path(self.main).read_text().count("not started: A-1"), 1)
+        self.assertIn("branch", autopilot.status(self.main)["next_work"]["not_started"][0])
 
     def test_full_slots_launch_nothing_and_ask_nothing(self) -> None:
         self.building = [{"ticket": "R-1"}, {"ticket": "R-2"}, {"ticket": "R-3"}]

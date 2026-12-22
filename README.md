@@ -488,6 +488,8 @@ chat closes and, every two minutes:
   which tickets can start beside them (again every `autopilot.next_work_minutes`, 15, while a slot is free)
   and opens `/android-workflow <ID> "<title>" --worktree` for each.
   A ticket stops counting when its PR opens, so PRs waiting for review never hold up the next ticket.
+  A ticket whose session ended with no PR (tab closed, run crashed) is offered to `/next-work` again an hour
+  later and continues where it stopped, up to `autopilot.max_launches_per_ticket` (3) launches in all.
 
 Every tab runs the agent that started the autopilot: start it in Codex and the reviews, watches and
 tickets run in Codex. Only tickets assigned to you start by themselves; each tab still stops for the

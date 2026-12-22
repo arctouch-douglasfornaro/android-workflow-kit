@@ -5743,7 +5743,18 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
 
         if args.work_action == "status":
             main = script_home(target)
-            return {"in_progress": work_inbox.in_progress(main), "runs": work_inbox.ticket_runs(main)}, 0
+            runs = work_inbox.ticket_runs(main)
+            result = {"in_progress": work_inbox.in_progress(main, runs), "runs": runs}
+            try:
+                from android_workflow import autopilot
+                from android_workflow.watch import github_env
+
+                result["retry"], result["not_retried"] = work_inbox.interrupted(
+                    main, work_inbox.own_prs(github_env(main), main), runs,
+                    autopilot.settings(main)["max_launches_per_ticket"])
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                result["retry"], result["retry_error"] = None, str(error)[:300]
+            return result, 0
         if not args.ticket or not args.title:
             raise ValueError("work launch needs --ticket and --title")
         result = work_inbox.launch(target, args.ticket, args.title, agent=args.agent, dry_run=args.dry_run)

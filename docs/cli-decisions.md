@@ -828,9 +828,26 @@ own variables; without that, Codex opened from Claude Code read `CLAUDECODE` and
 and a watch handed to a new tab from Codex opened Claude. A configured `review.inbox.agent_command` that
 starts with the other agent is ignored for that agent for the same reason.
 
-Only tickets assigned to the developer start by themselves, and a ticket is launched once: it never
-starts again because a run, a branch or an earlier launch exists. Three failed launches in a row pause
+Only tickets assigned to the developer start by themselves, and one with a run, a branch or an earlier
+launch does not start again (except an interrupted one, next section). Three failed launches in a row pause
 tickets, so a broken setup cannot open tab after tab.
+
+## A ticket whose session ended with no PR starts again by itself
+
+"Launched once" also blocked tickets that were never built. Of 33 launches in ten days (Dec 2026), 5 ended
+with no PR; at least two of those were runs stuck on a driver fault (one agent resumed over and over) whose
+tabs and worktrees were then removed. The supervisor refused them for good, wrote the refusal nowhere, and
+sat for hours with three free slots.
+
+- What tells "interrupted" from "done" is the PR, not the launch: no open or merged PR of the developer
+  names the ticket. The PR list is read from GitHub, and when it does not answer nothing starts again.
+- A PR closed without merging is a decision someone made, so that ticket stays with the developer.
+- An hour since the launch and since the run's last change, no claim on the run and no branch of it in the
+  main checkout: the developer may have closed the tab to work on it by hand.
+- Three launches in all: a ticket that keeps failing, or that the developer keeps closing, stops coming back.
+- next-work still decides: it reads the ticket in the tracker, so a cancelled or blocked one is left out.
+- The relaunch keeps the first title, which names the branch, and `feature_workspace` returns the
+  worktree the branch already has (it failed with "already exists" before), so `start` resumes the run.
 
 ## Build faults that are not the change rerun on their own, and what the developer must do is said early
 

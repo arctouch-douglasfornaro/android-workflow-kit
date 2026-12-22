@@ -57,6 +57,7 @@ DEFAULTS: dict[str, Any] = {
     "next_work_allowed_tools": [],  # Claude Code: tools the headless next-work may use besides the defaults
     "next_work_mcp": {},          # MCP servers handed to the headless next-work (`.mcp.json` shape, `${VAR}`)
     "max_new_per_day": 8,         # new tickets launched per day (0: no limit)
+    "max_launches_per_ticket": 3,  # a ticket whose session ended with no PR starts again up to this total (1: never)
     "keep_awake": True,           # macOS: `caffeinate -i` while the supervisor runs
     "follow": "tabs",             # tabs: every PR is watched in its own agent session; the supervisor only opens
                                   # sessions. supervisor: it follows open PRs itself, a tab only for work (follow.py)
@@ -129,7 +130,8 @@ def settings(main: Path) -> dict[str, Any]:
         raw = {}
     config = {**DEFAULTS, **{key: value for key, value in raw.items() if key in DEFAULTS}}
     for key, low in (("max_in_progress", 0), ("max_reviews", 0), ("poll_seconds", 30), ("next_work_minutes", 5),
-                     ("next_work_timeout_minutes", 2), ("max_new_per_day", 0)):
+                     ("next_work_timeout_minutes", 2), ("max_new_per_day", 0),
+                     ("max_launches_per_ticket", 1)):
         try:
             config[key] = max(low, int(config[key]))
         except (TypeError, ValueError):
@@ -280,7 +282,8 @@ def pause(target: Path, on: bool) -> dict[str, Any]:
 # --- next-work, headless ---------------------------------------------------------------------------
 
 
-def local_context(main: Path, runs: dict[str, dict[str, Any]], open_prs: list[dict[str, Any]] | None) -> dict[str, Any]:
+def local_context(main: Path, runs: dict[str, dict[str, Any]], open_prs: list[dict[str, Any]] | None,
+                  again: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
     """Step 1 of next-work, gathered here: the headless session may run no shell command it was not allowed,
     and these facts (what is already in progress) are what keeps it from suggesting a ticket twice."""
     def git(*args: str) -> list[str]:
@@ -291,6 +294,7 @@ def local_context(main: Path, runs: dict[str, dict[str, Any]], open_prs: list[di
     return {
         "runs": {key: {"status": run.get("status"), "pr": run.get("pr")} for key, run in sorted(runs.items())},
         "branches": git("for-each-ref", "--sort=-committerdate", "--count=30", "--format=%(refname:short)", "refs/heads"),
+        "retry": again or {},  # launched before, session gone, no PR: candidates even with a run or a branch
         "open_prs": open_prs,  # None: not read this pass (GitHub unreachable)
         "recent_commits": git("log", "--since=14 days ago", f"--author={email}", "--format=%s", "--all", "-n", "60")
         if email else [],
@@ -482,9 +486,10 @@ class NextWork:
         return f"failed: {why}"
 
 
-def eligible(main: Path, answer: dict[str, Any], runs: dict[str, dict[str, Any]]) -> tuple[list[dict[str, Any]], list[str]]:
+def eligible(main: Path, answer: dict[str, Any], runs: dict[str, dict[str, Any]], again: Any = (),
+             held: dict[str, str] | None = None) -> tuple[list[dict[str, Any]], list[str]]:
     """Tickets of the answer the autopilot may start now (assigned to the developer, batch `now`, launchable)
-    and one line per ticket it leaves for the developer."""
+    and one line per ticket it leaves for the developer. `again`, `held`: what `work_inbox.interrupted` said."""
     from android_workflow import work_inbox
 
     chosen, left = [], []
@@ -500,8 +505,9 @@ def eligible(main: Path, answer: dict[str, Any], runs: dict[str, dict[str, Any]]
             continue
         if str(item.get("batch") or "now") != "now":
             continue
-        why = work_inbox.refusal(main, key, runs)
+        why = work_inbox.refusal(main, key, runs, again)
         if why:
+            why = (held or {}).get(key) or why
             left.append(f"{key}: {why}")
             continue
         chosen.append({"key": key, "title": work_inbox.clean_title(item.get("title")), "why": item.get("why")})
@@ -519,15 +525,15 @@ def launched_today(main: Path) -> int:
     return sum(1 for entry in tickets.values() if (entry.get("launched_at") or 0) >= midnight)
 
 
-def early_exits(main: Path, runs: dict[str, dict[str, Any]], now: float) -> list[str]:
-    """Tickets launched in the last EARLY_EXIT_SECONDS whose session is already gone with no run."""
+def early_exits(main: Path, runs: dict[str, dict[str, Any]], now: float) -> list[tuple[str, float]]:
+    """(ticket, launch time) of the tickets launched in the last EARLY_EXIT_SECONDS whose session is already gone with no run."""
     from android_workflow import work_inbox
 
     gone = []
     for key, entry in (_read(work_inbox.state_path(main)).get("tickets") or {}).items():
         launched = entry.get("launched_at") or 0
         if now - launched < EARLY_EXIT_SECONDS and key not in runs and not work_inbox.session_alive(main, key):
-            gone.append(key)
+            gone.append((key, launched))
     return gone
 
 
@@ -536,7 +542,7 @@ class Supervisor:
         self.main, self.agent = main, agent
         self.next_work = NextWork(main, agent)
         self.failures = 0
-        self.counted_exits: set[str] = set()
+        self.counted_exits: set[tuple[str, float]] = set()
         self.github: dict[str, Any] = {}
         self.new_pause: dict[str, Any] | None = None
         self.my_prs: list[dict[str, Any]] | None = None
@@ -622,13 +628,26 @@ class Supervisor:
                 "skipped": [{"pr": s["pr"], "why": s["why"]} for s in found["skipped"]]}
 
     # tickets ---------------------------------------------------------------------------------------
+    def interrupted(self, config: dict[str, Any], runs: dict[str, dict[str, Any]]) -> tuple[dict[str, dict[str, Any]], dict[str, str]]:
+        """`work_inbox.interrupted`, or nothing to start again while GitHub cannot say which tickets have a PR."""
+        from android_workflow import work_inbox
+
+        if not _read(work_inbox.state_path(self.main)).get("tickets"):
+            return {}, {}
+        try:
+            return work_inbox.interrupted(self.main, work_inbox.own_prs(self.env()[0], self.main), runs,
+                                          config["max_launches_per_ticket"])
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+            log(self.main, f"interrupted tickets not checked: {str(error)[:300]}")
+            return {}, {}
+
     def tickets(self, state: dict[str, Any], config: dict[str, Any], runs: dict[str, dict[str, Any]]) -> dict[str, Any]:
         from android_workflow import work_inbox
 
         now = time.time()
-        for key in early_exits(self.main, runs, now):
-            if key not in self.counted_exits:
-                self.counted_exits.add(key)
+        for key, launched in early_exits(self.main, runs, now):
+            if (key, launched) not in self.counted_exits:
+                self.counted_exits.add((key, launched))
                 self.failures += 1
                 log(self.main, f"{key}: the session ended within minutes without starting a run")
         if self.failures >= FAILURES_TO_PAUSE and not state.get("tickets_paused"):
@@ -656,13 +675,25 @@ class Supervisor:
                  or now - float(answer["at"]) > config["next_work_minutes"] * 60)
         if stale:
             if now - float(answer.get("error_at") or 0) > 300:  # a failed next-work is retried after 5 min
+                again, _ = self.interrupted(config, runs)
+                if again:
+                    log(self.main, f"ended with no PR, may start again: {', '.join(again)}")
                 self.next_work.start(free, [b["ticket"] for b in building], config,
-                                     local_context(self.main, runs, self.my_prs))
+                                     local_context(self.main, runs, self.my_prs, again))
             return report
-        chosen, left = eligible(self.main, answer, runs)
+        if not any(isinstance(item, dict) for item in answer.get("tickets") or []):
+            return report
+        again, held = self.interrupted(config, runs)  # read again: a PR or a session may have appeared since
+        chosen, left = eligible(self.main, answer, runs, again, held)
         report["left"] = left
+        if left != (answer.get("left") or []):
+            for line in left:
+                log(self.main, f"not started: {line}")
+            answer = {**answer, "left": left}
+            _write(self.next_work.cache, answer)
         for item in chosen[:free]:
-            result = work_inbox.launch(self.main, item["key"], item["title"], agent=self.agent, runs=runs)
+            result = work_inbox.launch(self.main, item["key"], item["title"], agent=self.agent, runs=runs,
+                                       again=again)
             report["launched"].append({"ticket": item["key"], "status": result.get("status"),
                                        "error": result.get("error") or result.get("why")})
             log(self.main, f"ticket {item['key']}: {result.get('status')} {result.get('error') or result.get('why') or ''}".rstrip())
@@ -788,6 +819,7 @@ def status(target: Path) -> dict[str, Any]:
         "in_progress": building, "waiting_for_you": waiting,
         "reviewing": [r for r in reviews if not r["watching"]], "watch_tabs": watches, "following": following,
         "next_work": {"tickets": [i.get("key") for i in answer.get("tickets") or [] if isinstance(i, dict)],
+                      "not_started": answer.get("left") or [],
                       "at": answer.get("at"), "error": answer.get("error"), "sources": answer.get("sources")},
         "launched_today": launched_today(main),
         "last_pass_at": last.get("at"),

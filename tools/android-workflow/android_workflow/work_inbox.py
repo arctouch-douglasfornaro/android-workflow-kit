@@ -10,8 +10,10 @@ its PR (`pr-watch.json` names it) the ticket stops counting, even though the sam
 PR: the autopilot's `max_in_progress` limits tickets being built, never PRs waiting for review. A session the
 developer closed before the PR also stops counting; that ticket is never launched again by itself.
 
-A ticket is launched once: never when it already has a run in any checkout of the app, a local branch named
-after it, or an earlier launch (`_cache/work-inbox.json`). The developer starts it again by hand.
+A ticket is not launched when it already has a run in any checkout of the app, a local branch named after it,
+or an earlier launch (`_cache/work-inbox.json`), with one exception: a ticket the autopilot launched whose
+session ended with no PR (`interrupted`: the tab was closed, the run crashed or got stuck). That one may start
+again, and `/android-workflow` continues its run when the worktree is still there.
 """
 
 from __future__ import annotations
@@ -32,6 +34,9 @@ DONE_STATUSES = frozenset({"completed", "moved", "cancelled"})
 # A launched tab that has not started its run after this long is doing something else (the developer took
 # it over, or it is stuck before `start`): it stops holding one of the autopilot's ticket slots.
 STARTING_GRACE_SECONDS = 30 * 60
+# An interrupted ticket starts again only this long after its launch and its run's last change, so a tab the
+# developer has just closed (or took over by hand) is not opened again under them.
+RETRY_AFTER_SECONDS = 60 * 60
 
 
 def _read(path: Path) -> dict[str, Any]:
@@ -131,10 +136,88 @@ def in_progress(main: Path, runs: dict[str, dict[str, Any]] | None = None,
     return found
 
 
-def refusal(main: Path, key: str, runs: dict[str, dict[str, Any]] | None = None) -> str | None:
-    """Why this ticket must not be launched by itself, or None."""
+def names_ticket(text: Any, key: str) -> bool:
+    return bool(re.search(rf"(?<![A-Za-z0-9]){re.escape(key)}(?![0-9])", str(text or ""), re.I))
+
+
+def own_prs(env: dict[str, str], main: Path) -> list[dict[str, Any]]:
+    """The developer's last 200 PRs in any state. Raises when GitHub does not answer: an unread PR must never
+    look like a ticket with no PR."""
+    from android_workflow.watch import _gh
+
+    listed = _gh(["pr", "list", "--author", "@me", "--state", "all", "--limit", "200",
+                  "--json", "number,state,title,headRefName"], env=env, cwd=main)
+    if listed.returncode != 0:
+        raise ValueError(f"could not list your PRs: {(listed.stderr or listed.stdout).strip()[-300:]}")
+    return json.loads(listed.stdout or "[]")
+
+
+def _taken(main: Path, key: str, run: dict[str, Any], now: float) -> str | None:
+    """Why someone may be working on this interrupted ticket outside the autopilot, or None."""
+    from android_workflow import conductor
+    from android_workflow.cleanup import in_use, worktrees
+
+    head = subprocess.run(["git", "-C", str(main), "rev-parse", "--abbrev-ref", "HEAD"], text=True,
+                          capture_output=True, check=False).stdout.strip()
+    if names_ticket(head, key):
+        return "its branch is checked out in the main checkout"
+    if run and Path(run["checkout"]).resolve() == main.resolve():
+        return "its run is in the main checkout"
+    if now - float(run.get("updated_at") or 0) < RETRY_AFTER_SECONDS:
+        return "its run changed less than an hour ago"
+    trees = [tree["path"] for tree in worktrees(main) if names_ticket(tree.get("branch"), key)]
+    for path in trees:
+        why = in_use(main, path, {})
+        if why:
+            return why
+    try:
+        claimed = bool(run) and conductor.status(Path(run["checkout"])).get("status") == "claimed"
+    except (OSError, ValueError):  # no active run in that checkout: nobody drives it
+        claimed = False
+    return "another session is driving its run" if claimed else None
+
+
+def interrupted(main: Path, prs: list[dict[str, Any]], runs: dict[str, dict[str, Any]] | None = None,
+                max_launches: int = 3, now: float | None = None) -> tuple[dict[str, dict[str, Any]], dict[str, str]]:
+    """Launched tickets whose session ended with no PR: (the ones that may start again, key → why not).
+
+    Tickets that are simply done or running (a live session, an open or merged PR, a completed run) are in
+    neither. `prs` is `own_prs`. The tracker's status is next-work's to check."""
+    runs = ticket_runs(main) if runs is None else runs
+    now = time.time() if now is None else now
+    again: dict[str, dict[str, Any]] = {}
+    left: dict[str, str] = {}
+    for key, entry in sorted((_read(state_path(main)).get("tickets") or {}).items()):
+        run = runs.get(key) or {}
+        if session_alive(main, key) or run.get("pr") or run.get("status") == "completed":
+            continue
+        states = {pr.get("state"): pr.get("number") for pr in prs
+                  if names_ticket(pr.get("headRefName"), key) or names_ticket(pr.get("title"), key)}
+        if states.keys() & {"OPEN", "MERGED"}:
+            continue
+        launches = int(entry.get("launches") or 1)
+        if states:
+            left[key] = f"its PR #{next(iter(states.values()))} was closed without merging; start it by hand"
+        elif launches >= max_launches:
+            left[key] = f"launched {launches} times with no PR; start it by hand"
+        elif now - float(entry.get("launched_at") or 0) < RETRY_AFTER_SECONDS:
+            left[key] = "its session ended less than an hour after the launch; it may start again later"
+        else:
+            why = _taken(main, key, run, now)
+            if why:
+                left[key] = why
+            else:
+                again[key] = {"title": entry.get("title"), "launches": launches, "run": run.get("status")}
+    return again, left
+
+
+def refusal(main: Path, key: str, runs: dict[str, dict[str, Any]] | None = None,
+            again: Any = ()) -> str | None:
+    """Why this ticket must not be launched by itself, or None. `again`: the keys `interrupted` cleared."""
     if session_alive(main, key):
         return "its session is still running"
+    if key in again:
+        return None
     runs = ticket_runs(main) if runs is None else runs
     if key in runs:
         return f"it already has a run ({runs[key].get('status') or 'unknown'}) in {runs[key].get('checkout')}"
@@ -146,7 +229,7 @@ def refusal(main: Path, key: str, runs: dict[str, dict[str, Any]] | None = None)
 
 
 def launch(target: Path, ticket: str, title: str, agent: str | None = None, dry_run: bool = False,
-           runs: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
+           runs: dict[str, dict[str, Any]] | None = None, again: Any = ()) -> dict[str, Any]:
     """Open `/android-workflow <ID> "<title>" --worktree` in a new tab of the app's main checkout."""
     from android_workflow import review_inbox
 
@@ -154,10 +237,12 @@ def launch(target: Path, ticket: str, title: str, agent: str | None = None, dry_
     key = valid_key(ticket)
     if not key:
         raise ValueError(f"{ticket!r} is not a ticket key (ABC-123)")
-    name = clean_title(title)
+    # The branch and the worktree are named after the title: a ticket started again keeps its first one.
+    first = (_read(state_path(main)).get("tickets") or {}).get(key, {}).get("title") if key in again else None
+    name = clean_title(first or title)
     if not name:
         raise ValueError("launch needs the ticket's --title")
-    why = refusal(main, key, runs)
+    why = refusal(main, key, runs, again)
     if why:
         return {"status": "refused", "ticket": key, "why": why}
     config = review_inbox.inbox_config(main, agent)

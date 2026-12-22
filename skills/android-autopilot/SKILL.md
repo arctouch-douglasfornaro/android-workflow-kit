@@ -45,10 +45,10 @@ back when it is done. This session starts it, reports, and ends.
 
 `CLI autopilot status --target MAIN`, then at most eight lines: running or not (and the agent), tickets
 in progress (`in_progress`, with `status`), what waits for the developer (`waiting_for_you`: name the
-tab, `work <ID>`), reviews running, the PRs being followed (`following`: number, ours or reviewed, and
+tab, `workflow <ID>`), reviews running, the PRs being followed (`following`: number, ours or reviewed, and
 `action`, where `wait` means nothing to do yet; the supervisor follows them without a tab, so an empty
 `watch_tabs` never means no PR is watched) and any PR watch tabs, the next tickets (`next_work.tickets`; an `error`
-there in one line), and `errors` or `tickets_paused` when present. The log is `log`.
+there in one line; `next_work.not_started`: each suggested ticket it did not start, with the reason), and `errors` or `tickets_paused` when present. The log is `log`.
 
 ### pause / resume / stop
 
@@ -62,12 +62,15 @@ supervisor. None of them closes a tab: running sessions finish on their own.
 waiting for review never block the next ticket. `max_reviews` (2): review sessions still reviewing.
 `watch_all_prs` (true): every open PR of the developer is followed. `follow` (`tabs`): every PR is watched in
 its own session and the supervisor only opens sessions; `supervisor` makes the supervisor follow PRs itself. `max_new_per_day` (8),
+`max_launches_per_ticket` (3: a ticket whose session ended with no PR starts again by itself, an hour later
+at the earliest, up to this many launches; 1 never starts one again),
 `poll_seconds` (120), `next_work_minutes` (15), `agent` (`auto`). Change one only when the developer asks:
 edit that key in the app's `.ai/android-workflow.json` and say so (the supervisor rereads it every pass).
 
 ## What it never does
 
-- Start a ticket that is not assigned to the developer, already has a run, a branch or an earlier launch.
+- Start a ticket that is not assigned to the developer, or one with a run or a branch the autopilot did not
+  start. One it started that ended with no PR may start again; one with an open, merged or closed PR never does.
 - Post, approve or merge anything itself: each tab follows its own workflow's rules (review posting per
   `review.inbox.post_mode`, merges per the PR Watcher).
 - Close a tab or stop a session it did not start.

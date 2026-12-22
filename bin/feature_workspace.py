@@ -220,6 +220,31 @@ def sync_with_remote(branch, tree_root):
     return "diverged"
 
 
+def branch_worktree(branch, repo_root):
+    """Where git has `branch` checked out in a linked worktree: its path (the folder may be gone), or None."""
+    listed = git(["worktree", "list", "--porcelain"], repo_root, check=False)
+    for block in listed.split("\n\n")[1:]:  # the first one is the main checkout
+        lines = block.strip().splitlines()
+        if f"branch refs/heads/{branch}" in lines:
+            return lines[0].removeprefix("worktree ")
+    return None
+
+
+def open_branch_worktree(branch, result, repo_root):
+    """The worktree of a branch that already exists: the one it is checked out in (a ticket started again
+    after its session ended continues there, work included), else a new one at `worktree_path`."""
+    held = branch_worktree(branch, repo_root)
+    if held and os.path.isdir(held):
+        result["worktree_path"] = held
+        result["action"] = "reused-existing-tree"
+    else:
+        # `--force` only for a worktree whose folder was deleted by hand: git still lists it.
+        git(["worktree", "add", *(["--force"] if held else []), result["worktree_path"], branch], repo_root)
+        result["action"] = "reused-branch-worktree"
+    result["start_point"] = branch
+    result["sync"] = sync_with_remote(branch, result["worktree_path"])
+
+
 def bootstrap_worktree(source, path, timeout=300):
     """Make a fresh worktree buildable the way the main checkout already is. Best effort, discovered.
 
@@ -506,10 +531,7 @@ def main(argv=None):
             remote_base = f"origin/{base}" if remote_branch_exists(base, repo_root) else base
             path = result["worktree_path"]
             if exists:
-                git(["worktree", "add", path, branch], repo_root)
-                result["action"] = "reused-branch-worktree"
-                result["start_point"] = branch
-                result["sync"] = sync_with_remote(branch, path)
+                open_branch_worktree(branch, result, repo_root)
             else:
                 start = f"origin/{branch}" if remote_only else daily_start(repo_root, remote_base, args.ticket, result)
                 git(["worktree", "add", path, "-b", branch, start], repo_root)
@@ -537,10 +559,7 @@ def main(argv=None):
         if use_worktree:
             path = result["worktree_path"]
             if exists:
-                git(["worktree", "add", path, branch], repo_root)
-                result["action"] = "reused-branch-worktree"
-                result["start_point"] = branch
-                result["sync"] = sync_with_remote(branch, path)
+                open_branch_worktree(branch, result, repo_root)
             else:
                 git(["worktree", "add", path, "-b", branch, start_point], repo_root)
                 result["action"] = "reused-remote-branch-worktree" if remote_only else "created-worktree"

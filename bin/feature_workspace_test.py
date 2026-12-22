@@ -438,6 +438,32 @@ class TestBootstrapWorktree(RepoCase):
         self.assertIn("bootstrap_copied: local.properties", out.getvalue())
         self.assertTrue(os.path.isfile(os.path.join(target, "local.properties")))
 
+    def test_a_ticket_started_again_continues_in_the_worktree_it_already_has(self) -> None:
+        import io
+        import shutil
+        from contextlib import redirect_stdout
+
+        def start() -> dict:
+            out = io.StringIO()
+            with redirect_stdout(out):
+                self.assertEqual(0, fw.main(["--ticket", "T-3", "--title", "thing", "--username", "me",
+                                             "--repo-root", self.dir, "--worktree", "--no-bootstrap"]))
+            return dict(line.split(": ", 1) for line in out.getvalue().splitlines() if ": " in line)
+
+        first = start()
+        work = os.path.join(first["worktree_path"], "draft.txt")
+        with open(work, "w") as f:
+            f.write("unfinished")
+        again = start()
+        self.assertEqual(again["action"], "reused-existing-tree")
+        self.assertEqual(os.path.realpath(again["worktree_path"]), os.path.realpath(first["worktree_path"]))
+        self.assertTrue(os.path.isfile(work))
+        run(self.dir, "checkout", "-q", "-b", "me/OTHER-1")  # the main checkout moved to another ticket
+        self.assertEqual(start()["action"], "reused-existing-tree")
+        shutil.rmtree(first["worktree_path"])  # deleted by hand: git still lists it
+        self.assertEqual(start()["action"], "reused-branch-worktree")
+        self.assertTrue(os.path.isdir(first["worktree_path"]))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -25,7 +25,7 @@ comment or react anywhere.
   (true only when it is assigned to the developer in its tracker); never ask anything.
 - `--json`: answer with the JSON of step 5 only (no other text), for the autopilot to read.
 - `--context FILE`: step 1 already done by the autopilot. Read FILE (`runs` with status and PR, `branches`,
-  `open_prs` (null: not read), `recent_commits`) instead of running step 1's commands; go on from step 2.
+  `open_prs` (null: not read), `recent_commits`, `retry`) instead of running step 1's commands; go on from step 2.
 
 ## 1. What the developer was doing
 
@@ -33,6 +33,7 @@ Run, in `TARGET`:
 
 ```bash
 python3 ~/.ai/bin/android-workflow list --target TARGET      # workflow runs of this app
+python3 ~/.ai/bin/android-workflow work status --target TARGET   # `retry`: tickets the autopilot started that ended with no PR
 gh pr list --author @me --state open --json number,title,headRefName
 git log --since=<since> --author="$(git config user.email)" --format='%s' --all | head -50
 git for-each-ref --sort=-committerdate --count=10 --format='%(refname:short)' refs/heads
@@ -44,7 +45,16 @@ with `gh api repos/{owner}/{repo} --jq .full_name`; on a 404, prefix the `gh` co
 
 Collect the ticket keys they name (`ABC-123`) and the branch titles. A ticket with a run, an open
 PR or a branch is in progress: leave it out. Match by title too: a ticket moved between trackers
-keeps its title under a new key. Note the epics, projects and screens they touch: a ticket that
+keeps its title under a new key.
+
+The keys in `retry` are the exception: the autopilot started them and the session ended with no PR (tab
+closed, run crashed or stuck), so they are **not** in progress, even with a run or a branch in the lists.
+Read each one in its tracker by key, whatever its status: the first start may have moved it to In
+Progress. It is a candidate unless the tracker says it is done or cancelled, it is no longer assigned to
+the developer, or it fails step 3; say in `why` that it starts again. One you leave out goes in the
+footer with its reason, never "already started".
+
+Note the epics, projects and screens they touch: a ticket that
 continues them ranks first.
 
 ## 2. Where work comes from
