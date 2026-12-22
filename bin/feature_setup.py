@@ -12,7 +12,7 @@ import subprocess
 import sys
 import tempfile
 
-PRUNE = {".git", ".gradle", ".idea", "build", "out", "node_modules", ".kotlin"}
+PRUNE = {".ai", ".git", ".gradle", ".idea", "build", "out", "node_modules", ".kotlin"}
 CONFIG_NAMES = {
     "settings.gradle", "settings.gradle.kts", "build.gradle",
     "build.gradle.kts", "gradle.properties", "gradle-wrapper.properties",
@@ -83,8 +83,7 @@ def scan(root: Path) -> tuple[str, str, dict[str, str]]:
                     convention_roots.append(candidate)
     for directory, dirs, files in os.walk(root):
         dirs[:] = sorted(d for d in dirs if d not in PRUNE
-                         and not Path(directory, d).is_symlink()
-                         and Path(directory, d).relative_to(root).as_posix() != ".ai/workflow")
+                         and not Path(directory, d).is_symlink())
         for name in sorted(files):
             path = Path(directory, name)
             rel = path.relative_to(root).as_posix()
@@ -148,8 +147,19 @@ def accepted_snapshot_path(root: Path) -> Path:
     return root / ".ai/workflow/_setup/profile-accepted.md"
 
 
+def write_probe(root: Path) -> Path:
+    probe = root / ".ai/workflow/_setup/probe.md"
+    result = subprocess.run(
+        [sys.executable, str(Path(__file__).with_name("android_probe.py")), "--repo-root", str(root)],
+        capture_output=True, text=True, check=True,
+    )
+    atomic_write(probe, result.stdout)
+    return probe
+
+
 def changed_files(before: dict[str, str], now: dict[str, str]) -> list[str]:
-    return sorted(path for path in set(before) | set(now) if before.get(path) != now.get(path))
+    return sorted(path for path in set(before) | set(now)
+                  if not path.startswith(".ai/") and before.get(path) != now.get(path))
 
 
 def metadata_path(root: Path) -> Path:
@@ -247,12 +257,14 @@ No invented accounts, credentials, or server state.
 
 
 def ensure(root: Path, source: Path | None = None, no_probe: bool = False,
-           accept: bool = False, force: bool = False) -> dict:
+           accept: bool = False, force: bool = False, expected_configuration: str | None = None) -> dict:
     root = root.resolve()
     if not any((root / n).is_file() for n in ("settings.gradle", "settings.gradle.kts")):
         raise ValueError("No Gradle settings file; refusing to create an Android profile")
     profile = root / ".ai/project-profile.md"
     fingerprint, structure, files = scan(root)
+    if expected_configuration and fingerprint != expected_configuration:
+        raise ValueError("Configuration changed during recheck; run --ensure again")
     state = load_metadata(root)
     copied = False
     refreshed = False
@@ -294,14 +306,20 @@ def ensure(root: Path, source: Path | None = None, no_probe: bool = False,
         # Accepted before per-file digests existed and still fresh: this build is the accepted one.
         state["accepted_files"] = files
         state["accepted_profile_digest"] = digest
+    accepted_files = state.get("accepted_files") or {}
+    build_only = {path: value for path, value in accepted_files.items() if not path.startswith(".ai/")}
+    excluded_local_files = build_only != accepted_files and build_only == files
     if (
         not created and not copied and not force
         and state.get("complete") and state.get("configuration") != fingerprint
-        and state.get("structure") == structure
+        and (state.get("structure") == structure or excluded_local_files)
         and not missing_exemplars(profile.read_text(), root)
     ):
         # Only dependency versions moved: the profile still describes this build, no agent needed.
         state["configuration"] = fingerprint
+        state["structure"] = structure
+        if excluded_local_files:
+            state["accepted_files"] = files
         refreshed = True
     if accept:
         if created or not profile.read_text().strip():
@@ -340,11 +358,7 @@ def ensure(root: Path, source: Path | None = None, no_probe: bool = False,
                 why.append("not_accepted")
     probe_path = root / ".ai/workflow/_setup/probe.md"
     if needs_explorer and not no_probe and not accept:
-        result = subprocess.run(
-            [sys.executable, str(Path(__file__).with_name("android_probe.py")),
-             "--repo-root", str(root)], capture_output=True, text=True, check=True,
-        )
-        atomic_write(probe_path, result.stdout)
+        write_probe(root)
     next_state = {
         "configuration": fingerprint,
         "structure": structure,
@@ -359,6 +373,7 @@ def ensure(root: Path, source: Path | None = None, no_probe: bool = False,
     snapshot = accepted_snapshot_path(root)
     return {
         "profile": str(profile), "created": created, "copied_from_worktree_source": copied,
+        "configuration": fingerprint,
         "refreshed_without_agent": refreshed,
         "requires_explorer": not next_state["complete"],
         "why": why,
@@ -378,10 +393,11 @@ def main() -> int:
     parser.add_argument("--no-probe", action="store_true")
     parser.add_argument("--accept", action="store_true")
     parser.add_argument("--force", action="store_true")
+    parser.add_argument("--expected-configuration")
     args = parser.parse_args()
     try:
         print(json.dumps(ensure(args.repo_root, args.source_repo, args.no_probe,
-                                args.accept, args.force)))
+                                args.accept, args.force, args.expected_configuration)))
         return 0
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         print(json.dumps({"status": "error", "error": str(exc)}))

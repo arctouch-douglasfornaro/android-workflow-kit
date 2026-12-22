@@ -15,6 +15,14 @@ class SetupTests(unittest.TestCase):
         (self.root / "settings.gradle.kts").write_text('include(":app")')
         (self.root / "build.gradle.kts").write_text('plugins { id("com.android.application") }')
 
+    def test_recheck_cannot_accept_a_build_changed_after_the_probe_started(self):
+        before = setup.ensure(self.root, no_probe=True)
+        (self.root / "build.gradle.kts").write_text('plugins { id("com.android.library") }')
+        setup.ensure(self.root, no_probe=True)
+        with self.assertRaisesRegex(ValueError, "Configuration changed during recheck"):
+            setup.ensure(self.root, no_probe=True, accept=True, expected_configuration=before["configuration"])
+        self.assertTrue(setup.ensure(self.root, no_probe=True)["requires_explorer"])
+
     def test_first_run_persists_profile_and_probe_without_gradle(self):
         result = setup.ensure(self.root)
         self.assertTrue(result["created"])

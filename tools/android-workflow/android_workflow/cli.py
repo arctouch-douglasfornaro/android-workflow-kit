@@ -911,10 +911,10 @@ def run_setup(
 ) -> dict[str, Any]:
     """Project setup, once per configuration: shared profile + fingerprint, quality tools, overrides.
 
-    Cheap when nothing changed (no probe, no agent). A worktree of a checkout already set up (`--source-repo`,
-    else the main worktree) adopts that setup by itself when no build file differs. Returns what the Setup
-    agent must resolve.
+    A worktree of a checkout already set up (`--source-repo`, else the main worktree) adopts that setup
+    and rechecks any changed build facts. Returns what the Setup agent must resolve.
     """
+    began = time.monotonic()
     if not any((target / name).is_file() for name in ("settings.gradle", "settings.gradle.kts")):
         raise ValueError(f"{target} has no Gradle settings file")
     source = source_repo or main_worktree(target)
@@ -925,8 +925,12 @@ def run_setup(
                                              encoding="utf-8")
     helper: dict[str, Any] = {"status": "unavailable", "requires_explorer": True}
     rechecked: dict[str, Any] | None = None
+    config = configure(target)
     if SETUP_HELPER.is_file():
         flags = ["--accept"] if accept else ["--ensure"] + (["--force"] if force else [])
+        defer_probe = not accept and not force and _ever_accepted(target)
+        if defer_probe:
+            flags.append("--no-probe")
         if source_repo and not accept:
             flags += ["--source-repo", str(source_repo.resolve())]
         result = subprocess.run(
@@ -942,10 +946,17 @@ def run_setup(
         if helper.get("requires_explorer") and not accept and not force:
             from android_workflow import setup_recheck
 
+            review_context = {}
+            with contextlib.suppress(FileNotFoundError):
+                context_path = run_dir(target) / "pr-context.json"
+                if context_path.is_file():
+                    review_context = read_json(context_path)
             rechecked = setup_recheck.recheck(target, helper, durable_overrides(target),
-                                              configure(target)["detected"], target / PROFILE_FILE)
+                                              config["detected"], target / PROFILE_FILE,
+                                              use_gradle=not review_context or review_context.get("own_pr") is True)
             if rechecked["resolved"]:
-                accepted = subprocess.run([sys.executable, str(SETUP_HELPER), "--repo-root", str(target), "--accept"],
+                accepted = subprocess.run([sys.executable, str(SETUP_HELPER), "--repo-root", str(target), "--accept",
+                                           "--expected-configuration", helper["configuration"]],
                                           text=True, capture_output=True, check=False)
                 with contextlib.suppress(IndexError, json.JSONDecodeError):
                     after = json.loads(accepted.stdout.strip().splitlines()[-1])
@@ -954,9 +965,13 @@ def run_setup(
                         helper = {**after, "why": []}
             else:
                 helper = {**helper, "facts_changed": rechecked["facts_changed"]}
+        if defer_probe and helper.get("requires_explorer"):
+            try:
+                helper["probe"] = str(_setup_helper().write_probe(target))
+            except (OSError, subprocess.SubprocessError) as error:
+                raise ValueError(f"setup probe failed: {error}") from error
     ensure_gitignore(target)
     open_pending_setup(target)
-    config = configure(target)
     quality = config["detected"]["quality"]
     overrides = durable_overrides(target)
     reasons: list[str] = []
@@ -992,6 +1007,9 @@ def run_setup(
         steps.append({"step": "app_id", "blocking": True})
     if accept and reasons:
         raise ValueError("cannot accept setup: " + "; ".join(reasons))
+    if not reasons and (rechecked or {}).get("accepted"):
+        _log_pending_setup(target, "completed", "accepted the saved profile after checking changed facts",
+                           "cli", 0, time.monotonic() - began, None)
     from android_workflow import feature_map
 
     map_home = feature_map_home(target, source_repo)

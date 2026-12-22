@@ -223,6 +223,7 @@ class SetupAdoptionTests(unittest.TestCase):
             self.set_up_main(root)
             (root / ".ai/skills/x").mkdir(parents=True)
             (root / ".ai/skills/x/SKILL.md").write_text("a checklist\n", encoding="utf-8")
+            (root / ".ai/skills/x/rules.toml").write_text('title = "a checklist"\n', encoding="utf-8")
             (root / "AGENTS.md").write_text("rules\n", encoding="utf-8")
             result = run_setup(root)
         self.assertEqual(result["status"], "ready")
@@ -238,6 +239,70 @@ class SetupAdoptionTests(unittest.TestCase):
             result = run_setup(worktree, source_repo=root)
         self.assertFalse(result["adopted_setup"]["adopted"])
         self.assertEqual(result["spawn"][0]["tier"], "strong")
+
+    def test_review_rechecks_the_effective_variant_and_only_routes_changed_facts(self) -> None:
+        from android_workflow.cli import run_setup
+        from android_workflow.paths import set_current
+
+        with GitProject() as root, tempfile.TemporaryDirectory() as other:
+            self.set_up_main(root)
+            overrides = {"device": {"app_module": ":app", "application_id": "com.example.dev"},
+                         "commands": {"format_check": "none", "install": "./gradlew :app:installDevDebug"},
+                         "module_commands": {"unit_tests": "./gradlew {module}:testDevDebugUnitTest"}}
+            path = root / ".ai/android-workflow.json"
+            path.write_text(json.dumps(overrides), encoding="utf-8")
+            worktree = Path(other).resolve() / "wt-review"
+            git(root, "worktree", "add", "-q", str(worktree), "-b", "review")
+            set_current(worktree, "PR-1")
+            folder = run_dir(worktree)
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "pr-context.json").write_text('{"own_pr": true}', encoding="utf-8")
+            (worktree / "gradlew").touch()
+            for name in ("app/build.gradle.kts", "settings.gradle.kts"):
+                build = worktree / name
+                with build.open("a", encoding="utf-8") as stream:
+                    stream.write("\n// reviewed edit\n")
+            model = {"tasks": {":app": ["installDevDebug", "testDevDebugUnitTest"]},
+                     "applications": {":app": {"devDebug": "com.example.dev", "prodDebug": "com.example.prod"}}}
+            with mock.patch("android_workflow.setup_recheck.gradle_inventory", return_value=model) as probe:
+                first = run_setup(worktree, source_repo=root)
+                again = run_setup(worktree, source_repo=root)
+                self.assertEqual(probe.call_count, 1)
+            self.assertEqual(first["status"], "ready")
+            self.assertEqual(first["rechecked_setup"]["build_check"], "gradle")
+            self.assertIsNone(first["probe"])
+            self.assertEqual(read_json(pending_setup_path(worktree))["tokens"], 0)
+            self.assertNotIn("rechecked_setup", again)
+
+            with (worktree / "app/build.gradle.kts").open("a", encoding="utf-8") as stream:
+                stream.write('\napplicationIdSuffix = ".changed"\n')
+            model["applications"][":app"]["devDebug"] = "com.example.changed"
+            model["tasks"][":app"].remove("testDevDebugUnitTest")
+            with mock.patch("android_workflow.setup_recheck.gradle_inventory", return_value=model):
+                delta = run_setup(worktree, source_repo=root)
+            self.assertEqual(delta["spawn"][0]["tier"], "standard")
+            self.assertTrue(Path(delta["probe"]).is_file())
+            step = delta["missing_steps"][0]
+            self.assertEqual(step["step"], "profile_delta")
+            self.assertEqual(step["changed_build_files"], ["app/build.gradle.kts"])
+            self.assertEqual([fact.split(":")[0] for fact in step["facts_changed"]], ["unit_tests", "application_id"])
+            self.assertEqual(path.read_text(encoding="utf-8"), json.dumps(overrides))
+
+    def test_review_of_other_authors_does_not_execute_gradle_to_recheck_setup(self) -> None:
+        from android_workflow.cli import run_setup
+        from android_workflow.paths import set_current
+
+        with GitProject() as root:
+            self.set_up_main(root)
+            set_current(root, "PR-2")
+            folder = run_dir(root)
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "pr-context.json").write_text('{"own_pr": false}', encoding="utf-8")
+            (root / "gradlew").touch()
+            with mock.patch("android_workflow.setup_recheck.gradle_inventory") as probe:
+                result = run_setup(root)
+            probe.assert_not_called()
+        self.assertEqual(result["rechecked_setup"]["build_check"], "source")
 
 
 class ChangedFactsTests(unittest.TestCase):

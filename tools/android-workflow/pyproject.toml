@@ -15,5 +15,8 @@ android-workflow = "android_workflow.cli:main"
 [tool.setuptools.packages.find]
 include = ["android_workflow*"]
 
+[tool.setuptools.package-data]
+android_workflow = ["setup-inventory.gradle"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

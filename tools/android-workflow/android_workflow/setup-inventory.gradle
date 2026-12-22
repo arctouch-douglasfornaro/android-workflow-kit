@@ -1,0 +1,24 @@
+// Read the configured Android variants and task names without running build tasks.
+import groovy.json.JsonOutput
+
+def variants = [:]
+gradle.beforeProject { project ->
+    project.pluginManager.withPlugin('com.android.application') {
+        def android = project.extensions.getByName('androidComponents')
+        variants[project.path] = []
+        android.onVariants(android.selector().all()) { variant ->
+            variants[project.path].add(variant)
+        }
+    }
+}
+
+gradle.projectsEvaluated {
+    def projects = gradle.rootProject.allprojects
+    def inventory = [
+        tasks: projects.collectEntries { project -> [(project.path): project.tasks.names.sort()] },
+        applications: variants.collectEntries { path, entries ->
+            [(path): entries.collectEntries { variant -> [(variant.name): variant.applicationId.get()] }]
+        },
+    ]
+    new File(System.getProperty('aw.setup.inventory')).text = JsonOutput.toJson(inventory)
+}

@@ -1245,6 +1245,15 @@ knowledge (code patterns, conventions, seams, accounts) no build file changes.
 - What stays with the agent: the first Setup of a project (it reads features to learn patterns and
   conventions, which no script can), `--force`, an empty section, and the feature map (background).
 
+The Gradle recheck reads the names of configured tasks and AGP's effective `applicationId` for each
+application variant. A flavor prefix or an ID found by scanning namespaces could accept a removed
+task or an obsolete suffix. `setup-inventory.gradle` configures the build offline with `help` and
+leaves task execution to the gate. For another author's PR, Setup reads the source and sends any
+unverified recorded install or app-variant facts to the existing delta. It rechecks the configuration
+fingerprint before accepting, so a build change during the probe cannot inherit that result.
+The CLI writes the source report only if the saved profile still needs an agent. A successful recheck
+records elapsed time and zero model tokens in the Setup stage.
+
 ## The driver's contract with the CLI is tested from the CLI's side
 
 A driver bug can reach a run as an answer the driver's fake CLI never produced: `pr wait` prints `items`

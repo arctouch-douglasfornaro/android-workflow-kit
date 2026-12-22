@@ -73,6 +73,10 @@ The repository mirrors `~/.ai`, which is where every host reads it from.
 | `skills/android/` | Universal Android skills (Compose, Compose performance, performance, navigation, edge-to-edge, screenshots, Android CLI, ktlint) and `catalog.json`, the topics each one covers. The workflow picks them per ticket. |
 | `tools/android-workflow/` | The Python package behind the `android-workflow` CLI, with its tests. |
 | `bin/` | `android-workflow` launcher plus the helpers the CLI calls: `feature_setup.py` (project profile), `feature_workspace.py` (ticket branch/worktree) and `android_probe.py`. |
+
+Setup reuses the accepted project profile in each worktree. When the build changes, the CLI can check
+the recorded tasks and the exact variant's application ID with Gradle. Setup calls the agent for initial
+project learning and build facts that changed or need interpretation.
 | `skills/eval-playbook/`, `evals/`, `bin/skill_eval.py` | Evals for the agents' instructions: cases on a synthetic app, checks, a Codex judge and a score history. |
 | `skills/android-workflow-improve/` | Plans improvements to the three workflows from the local retro records of their runs (`CLI retro`), and makes the ones you approve, proved by the evals. |
 | `AGENTS.md` | Rules for coding agents changing this kit: which files change agent behavior, the evals and tests each change needs, the commit convention and keeping the kit generic. |
