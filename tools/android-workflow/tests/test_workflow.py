@@ -34,6 +34,7 @@ from android_workflow.cli import (
     configure,
     find_pr_template,
     finish_run,
+    infer_surfaces,
     main,
     read_json,
     resume,
@@ -404,18 +405,22 @@ class RunLayoutTests(unittest.TestCase):
         with AndroidProject() as root:
             (root / "generated").mkdir()
             (root / "generated/workspace.xml").write_text(
-                "<project>reminder notification daily icon correct small</project>\n",
+                "<project>notification shows note title</project>\n",
                 encoding="utf-8",
             )
             (root / "app/src/main/java/com/example/Notifications.kt").write_text(
                 "package com.example\nclass Notifications\n",
                 encoding="utf-8",
             )
+            (root / "app/src/main/java/com/example/Opener.kt").write_text(
+                "package com.example\n// when the user opens this\nclass Opener\n",
+                encoding="utf-8",
+            )
             run(
                 root,
                 {
                     "id": "N-1",
-                    "title": "Smarter daily reminder notification + correct small icon",
+                    "title": "Notification shows the note title when the user is away",
                     "type": "chore",
                 },
             )
@@ -423,10 +428,35 @@ class RunLayoutTests(unittest.TestCase):
             spec = read_json(artifacts(root, "N-1") / "ticket-spec.json")
             paths = [item["path"] for item in change_set["candidate_files"]]
             self.assertNotIn("generated/workspace.xml", paths)
+            self.assertFalse(any("Opener.kt" in path for path in paths))
             self.assertTrue(any("Notifications.kt" in path for path in paths))
             self.assertLessEqual(len(paths), 12)
             self.assertIn("notifications", spec["surfaces"])
             self.assertIn("T7", spec["route"])
+
+    def test_locate_searches_for_a_word_that_can_name_a_file(self) -> None:
+        for number, (title, name) in enumerate((
+            ("Plus shows twice", "PlusBadge"), ("Small layout is cut off", "SmallLayout"),
+            ("Correct answer stays hidden", "CorrectMark"), ("Smarter search is slow", "SmarterSearch"),
+        )):
+            with self.subTest(title=title), AndroidProject() as root:
+                (root / f"app/src/main/java/com/example/{name}.kt").write_text(
+                    f"package com.example\nclass {name}\n", encoding="utf-8"
+                )
+                run(root, {"id": f"N-{number}", "title": title, "type": "bug"})
+                change_set = read_json(artifacts(root, f"N-{number}") / "change-set-map.json")
+                word = title.split()[0].lower()
+                found = {Path(item["path"]).stem: item["matched_terms"] for item in change_set["candidate_files"]}
+                self.assertIn(word, found.get(name, []))
+
+    def test_a_ticket_that_names_only_an_analytics_vendor_is_analytics_work(self) -> None:
+        for vendor in ("Amplitude", "Mixpanel", "PostHog", "AppsFlyer", "mParticle", "RudderStack", "CleverTap",
+                       "Countly", "Matomo"):
+            with self.subTest(vendor=vendor):
+                self.assertEqual(infer_surfaces({"title": f"Send the note's length to {vendor}"}), ["analytics"])
+        for title in ("Show a segment of the list", "Firebase login fails", "Adjust the heap size"):
+            with self.subTest(title=title):
+                self.assertNotIn("analytics", infer_surfaces({"title": title}))
 
     def test_finish_keeps_host_pr_body(self) -> None:
         with AndroidProject() as root:
