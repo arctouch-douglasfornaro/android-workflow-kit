@@ -788,18 +788,27 @@ class HelpersTest(unittest.TestCase):
             got = driver.CodexHost(Path(tmp)).result(out, err, 0)
             self.assertEqual((got.text, got.session, got.tokens, got.ok), ("READY: 3 AC", "th-1", 57, True))
 
-    def test_steps_load_the_terminal_mcp_server(self) -> None:
-        env = {"TERMINAL_ONE_HOOK_URL": "http://127.0.0.1:5000/agent/hook", "TERMINAL_ONE_MCP_TOKEN": "t"}
-        with mock.patch.object(driver, "config", return_value={}), mock.patch.dict("os.environ", env):
-            argv = driver.Host(Path("/app")).step_command("hi", "sonnet")
-        config = json.loads(argv[argv.index("--mcp-config") + 1])["mcpServers"]["terminal-one"]
-        self.assertEqual(config["url"], "http://127.0.0.1:5000/mcp")
-        self.assertIn("${TERMINAL_ONE_MCP_TOKEN}", config["headers"]["Authorization"])
-        self.assertIn("mcp__terminal-one__linear__get_issue", argv[argv.index("--allowedTools") + 1])
+    def test_steps_load_the_mcp_server_of_the_terminal_app_they_run_in(self) -> None:
+        def command(**env: str) -> list[str]:
+            clean = {key: value for key, value in os.environ.items() if not key.endswith("_HOOK_URL")}
+            with mock.patch.object(driver, "config", return_value={}), \
+                    mock.patch.dict("os.environ", {**clean, **env}, clear=True):
+                return driver.Host(Path("/app")).step_command("hi", "sonnet")
+
+        argv = command(MY_TERM_HOOK_URL="http://127.0.0.1:5000/agent/hook", MY_TERM_MCP_TOKEN="secret")
+        server = json.loads(argv[argv.index("--mcp-config") + 1])["mcpServers"]["my-term"]
+        self.assertEqual(server["url"], "http://127.0.0.1:5000/mcp")
+        self.assertEqual(server["headers"]["Authorization"], "Bearer ${MY_TERM_MCP_TOKEN}")
+        self.assertFalse(any("secret" in part for part in argv))
+        self.assertIn("mcp__my-term__linear__get_issue", argv[argv.index("--allowedTools") + 1])
         self.assertEqual(argv[-2:], ["--", "hi"])
-        with mock.patch.object(driver, "config", return_value={}), \
-                mock.patch.dict("os.environ", {"TERMINAL_ONE_HOOK_URL": "", "TERMINAL_ONE_MCP_TOKEN": ""}):
-            self.assertNotIn("--mcp-config", driver.Host(Path("/app")).step_command("hi", "sonnet"))
+        self.assertNotIn("--mcp-config", command())
+        self.assertNotIn("--mcp-config", command(MY_TERM_HOOK_URL="http://127.0.0.1:5000/agent/hook", OTHER_MCP_TOKEN="t"))
+
+    def test_a_token_never_goes_to_an_address_outside_this_machine(self) -> None:
+        for url in ("https://hooks.example.com/x", "http://localhost.example.com/x", "http://localhost:80@example.com/x"):
+            with mock.patch.dict("os.environ", {"MY_TERM_HOOK_URL": url, "MY_TERM_MCP_TOKEN": "t"}, clear=True):
+                self.assertEqual(driver.terminal_mcp_args(), [], url)
 
     def test_a_ticket_the_tracker_cannot_read_stops_before_start(self) -> None:
         calls: list[list[str]] = []
