@@ -202,7 +202,9 @@ laptop, keep 2 build slots or fewer and close Android Studio. Details: [`docs/cl
 - A log in `.ai/workflow/<TICKET>/stage-log.md`, with time and tokens per stage in `stage-metrics.json`, and what the run cost (US$ and tokens per stage, orchestrator included) under its `cost` once the run ends.
 - `android-workflow dashboard` draws every run of the period on one local page: runs and outcomes, US$
   per workflow, outcome, stage and model, the most expensive runs, tokens, time per stage, fix rounds and a weekly
-  trend (`--format md` for a report, `--share` without ticket or app names).
+  trend. Compare estimated dollars for Claude and Codex, and Codex Standard credits, by workflow, week and run.
+  Filter the run table by provider, workflow or ticket. Use `--format md` for a report or `--share` to omit
+  ticket and app names.
 
 Everything under `.ai/workflow/` stays on your machine and is git-ignored.
 

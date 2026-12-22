@@ -954,15 +954,32 @@ each was a turn whose only content was running the command the answer named.
 
 ## The dashboard reads the retro records and borrows names from the office
 
-`dashboard` measures nothing: the retro record of each run already keeps its cost (from `usage.run_cost` at
-capture time), stages, rounds, verdicts and decisions, so the page and `retro report` can never disagree on a
-total. A record holds no ticket or app name on purpose; the office index does, and it lives on the same
+`dashboard` reads the retro record of each run for cost (from `usage.run_cost` at capture time), stages,
+rounds, verdicts and decisions. A record holds no ticket or app name on purpose; the office index does, and it lives on the same
 machine, so the dashboard recomputes the retro key of every run the office lists (salted app hash of the
 remote, workflow, ticket folder) and shows its ticket and title. `--share` skips that join and writes only
-what the records hold, so a report can leave the machine without a name in it. The HTML is one file with
-inline SVG and no script or CDN, so it opens from disk and can be attached as is. Stage times are the
+the counts and salted identifiers. The HTML is one file with inline SVG. The local run table filters in
+the browser, and the share export renders a static table. Stage times are the
 stages' wall clock (a stage the host slept through still counts it); only the end-to-end time removes
 `host_slept_seconds`, because the record does not say which stage the sleep fell in.
+
+Provider comparisons retain each provider's unit and use flat estimates by run, by workflow and by week
+of the run's start. Claude estimates use API list prices. Codex dollars use the Enterprise Standard
+USD rates for Codex signed in with ChatGPT, applied to the tokens by model and kind. Codex credits
+use the separate Standard credit rate card. A developer can replace the Codex USD benchmark with a
+price per credit. An absent price or incomplete model breakdown leaves the corresponding estimate
+empty, and partial measurements and
+standalone steps stay out of finished-run medians.
+
+Codex captures require a driver prompt naming the run, or an interactive workflow session that
+can be tied to one run. A child can inherit its parent's assignment. This avoids attributing all
+sessions in the same checkout to each run. The dashboard can also read a local
+`provider-history.json` in the retro store. Its version-1 snapshot holds a `through` epoch and
+rows with a salted key, app hash, provider, workflow, scope, outcome, start epoch (`at`), tokens
+by kind and measured estimates. Codex rows can include a `models` breakdown to enable USD pricing.
+Optional names and PR links appear only in local mode.
+A row's `match_key` identifies a covered retro run for the same provider so a later capture of
+that run cannot add the same usage again. Runs started after the snapshot get their own measurements.
 
 ## PR listeners can run without a task board
 

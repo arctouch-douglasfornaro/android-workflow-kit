@@ -21,7 +21,7 @@ from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
-from android_workflow import dashboard, retro
+from android_workflow import dashboard, provider_dashboard, retro
 from android_workflow.cli import main
 
 DAY = 86400
@@ -156,6 +156,64 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(2, len(data["weekly"]))
         self.assertEqual({"development": 2.0, "review": 1.0}, data["weekly"][-1]["usd_by_workflow"])
         self.assertEqual(3.0, data["weekly"][-1]["usd"])
+
+    def test_provider_estimates_keep_their_units_and_allow_an_explicit_conversion(self) -> None:
+        now = int(self.now)
+        first = record("mixed", "development", "merged", now - 1, 2.50)
+        first["cost"]["codex"] = {"credits": 50, "tokens": {"input": 1000, "output": 150},
+                                  "requests": 8, "partial": False}
+        second = record("solo", "review", "posted", now - 1)
+        second["cost"] = {"usd": 0, "tokens": 10, "stages": {"reviewer": {"host": "codex", "tokens": {"input": 10}}}}
+        self.put(first, second)
+        data = dashboard.build(self.store, 30, now=self.now)
+        rows = data["providers"]["runs"]
+        self.assertEqual(2, len(rows))
+        self.assertEqual(1, data["cost"]["measured"])
+        claude, codex = sorted(rows, key=lambda row: row["provider"])
+        self.assertEqual((2.50, None, 1000), (claude["usd"], claude["credits"], claude["tokens"]))
+        self.assertEqual((None, 50.0, 1150), (codex["usd"], codex["credits"], codex["tokens"]))
+        self.assertIn("Run usage by provider", dashboard.page(data))
+        self.assertIn("Credits estimate", dashboard.markdown(data))
+        self.assertEqual(50, data["providers"]["workflows"][1]["finished_credits_median"])
+        first["cost"]["codex"].update(tokens={"input": 1_000_000, "cache_read": 500_000, "output": 200_000},
+                                      models={"gpt-6.2-sol": {"input": 500_000, "cache_read": 500_000},
+                                              "gpt-6.1-terra": {"input": 500_000, "output": 200_000}})
+        self.put(first)
+        priced = dashboard.build(self.store, 30, now=self.now)
+        self.assertEqual(2.55, priced["providers"]["totals"][1]["usd"])
+        converted = dashboard.build(self.store, 30, now=self.now, codex_usd_per_credit=0.2)
+        self.assertEqual(10, converted["providers"]["totals"][1]["usd"])
+        self.assertEqual(2.50, converted["cost"]["usd"])
+        del first["cost"]["codex"]["models"]["gpt-6.1-terra"]
+        self.put(first)
+        incomplete = dashboard.build(self.store, 30, now=self.now)
+        self.assertIsNone(incomplete["providers"]["totals"][1]["usd"])
+
+    def test_history_adds_missing_runs_and_deduplicates_same_run_captures(self) -> None:
+        now = int(self.now)
+        captured = record("duplicate", "development", "merged", now, 2, started=now - DAY)
+        captured["cost"]["codex"] = {"credits": 150, "tokens": {"input": 1000}, "requests": 5}
+        self.put(captured)
+        row = {"key": "afe0123456789bcd", "match_key": "duplicate", "provider": "codex", "ticket": TICKET,
+               "project": "zebra-notes", "pr": PR_URL, "scope": "run", "at": now - DAY, "workflow": "development",
+               "outcome": "merged", "requests": 3, "tokens": {"input": 5}, "credits": 12}
+        (self.store / provider_dashboard.HISTORY_FILE).write_text(json.dumps({
+            "schema_version": 1, "through": now - 5, "rows": [row, {**row, "key": "bcd0123456789afe",
+                                                                    "workflow": "review", "outcome": "posted"}],
+        }))
+        local = dashboard.build(self.store, 30, now=self.now)
+        codex = [item for item in local["providers"]["runs"] if item["provider"] == "codex"]
+        self.assertEqual(2, len(codex))
+        self.assertEqual({12.0}, {r["credits"] for r in codex})
+        self.assertEqual({TICKET}, {r["ticket"] for r in codex})
+        review = dashboard.build(self.store, 30, "review", share=True, now=self.now)
+        self.assertEqual(1, len(review["providers"]["runs"]))
+        for fmt in dashboard.FORMATS:
+            for leak in (TICKET, "zebra-notes", PR_URL):
+                self.assertNotIn(leak, dashboard.render(review, fmt))
+        self.put({**captured, "started_at": now})
+        new = dashboard.build(self.store, 30, now=self.now)
+        self.assertEqual(174, new["providers"]["totals"][1]["credits"])
 
     def test_names_come_from_the_office_index_and_share_drops_them(self) -> None:
         app = Path(self.temp.name) / "zebra-notes"

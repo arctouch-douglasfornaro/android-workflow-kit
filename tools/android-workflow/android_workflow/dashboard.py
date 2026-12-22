@@ -19,7 +19,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Iterable
 
-from android_workflow import retro
+from android_workflow import provider_dashboard, retro
 
 FORMATS = ("html", "md", "json")
 SUCCESS = frozenset({"merged", "posted", "completed"})
@@ -103,7 +103,12 @@ def week_start(moment: float) -> str:
 
 def _usd(record: dict[str, Any]) -> float | None:
     cost = record.get("cost")
-    return float(cost["usd"]) if isinstance(cost, dict) and isinstance(cost.get("usd"), (int, float)) else None
+    if not isinstance(cost, dict) or not isinstance(cost.get("usd"), (int, float)):
+        return None
+    stages = list((cost.get("stages") or {}).values())
+    if stages and all(stage.get("host") == "codex" for stage in stages):
+        return None  # older captures wrote US$0 for an unpriced Codex-only run
+    return float(cost["usd"])
 
 
 def _wall_seconds(record: dict[str, Any]) -> int | None:
@@ -139,7 +144,7 @@ def _finished(values: list[float]) -> dict[str, Any]:
 
 
 def aggregate(found: list[dict[str, Any]], labels: dict[str, dict[str, Any]] | None = None, share: bool = False,
-              since_days: float | None = None, now: float | None = None) -> dict[str, Any]:
+              since_days: float | None = None, now: float | None = None, providers: dict | None = None) -> dict[str, Any]:
     labels = {} if share or labels is None else labels
     now = time.time() if now is None else now
     measured = [record for record in found if _usd(record) is not None]
@@ -168,6 +173,7 @@ def aggregate(found: list[dict[str, Any]], labels: dict[str, dict[str, Any]] | N
     kinds: Counter = Counter()
     models: dict[str, Counter] = defaultdict(Counter)
     for record in measured:
+        kinds.update((record["cost"].get("codex") or {}).get("tokens") or {})
         for name, stage in (record["cost"].get("stages") or {}).items():
             tokens = stage.get("tokens") or {}
             total = sum(value for value in tokens.values() if isinstance(value, int))
@@ -259,6 +265,8 @@ def aggregate(found: list[dict[str, Any]], labels: dict[str, dict[str, Any]] | N
             "device_pass_rate": _round(device.get("pass", 0) / device_ran) if device_ran else None,
             "device_verdicts": {str(key): count for key, count in device.most_common() if key},
         },
+        "providers": (providers if providers is not None else
+                      provider_dashboard.compare(found, labels, (0, []), 0, None, None, share)),
         "weekly": [{"week": week, "runs": values["runs"], "tokens": values["tokens"],
                     "usd": _round(sum(values["usd"].values())),
                     "usd_by_workflow": {flow: _round(usd) for flow, usd in sorted(values["usd"].items())}}
@@ -302,13 +310,68 @@ def _outcome_rows(data: dict[str, Any]) -> list[list[Any]]:
             for flow, values in data["workflows"].items() for outcome, item in values.get("by_outcome", {}).items()]
 
 
+PROVIDER_NOTE = ("Claude uses API list prices. Codex shows Standard credits and a USD benchmark at Enterprise Standard rates. "
+                 "Both reflect measured token usage. Finished medians exclude partial measurements and separate steps.")
+CODEX_USD_RATE_CARD = "https://help.openai.com/en/articles/20001415-chatgpt-rate-card-for-enterprise-usd-pricing"
+PROVIDER_HEAD = ["Provider", "Workflow", "Runs", "Partial measurements", "Tokens", "US$ estimate", "Credits estimate",
+                 "Finished median US$", "Finished median credits"]
+PROVIDER_RUN_HEAD = ["Date", "Project", "Run", "Workflow", "Outcome", "Provider", "Tokens",
+                     "US$ estimate", "Credits estimate", "Coverage"]
+
+
+def _number(value: Any) -> str:
+    return "n/a" if value is None else f"{value:,.2f}"
+
+
+def _provider_summary(providers: dict, section: str) -> list[list[Any]]:
+    return [[provider_dashboard.LABELS.get(r["provider"], r["provider"]), r.get("workflow", "All"),
+             r["runs"], r["partial"], _count(r["tokens"]), _money(r["usd"]), _number(r["credits"]),
+             _money(r["finished_usd_median"]), _number(r["finished_credits_median"])] for r in providers[section]]
+
+
+def _provider_run_row(row: dict) -> list[Any]:
+    coverage = "Partial" if row["partial"] else "Attributed"
+    if row["scope"] != "run":
+        coverage = row["scope"]
+    if row["source"] == "history":
+        coverage += " · historical"
+    reference = row.get("ticket") or row["key"]
+    number = (row.get("pr") or "").rstrip("/").rsplit("/", 1)[-1]
+    if number.isdigit() and reference != f"PR-{number}":
+        reference += f" · #{number}"
+    return [row["day"], row.get("project") or "", reference, row["workflow"], row["outcome"],
+            provider_dashboard.LABELS.get(row["provider"], row["provider"]), _count(row["tokens"]),
+            _money(row["usd"]), _number(row["credits"]), coverage]
+
+
+def _provider_weekly(providers: dict) -> list[list[Any]]:
+    return [[r["week"], provider_dashboard.LABELS.get(r["provider"], r["provider"]), r["runs"], _count(r["tokens"]),
+             _money(r["usd"]), _number(r["credits"])] for r in providers["weekly"]]
+
+
+def _provider_note(providers: dict) -> str:
+    rate = providers["codex_usd_per_credit"]
+    if rate is None:
+        return PROVIDER_NOTE
+    return (f"Claude uses API list prices. Codex uses Standard credits and converts them at the supplied US${rate:g} per credit "
+            "where credits are available. Finished medians exclude partial measurements and separate steps.")
+
+
 def markdown(data: dict[str, Any]) -> str:
     cost, period = data["cost"], data["period"]
+    providers = data["providers"]
     parts = [
         "# Android workflow dashboard",
         f"{data['runs']} runs in {data['apps']} app(s), {period['from'] or '-'} to {period['to'] or '-'}"
         f" (last {data['since_days'] or 'all'} days). Mode: {data['mode']}"
         + (" (no ticket, app, branch or PR names)." if data["mode"] == "share" else " (names from the office index)."),
+        "## Usage by provider",
+        f"{_provider_note(providers)} [Codex USD rate card]({CODEX_USD_RATE_CARD})",
+        _table(PROVIDER_HEAD, _provider_summary(providers, "totals") + _provider_summary(providers, "workflows")),
+        "### Weekly usage by provider",
+        _table(["Week", "Provider", "Runs", "Tokens", "US$ estimate", "Credits estimate"], _provider_weekly(providers)),
+        "### Run usage by provider",
+        _table(PROVIDER_RUN_HEAD, [_provider_run_row(row) for row in providers["runs"]]),
         "## Runs",
         _table(["Workflow", "Runs", "Success", "Outcomes", "Measured", "Total", "Median", "Mean"],
                [[flow, item["runs"], _share_text(item["success_rate"]),
@@ -378,6 +441,13 @@ width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
 svg text{fill:var(--text-2);font-size:11px}svg .val{fill:var(--text)}svg rect.bar:hover{opacity:.8}
 .c1{fill:var(--s1);background:var(--s1)}.c2{fill:var(--s2);background:var(--s2)}.c3{fill:var(--s3);background:var(--s3)}
 .note{color:var(--text-2);font-size:12px}
+.scroll{overflow:auto}.provider-filters{display:flex;gap:12px;align-items:end;flex-wrap:wrap;margin:12px 0}
+.provider-filters label{display:grid;gap:4px;font-size:12px;color:var(--text-2)}
+.provider-filters input,.provider-filters select{font:inherit;color:var(--text);background:var(--surface);
+border:1px solid var(--grid);padding:6px 8px;border-radius:4px}
+.provider-run-list{max-height:420px}
+.provider-run-list thead{position:sticky;top:0;background:var(--surface)}
+details>summary{cursor:pointer;margin:14px 0;color:var(--text)}
 """
 
 
@@ -467,6 +537,65 @@ def _html_table(head: list[str], rows: list[list[Any]], numeric: Iterable[int] =
     return f"<table><thead><tr>{cells}</tr></thead><tbody>{body}</tbody></table>"
 
 
+def _provider_html(providers: dict, share: bool) -> str:
+    rows = providers["runs"]
+    summary = _provider_summary(providers, "totals") + _provider_summary(providers, "workflows")
+    weekly = _html_table(["Week", "Provider", "Runs", "Tokens", "US$ estimate", "Credits estimate"],
+                         _provider_weekly(providers), {2, 3, 4, 5})
+    content = ['<h2>Usage by provider</h2>', f'<p class="note">{_esc(_provider_note(providers))} '
+               f'<a href="{CODEX_USD_RATE_CARD}">Codex USD rate card</a></p>']
+    if not rows:
+        return "".join(content) + '<p class="note">No attributed usage in this period.</p>'
+    content += [f'<div class="scroll">{_html_table(PROVIDER_HEAD, summary, range(2, 9))}</div>',
+                f'<details><summary>Weekly usage by provider</summary><div class="scroll">{weekly}</div></details>',
+                '<h3>Run usage by provider</h3>']
+    headers = "".join(f"<th>{_esc(col)}</th>" for col in PROVIDER_RUN_HEAD)
+    body = []
+    for row in rows:
+        columns = [_esc(cell) for cell in _provider_run_row(row)]
+        pr = row.get("pr", "") or ""
+        if pr.startswith("https://") and not share:
+            columns[2] = f'<a href="{_esc(pr)}">{columns[2]}</a>'
+        body.append(f'<tr data-provider="{_esc(row["provider"])}" data-flow="{_esc(row["workflow"])}">'
+                    + "".join(f'<td{" class=n" if i in (6, 7, 8) else ""}>{col}</td>'
+                              for i, col in enumerate(columns)) + "</tr>")
+    if not share:
+        provider_options = "".join(f'<option value="{_esc(p)}">{_esc(provider_dashboard.LABELS.get(p, p))}</option>'
+                                   for p in sorted({r["provider"] for r in rows}))
+        flow_options = "".join(f'<option>{_esc(w)}</option>' for w in sorted({r["workflow"] for r in rows}))
+        content += [
+            '<div class="provider-filters" id="provider-filters" hidden>'
+            f'<label>Provider<select id="provider-filter"><option value="">All</option>{provider_options}</select></label>'
+            f'<label>Workflow<select id="flow-filter"><option value="">All</option>{flow_options}</select></label>'
+            '<label>Search runs<input id="run-query" type="search"></label>'
+            '<span id="visible-runs" class="note" aria-live="polite"></span></div>',
+        ]
+    content.append(f'<div class="scroll provider-run-list"><table id="provider-runs"><thead><tr>{headers}</tr></thead>'
+                   f'<tbody>{"".join(body)}</tbody></table></div>')
+    if not share:
+        content.append("""<script>
+const filters = document.querySelector("#provider-filters");
+const provider = document.querySelector("#provider-filter");
+const flow = document.querySelector("#flow-filter");
+const query = document.querySelector("#run-query");
+const results = [...document.querySelectorAll("#provider-runs tbody tr")];
+function filterRuns() {
+  const text = query.value.trim().toLowerCase();
+  let visible = 0;
+  for (const row of results) {
+    row.hidden = Boolean((provider.value && row.dataset.provider !== provider.value)
+        || (flow.value && row.dataset.flow !== flow.value) || !row.textContent.toLowerCase().includes(text));
+    if (!row.hidden) visible++;
+  }
+  document.querySelector("#visible-runs").textContent = visible + " of " + results.length + " measurements";
+}
+filters.hidden = false;
+filters.addEventListener("input", filterRuns);
+filterRuns();
+</script>""")
+    return "".join(content)
+
+
 def page(data: dict[str, Any]) -> str:
     cost, quality, period = data["cost"], data["quality"], data["period"]
     flows = [flow for flow in SERIES if any(flow in item["usd_by_workflow"] for item in data["weekly"])]
@@ -491,6 +620,8 @@ def page(data: dict[str, Any]) -> str:
         f"<h1>Android workflow dashboard</h1><p class=sub>{data['runs']} runs in {data['apps']} app(s), "
         f"{_esc(period['from'] or '-')} to {_esc(period['to'] or '-')} (last {_esc(data['since_days'] or 'all')} days). "
         f"{_esc(mode)}</p>",
+        _provider_html(data["providers"], data["mode"] == "share"),
+        "<h2>Workflow metrics</h2><p class=note>Dollar figures below are the captured API estimates.</p>",
         '<div class="tiles">' + "".join(f'<div class="tile"><b>{_esc(value)}</b><span>{_esc(text)}</span></div>'
                                         for value, text in tiles) + "</div>",
         '<div class="grid"><section><h2>Cost per week</h2><div class="legend">'
@@ -549,11 +680,16 @@ def page(data: dict[str, Any]) -> str:
 
 def build(store: Path | None = None, since_days: float | None = 30, workflow: str | None = None,
           app: Path | None = None, share: bool = False, now: float | None = None,
-          index_path: Path | None = None) -> dict[str, Any]:
-    app_key = retro.app_hash(Path(app), retro.store_dir(store)) if app else None
+          index_path: Path | None = None, codex_usd_per_credit: float | None = None) -> dict[str, Any]:
+    now = time.time() if now is None else now
+    folder = retro.store_dir(store)
+    app_key = retro.app_hash(Path(app), folder) if app else None
     found = select(store, since_days, workflow, app_key, now)
     labels = {} if share else names(store, index_path)
-    return aggregate(found, labels, share=share, since_days=since_days, now=now)
+    cutoff = now - since_days * 86400 if since_days else 0
+    providers = provider_dashboard.compare(found, labels, provider_dashboard.history(folder), cutoff, app_key, workflow,
+                                           share, codex_usd_per_credit)
+    return aggregate(found, labels, share=share, since_days=since_days, now=now, providers=providers)
 
 
 def render(data: dict[str, Any], fmt: str) -> str:
@@ -569,8 +705,11 @@ def run(args: Any) -> tuple[dict[str, Any], int]:
     if fmt not in FORMATS:
         raise ValueError(f"--format must be one of {', '.join(FORMATS)}")
     since = getattr(args, "since", 30)
+    rate = getattr(args, "codex_usd_per_credit", None)
+    if rate is not None and (not math.isfinite(rate) or rate <= 0):
+        return {"status": "error", "why": "--codex-usd-per-credit must be a positive finite number"}, 2
     data = build(getattr(args, "store", None), since or None, getattr(args, "workflow", None),
-                 getattr(args, "app", None), bool(getattr(args, "share", False)))
+                 getattr(args, "app", None), bool(getattr(args, "share", False)), codex_usd_per_credit=rate)
     path = Path(args.out).expanduser() if getattr(args, "out", None) else \
         out_dir() / f"dashboard{'-share' if data['mode'] == 'share' else ''}.{fmt}"
     path.parent.mkdir(parents=True, exist_ok=True)

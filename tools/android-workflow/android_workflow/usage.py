@@ -16,9 +16,9 @@ orchestrator passes no `--tokens`) reads it from there. One adapter per host, on
 Cursor and Gemini write no per-agent token log that can be read: they keep the reported total only.
 Files are read incrementally (only what was appended since the last tick), and never written.
 
-`run_cost` answers a different question: what the whole run cost. It adds up every request (one per
-`message.id`) of every agent of the run and of the orchestrator's own session, by kind of token and
-by model, and prices them with `DEFAULT_PRICES` (or the `cost.prices_per_mtok` config).
+`run_cost` adds up requests from attributed agents and orchestrators. Claude costs use
+`DEFAULT_PRICES` (or the `cost.prices_per_mtok` config). Codex uses the Standard credits in
+`codex_usage`.
 """
 
 from __future__ import annotations
@@ -160,11 +160,6 @@ def _codex_line(item: Transcript, obj: dict[str, Any], target: Path) -> None:
         return
     ordinal = obj.get("ordinal")
     own = not isinstance(ordinal, int) or ordinal >= item.extra.get("start", 0)  # not the forked history
-    if kind == "event_msg" and payload.get("type") == "token_count":
-        running = (payload.get("info") or {}).get("total_token_usage")
-        if isinstance(running, dict):
-            # The thread's running total; the forked history's last one is the parent's, taken away later.
-            item.extra["total" if own else "forked_total"] = running
     if not own:
         return
     if kind == "response_item" and item.lines < CODEX_HEAD_LINES and not item.extra.get("marked"):
@@ -609,22 +604,6 @@ def price(by_model: dict[str, dict[str, int]], prices: dict[str, dict[str, float
     return total
 
 
-def _codex_spend(target: Path, since: float) -> Iterable[tuple[str, dict[str, int]]]:
-    """Each Codex agent of the run: its stage and the tokens it processed (no price: Codex bills by plan)."""
-    for item in _codex(target, since):
-        total = item.extra.get("total")
-        if not item.stage or not isinstance(total, dict):
-            continue
-        forked = item.extra.get("forked_total") or {}
-
-        def own(key: str) -> int:
-            return max(int(total.get(key) or 0) - int(forked.get(key) or 0), 0)
-
-        cached = own("cached_input_tokens")
-        yield item.stage, {"input": max(own("input_tokens") - cached, 0), "cache_write_1h": 0, "cache_write_5m": 0,
-                           "cache_read": cached, "output": own("output_tokens")}
-
-
 def run_cost(target: Path, run: Path, since: float, prices: dict[str, dict[str, float]] | None = None,
              budget: float = COST_BUDGET_SECONDS) -> dict[str, Any] | None:
     """What the run cost the host so far, per stage and for the orchestrator: tokens by kind, requests,
@@ -691,12 +670,14 @@ def run_cost(target: Path, run: Path, since: float, prices: dict[str, dict[str, 
             continue  # a session that never names this app's run folder (another app's run of the same name)
         for _, model, tokens in _orchestrator_requests(item, run, since):
             _add(stages, ORCHESTRATOR, "claude", model, tokens)
+    from android_workflow import codex_usage
+
     try:
-        for stage, tokens in _codex_spend(target, since):
-            _add(stages, stage, "codex", "codex", tokens)
-    except OSError:
-        pass
-    if not stages:
+        codex = codex_usage.measure(target, run.resolve(), since, deadline)
+    except (OSError, ValueError):
+        codex = None
+        incomplete = True
+    if not stages and not codex:
         return None
     total_usd, unpriced, processed = 0.0, [], 0
     for name, entry in stages.items():
@@ -714,9 +695,11 @@ def run_cost(target: Path, run: Path, since: float, prices: dict[str, dict[str, 
     result: dict[str, Any] = {
         "measured_at": int(time.time()),
         "stages": dict(sorted(stages.items())),
-        "processed_tokens": processed,
-        "cost_usd": round(total_usd, 4),
+        "processed_tokens": processed + (sum(codex["tokens"].values()) if codex else 0),
+        "cost_usd": round(total_usd, 4) if len(unpriced) < len(stages) else None,
     }
+    if codex:
+        result["codex"] = codex
     if incomplete:
         result["incomplete"] = True  # the budget ran out: some transcripts were not read
     if unpriced:

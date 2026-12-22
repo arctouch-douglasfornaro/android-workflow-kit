@@ -5141,6 +5141,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     dashboard_parser.add_argument("--format", choices=("html", "md", "json"), default="html")
     dashboard_parser.add_argument("--out", type=Path, help="where to write it (default the state folder: ~/.cache/android-workflow/dashboard/)")
     dashboard_parser.add_argument("--no-open", action="store_true", help="html: do not open it in the browser")
+    dashboard_parser.add_argument("--codex-usd-per-credit", type=float,
+                                  help="replace the Codex USD benchmark with a supplied USD-per-credit rate")
     dashboard_parser.add_argument("--share", action="store_true",
                                   help="no ticket, app, branch or PR names: hashes and counts only")
     dashboard_parser.set_defaults(target=None)  # main() refreshes the office of a --target; this reads no app

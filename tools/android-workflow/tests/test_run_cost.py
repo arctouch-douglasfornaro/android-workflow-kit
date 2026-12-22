@@ -184,7 +184,7 @@ class RunCostTests(unittest.TestCase):
         self.assertEqual(retro.prices(self.target)[OPUS]["output"], 100)
         self.assertEqual(retro.prices(self.target)[OPUS]["input"], 4.0)
 
-    def test_codex_agent_counts_tokens_without_price(self) -> None:
+    def test_codex_agent_in_the_same_checkout_without_a_run_link_is_excluded(self) -> None:
         now = datetime.now()
         path = self.codex / "sessions" / f"{now.year:04d}" / f"{now.month:02d}" / f"{now.day:02d}" / "rollout-x.jsonl"
         spawn = {"agent_path": "/root/reviewer", "agent_role": None}
@@ -195,18 +195,14 @@ class RunCostTests(unittest.TestCase):
                                                                 "last_token_usage": {"total_tokens": 5}}}}
         write_lines(path, [
             {"timestamp": iso(self.now - 200), "ordinal": 0, "type": "session_meta",
-             "payload": {"cwd": str(self.target), "source": {"subagent": {"thread_spawn": spawn}},
+             "payload": {"id": "unlinked-reviewer", "cwd": str(self.target), "source": {"subagent": {"thread_spawn": spawn}},
                          "subagent_history_start_ordinal": 2}},
             # The parent's running total, copied in with the forked history: taken away.
             count(1, {"input_tokens": 1000, "cached_input_tokens": 800, "output_tokens": 100}),
             count(2, {"input_tokens": 1500, "cached_input_tokens": 1200, "output_tokens": 130}),
             count(3, {"input_tokens": 3000, "cached_input_tokens": 2500, "output_tokens": 160}),
         ])
-        reviewer = self.cost()["stages"]["T6"]
-        self.assertEqual(reviewer["host"], "codex")
-        self.assertIsNone(reviewer["cost_usd"])
-        self.assertEqual(reviewer["processed_tokens"], {"input": 300, "cache_write_1h": 0, "cache_write_5m": 0,
-                                                        "cache_read": 1700, "output": 60})
+        self.assertIsNone(self.cost())
 
     def test_capture_keeps_the_cost_in_stage_metrics_and_the_record_and_report_sums_it(self) -> None:
         (self.run / "stage-metrics.json").write_text(json.dumps({"schema_version": 1, "stages": {

@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import re
 import secrets
@@ -640,6 +641,14 @@ def record_cost(target: Path, agent_dir: Path) -> dict[str, Any] | None:
             return None
         path = agent_dir / "stage-metrics.json"
         metrics = _read(path) if path.exists() else {"schema_version": 1, "stages": {}}
+        earlier = _codex_cost((metrics.get("cost") or {}).get("codex"))
+        current = cost.get("codex")
+        if earlier and (not current or current.get("partial")):
+            earlier_total = sum(earlier["tokens"].values())
+            current_total = sum((current or {}).get("tokens", {}).values())
+            if earlier_total > current_total:
+                cost["codex"] = {**earlier, "partial": True}
+                cost["processed_tokens"] += earlier_total - current_total
         metrics["cost"] = cost
         temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
         temporary.write_text(json.dumps(metrics, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -668,7 +677,8 @@ def _cost(agent_dir: Path) -> dict[str, Any] | None:
             "host": _word(item.get("host"), ("claude", "codex")),
         }
         stages[name] = {key: value for key, value in entry.items() if value not in (None, {})}
-    if not stages:
+    codex = _codex_cost(cost.get("codex"))
+    if not stages and not codex:
         return None
     usd = cost.get("cost_usd")
     return {
@@ -677,6 +687,29 @@ def _cost(agent_dir: Path) -> dict[str, Any] | None:
         "stages": stages,
         "unpriced": sorted(name for name in (_word(STAGE_NAMES.get(code, code)) for code in cost.get("unpriced") or [])
                            if name),
+        **({"codex": codex} if codex else {}),
+        **({"incomplete": True} if cost.get("incomplete") else {}),
+    }
+
+
+def _codex_cost(value: Any) -> dict[str, Any] | None:
+    from android_workflow.codex_usage import KINDS
+
+    if not isinstance(value, dict) or not isinstance(value.get("tokens"), dict):
+        return None
+
+    def tokens(counts: dict) -> dict:
+        return {kind: int(counts[kind]) for kind in KINDS if type(counts.get(kind)) is int and counts[kind] >= 0}
+
+    credits = value.get("credits")
+    models = value.get("models") or {}
+    return {
+        "tokens": tokens(value["tokens"]),
+        "requests": _int(value.get("requests")) or 0,
+        "credits": credits if isinstance(credits, (int, float)) and math.isfinite(credits) and credits >= 0 else None,
+        "models": {name: tokens(counts) for name, counts in models.items()
+                   if MODEL.fullmatch(name) and isinstance(counts, dict)} if isinstance(models, dict) else {},
+        "partial": value.get("partial") is True,
     }
 
 
