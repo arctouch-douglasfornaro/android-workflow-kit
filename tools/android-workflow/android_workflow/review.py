@@ -224,7 +224,7 @@ def post_mode(target: Path, state: dict[str, Any]) -> str:
 
 
 def parse_pr(value: str | int) -> int:
-    """`22307`, `#22307` or a `…/pull/22307` URL → 22307."""
+    """`123`, `#123` or a `…/pull/123` URL → 123."""
     text = str(value).strip()
     found = re.search(r"/pull/(\d+)", text) or re.fullmatch(r"#?(\d+)", text)
     if not found:
@@ -2343,7 +2343,7 @@ def draft(target: Path, allow_quiet: bool = True) -> dict[str, Any]:
             "suggestions_as_text": dropped_suggestions or None,
             "thread_replies": len(thread_replies), "replies_dropped": replies_dropped or None,
             "in_body": len(overflow), "resolve": len(resolve), "show": str(agent_dir / DRAFT_MD),
-            "security": ({"findings": security, "note": "possible security issue: also raise it in #security"}
+            "security": ({"findings": security, "note": "possible security issue: also raise it in the team's security channel"}
                          if security else None), **replayed}
 
 

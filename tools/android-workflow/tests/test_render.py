@@ -242,7 +242,7 @@ class RenderTests(unittest.TestCase):
         for text, proof in cases.items():
             self.assertEqual(render.infer_proof(text), proof, text)
         spec = {"route": ["T7"], "surfaces": ["ui"],
-                "acceptance_criteria": ["Tapping the card flips it", "In dark mode the card uses the dark surface color"]}
+                "acceptance_criteria": ["Tapping the row expands it", "In dark mode the row uses the dark surface color"]}
         self.assertEqual(render.route(self.root, spec)["mode"], "device")  # no probe: the device, as before
         self.probed()
         decided = render.route(self.root, spec)

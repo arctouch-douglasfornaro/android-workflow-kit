@@ -694,12 +694,12 @@ class RerequestTests(unittest.TestCase):
 
 
 BODY = """## Summary
-Shows the streak banner.
+Shows the promo banner.
 
 ## Analytics events
 | Event | How to trigger |
 |---|---|
-| streak_shown | open Home |
+| promo_shown | open Home |
 
 ### Notes
 old note
@@ -718,30 +718,30 @@ inside a fence: not a heading
 
 class PrBodySectionTests(unittest.TestCase):
     def test_only_the_named_section_changes_up_to_the_next_heading_of_its_level(self) -> None:
-        new = "## Analytics events\n| Event | How to trigger |\n|---|---|\n| streak_shown | open Home |\n| streak_closed | tap X |\n"
+        new = "## Analytics events\n| Event | How to trigger |\n|---|---|\n| promo_shown | open Home |\n| promo_closed | tap X |\n"
         out = watch.replace_section(BODY, "## Analytics events", new)
-        self.assertIn("| streak_closed | tap X |\n\n## Screenshots", out)
+        self.assertIn("| promo_closed | tap X |\n\n## Screenshots", out)
         self.assertNotIn("old note", out)  # a sub-heading belongs to its section
         self.assertEqual(out.count("## Analytics events"), 2)  # the heading once, plus the fenced copy
         self.assertIn("added-by-hand.png", out)
-        self.assertTrue(out.startswith("## Summary\nShows the streak banner.\n\n## Analytics events\n\n| Event"))
+        self.assertTrue(out.startswith("## Summary\nShows the promo banner.\n\n## Analytics events\n\n| Event"))
         self.assertTrue(out.endswith("```\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n"))
 
     def test_section_text_that_runs_into_later_sections_never_duplicates_them(self) -> None:
         # An agent copied the rest of the body after the section: only the section's own text is used.
         tail = BODY[BODY.index("## Screenshots"):]
-        new = "## Analytics events\n| Event | How |\n|---|---|\n| streak_closed | tap X |\n\n### Notes\nnew note\n\n" + tail
+        new = "## Analytics events\n| Event | How |\n|---|---|\n| promo_closed | tap X |\n\n### Notes\nnew note\n\n" + tail
         out = watch.replace_section(BODY, "## Analytics events", new)
         self.assertEqual(out.count("## Screenshots"), 1)
         self.assertEqual(out.count("added-by-hand.png"), 1)
         self.assertEqual(out.count("Generated with"), 1)
-        self.assertIn("| streak_closed | tap X |\n\n### Notes\nnew note\n\n## Screenshots", out)
+        self.assertIn("| promo_closed | tap X |\n\n### Notes\nnew note\n\n## Screenshots", out)
 
     def test_a_bare_title_matches_and_a_missing_section_is_added_above_the_footer(self) -> None:
         out = watch.replace_section(BODY, "summary", "Shows the banner and logs it.")
         self.assertTrue(out.startswith("## Summary\n\nShows the banner and logs it.\n\n## Analytics events"))
-        added = watch.replace_section(BODY, "## Follow-up / out of scope", "- dark mode: STREAK-12")
-        self.assertTrue(added.endswith("```\n\n## Follow-up / out of scope\n\n- dark mode: STREAK-12\n\n"
+        added = watch.replace_section(BODY, "## Follow-up / out of scope", "- dark mode: APP-12")
+        self.assertTrue(added.endswith("```\n\n## Follow-up / out of scope\n\n- dark mode: APP-12\n\n"
                                        "🤖 Generated with [Claude Code](https://claude.com/claude-code)\n"))
         self.assertEqual(watch.replace_section("", "Notes", "x"), "## Notes\n\nx\n")
 

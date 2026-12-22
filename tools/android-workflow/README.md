@@ -100,7 +100,7 @@ sets their default for every app, a project's `.ai/android-workflow.json` wins o
 `start --autonomy` wins for one run. `CLI autonomy --target APP` prints the result.
 
 ```json
-{"autonomy": {"level": "autonomous", "open_pr": "ask", "critical_words": ["streak", "premium"]}}
+{"autonomy": {"level": "autonomous", "open_pr": "ask", "critical_words": ["checkout", "refund"]}}
 ```
 
 | Key | careful | balanced (default) | autonomous | What it decides |

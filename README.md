@@ -235,7 +235,7 @@ Once the PR is open the workflow keeps following it:
 - Merge: once approved, nobody still asking for changes and the required checks green, it merges with
   the repository's method, inside branch protection. A draft or a stacked PR never merges.
 
-To watch a PR that is already open: `/android-workflow APP-123 --watch` (add `--pr 22307` when the
+To watch a PR that is already open: `/android-workflow APP-123 --watch` (add `--pr 123` when the
 branch is not checked out). The `watch` keys in `.ai/android-workflow.json` (`auto_merge`,
 `require_review`, `merge_method`, `max_hours`, `bots`) are in the [CLI reference](tools/android-workflow/README.md).
 
@@ -310,7 +310,7 @@ and the CLI reference in [`tools/android-workflow/README.md`](tools/android-work
 ## Reviewing someone else's PR
 
 ```text
-/android-review 22307 [--no-watch]  # or the PR URL, from the app's folder
+/android-review 123 [--no-watch]  # or the PR URL, from the app's folder
 ```
 
 Checks the PR out in its own worktree, derives what it claims (PR body, Jira, the PR template's
@@ -370,11 +370,11 @@ checkout to open review and PR Watcher sessions without task board entries. See 
 
 ### Were my comments addressed?
 
-Ask "were my comments addressed on PR 22307?" (or "tudo foi addressado?"). The review skill runs
+Ask "were my comments addressed on PR 123?" (or "tudo foi addressado?"). The review skill runs
 `android-workflow review status`, a read-only check that needs no worktree and works after the
 reviewing session is gone. For each thread you opened it reports `addressed`, `open`, `resolved`,
 or `resolved_without_change_or_reply` (flagged), plus the commits since your last reviewed head.
-With new commits it offers `/android-review 22307` for a delta round. It posts and resolves nothing.
+With new commits it offers `/android-review 123` for a delta round. It posts and resolves nothing.
 
 ### How precise is the review?
 

@@ -220,7 +220,7 @@ class LaunchTest(unittest.TestCase):
         self.assertIn("exec codex 'review: Use the android-review skill: /android-review 42", review_script)
         self.assertIn("exec claude -n watch '/android-workflow ABC-1 --watch --pr 42", watch_script)
         for script in (review_script, watch_script):
-            self.assertIn("Do not create or update Terminal One board tasks", script)
+            self.assertIn("Do not create or update task board entries", script)
 
     def test_the_script_records_its_pid_and_execs_the_review(self) -> None:
         script = inbox.write_script(self.target, 42, inbox.inbox_config(self.target, "claude"))

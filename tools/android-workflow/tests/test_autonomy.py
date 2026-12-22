@@ -48,16 +48,16 @@ class AutonomyTests(unittest.TestCase):
         self.assertEqual(policy["questions"], "ask")
 
     def test_a_typo_is_ignored_and_reported(self) -> None:
-        self.files(project={"level": "yolo", "questions": "never", "critical_words": ["Streak"]})
+        self.files(project={"level": "yolo", "questions": "never", "critical_words": ["Refund"]})
         policy = autonomy.effective(self.target)
         self.assertEqual((policy["level"], policy["questions"]), ("balanced", "ask"))
         self.assertEqual(len(policy["ignored"]), 2)
-        self.assertEqual(policy["critical_words"], ["streak"])
+        self.assertEqual(policy["critical_words"], ["refund"])
 
     def test_critical_words_extend_the_built_in_ones(self) -> None:
-        spec = {"title": "Reset the streak counter", "acceptance_criteria": []}
+        spec = {"title": "Reset the refund counter", "acceptance_criteria": []}
         self.assertIsNone(decide.critical(spec))
-        self.assertIn("streak", decide.critical(spec, ["streak"]))
+        self.assertIn("refund", decide.critical(spec, ["refund"]))
 
     def test_the_default_a_question_names(self) -> None:
         self.assertEqual(autonomy.take_default("Which label? (default: Star)"), "Star")

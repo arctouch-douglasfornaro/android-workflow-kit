@@ -4097,7 +4097,7 @@ def device_pass_unproven(target: Path, agent_dir: Path) -> str | None:
     spec_file = agent_dir / "ticket-spec.json"
     if verdict == "partial" and spec_file.is_file() and "review_files" in read_json(spec_file):
         # Reviewing someone else's PR: a hand-driven PARTIAL is what the device could show, and it never
-        # holds the approval. Asking for replayable flows first only added a round (PR-23021, PR-22964).
+        # holds the approval. Asking for replayable flows first only added a round.
         return None
     from android_workflow.render import PROOF_LINE
 

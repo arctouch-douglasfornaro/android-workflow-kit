@@ -358,8 +358,8 @@ on the device.
 
 - **Levels (`perf_level.py`).** One mode measured everything or nothing: a performance skill picked meant
   atrace, framestats, cold start, memory, medians and `perf stability`. A real performance ticket spent
-  about 3 h on a release/Macrobenchmark build that never measured anything (an 11 min build, an anti-bot
-  check that refused login in that build, emulators below the benchmark module's minSdk) and grew the PR
+  hours on a release/Macrobenchmark build that never measured anything (a slow build, a login that did
+  not work in that build, emulators below the benchmark module's minSdk) and grew the PR
   with measurement-only wiring, while the cheap checks (a recomposition-count test, `perf stability`)
   found the cause. So the CLI now decides a level per ticket, at the point the spec and skills settle
   (`skills.select`, run by `start`, `update-spec` and each Implementer `started`), from the ticket text,
@@ -786,7 +786,7 @@ checkout: a session in another folder (cleaning up from the kit, another repo) i
 A fix round that comes back without a code change used to end in a draft at once: nothing changed, so
 another round would only loop. When the round answered a red gate alone (the review approved), the cause
 is often the environment, such as lint crashing on a stale build that the Implementer recompiled. That
-sent 3 of 48 real tickets to a draft that someone then fixed by hand. Now `next` asks for one more gate
+sent about 6% of the tickets to a draft that someone then fixed by hand. Now `next` asks for one more gate
 run on the same source (`checks` with `run: ["gate"]`). A green gate goes on as usual, and a second red
 on that source still drafts. The state key `gate_rerun` holds the fingerprint and the red streak, so a
 repeated `next` before the gate runs asks again and never drafts early. A no-change round after a review,
@@ -930,7 +930,8 @@ repository whose policy forbids an agent's APPROVE).
 The reply batch follows the same rule: an edit is the developer's when the batch was shown for their OK or
 the item was one of their `ask_user` calls; any other `--drop`/`--set`/`--keep-open` is the agent's and
 `full` keeps posting. `full` also posts a draft with a possible security finding: the developer chose it as
-the mode in which nothing waits for them, and the CLI still tells them to raise it in #security.
+the mode in which nothing waits for them, and the CLI still tells them to raise it in the team's
+security channel.
 
 ## The autopilot follows open PRs itself; agent tabs only do agent work
 
@@ -946,7 +947,7 @@ tab at most every 10 minutes. `autopilot.follow: tabs` keeps the old behaviour.
 
 Later the same day the default went back to `tabs`: the developer wants the supervisor to only pick up work
 and open sessions, with each PR watched in its own session until it is merged or closed. A ticket tab that
-handed its PR over closed itself right after opening the PR (Terminal One showed it as failed), which read as
+handed its PR over closed itself right after opening the PR (the terminal app showed it as failed), which read as
 the session quitting before its goal. `supervisor` stays as an opt-in.
 
 `review next --drive` runs `draft`, an allowed `post` and the device hand-back on `done` in the same call:
@@ -966,7 +967,7 @@ stages' wall clock (a stage the host slept through still counts it); only the en
 
 ## PR listeners can run without a task board
 
-Terminal One can create a task from the PR number in a launched session's name. A project with
+A terminal app with a task board can create a task from the PR number in a launched session's name. A project with
 `review.inbox.board_tasks: false` uses plain names for review and watch tabs and tells both the
 listeners and their agents to leave the board alone. The main checkout's opt-out also applies to
 worktrees that carry their own copy of the settings.
@@ -1005,7 +1006,7 @@ the agent's own content is the agent's to fix, not a reason to switch engines.
 
 ## A script drives the ticket, not an orchestrator session
 
-Over 30 days the orchestrator was 59% of the workflow's spend (US$ 420 of US$ 707, US$ 2.61 a run), almost
+Over 30 days the orchestrator was 59% of the workflow's spend, almost
 all of it cache reads: every turn of an Opus session reread 100k to 144k tokens to carry out one answer of
 `next`. `next` already decides every step from the run's files, so carrying the answer out needs no model.
 `--returned` and `--wait` (one call per return, waits inside the CLI) cut turns but not the reread, and the
@@ -1202,7 +1203,7 @@ under the session's background task. Nobody read the comment for an hour.
 
 ## Setup keeps an accepted profile current by code
 
-Measured on a real run: Setup cost US$ 0.74 on the strong tier and ran a full `profile` in a worktree, because
+Measured on a real run: Setup ran on the strong tier and did a full `profile` in a worktree, because
 the main checkout's setup was no longer accepted after the base branch moved (and rule documents under `.ai/`
 counted as build files). The build facts the gate uses (formatter tasks, flavors, modules, app id, launcher)
 were already detected by `configure()`; what the agent added on every such run was re-confirming a profile

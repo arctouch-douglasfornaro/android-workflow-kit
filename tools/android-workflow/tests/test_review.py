@@ -119,7 +119,7 @@ class Project:
 
 class PureRuleTests(unittest.TestCase):
     def test_pr_reference(self) -> None:
-        self.assertEqual(review.parse_pr("https://github.com/o/r/pull/22307/files"), 22307)
+        self.assertEqual(review.parse_pr("https://github.com/o/r/pull/123/files"), 123)
         self.assertEqual(review.parse_pr("#12"), 12)
         with self.assertRaises(ValueError):
             review.parse_pr("abc")
@@ -1559,7 +1559,7 @@ class SignalTests(unittest.TestCase):
         self.assertIn("+  fun step3() = 4", diff)
 
     def test_device_results_reconcile_the_acceptance(self) -> None:
-        report = "# Status\n\nPARTIAL\n\n# Scenarios\n\n- AC1 legacy: PASS. ok\n- AC2 sdui (flag): FAIL. broken\n" \
+        report = "# Status\n\nPARTIAL\n\n# Scenarios\n\n- AC1 legacy: PASS. ok\n- AC2 redesign (flag): FAIL. broken\n" \
                  "\n# Not verified\n\n- Audio output.\n- Swipe.\n"
         self.assertEqual(review.device_scenarios(report), {"AC1": "pass", "AC2": "fail"})
         self.assertEqual(review.device_not_verified(report), ["Audio output.", "Swipe."])

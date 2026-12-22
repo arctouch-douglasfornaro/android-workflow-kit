@@ -1223,15 +1223,15 @@ class DeviceLaunchTests(unittest.TestCase):
             target = Path(folder)
             (target / ".ai").mkdir()
             (target / ".ai/android-workflow.json").write_text(json.dumps({"device": {
-                "application_id": "com.app", "launch_activity": "com.app.Root", "pins_extra": "featureFlagPins",
-                "pins_log_tag": "FeatureFlagPins"}}), encoding="utf-8")
+                "application_id": "com.app", "launch_activity": "com.app.Root", "pins_extra": "flagOverrides",
+                "pins_log_tag": "FlagOverrides"}}), encoding="utf-8")
             with mock.patch.object(replay, "device_budget_stop", return_value=None), \
                     mock.patch("android_workflow.emulator.adb_path", return_value="adb"), \
                     mock.patch.object(replay.subprocess, "run", side_effect=fake), \
                     mock.patch.object(replay.time, "sleep"):
-                result = replay.launch_app(target, "emu-1", pins='{"android":{"flag":true}}', link="app://set/1")
+                result = replay.launch_app(target, "emu-1", pins='{"android":{"flag":true}}', link="app://note/1")
         self.assertEqual(result["status"], "launched")
         self.assertEqual(calls[0], ["shell", "am", "force-stop", "com.app"])
-        self.assertIn("--es featureFlagPins", calls[2][1])
-        self.assertIn("-d app://set/1 com.app", calls[-1][1])
+        self.assertIn("--es flagOverrides", calls[2][1])
+        self.assertIn("-d app://note/1 com.app", calls[-1][1])
         self.assertEqual(result["pins"], "Applied pins: flag=true")

@@ -544,7 +544,7 @@ def agent_command(target: Path, number: int | str, config: dict[str, Any], name:
     name = name or pr_session_name("review", number, config)
     prompt = prompt or agent_prompt(config, "review", pr=number, target=target)
     if kind in {"PR", "WATCH"} and config.get("board_tasks") is False:
-        prompt += " Use an ordinary session. Do not create or update Terminal One board tasks for this project."
+        prompt += " Use an ordinary session. Do not create or update task board entries for this project."
     if config.get("agent") == "codex" and "{name}" not in template:
         # Codex has no name flag and titles its session from the first words of the prompt: they carry the
         # name, so its tab reads "workflow ABC-1: …" as Claude's `-n` does.

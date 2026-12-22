@@ -76,7 +76,7 @@ is not a fallback.
 driving the phone). Read the first output line, `Running on …`, before trusting a result:
 ```bash
 ~/.maestro/bin/maestro --device "$SERIAL" test <flow>.yaml
-~/.maestro/bin/maestro --device "$SERIAL" test -e SET_ID=415 <flow>.yaml                   # ${SET_ID} in the flow
+~/.maestro/bin/maestro --device "$SERIAL" test -e NOTE_ID=1 <flow>.yaml                    # ${NOTE_ID} in the flow
 ~/.maestro/bin/maestro --device "$SERIAL" test --format junit --output result.xml <flow>.yaml
 ```
 
