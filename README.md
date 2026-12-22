@@ -330,6 +330,10 @@ worded as advice, its blockers marked "Before merging:", and still waits for you
 reply by itself, a possible security finding included, holding only a draft you edited after it asked you).
 With `attribution` on for the project, the review body ends with the host's `Generated with` line.
 
+To try the review driver, run `python3 ~/.ai/bin/android-workflow review run --target . --pr 123 --agent codex`
+from the app's checkout. The driver dispatches the checks and ends at a local draft or at a step that needs the
+session, such as fetching a missing ticket. Use `review run --target WT` to continue the prepared review worktree.
+
 After the post it keeps following the PR until it is merged or closed (`--no-watch` stops right
 after the post, or say stop at any time):
 

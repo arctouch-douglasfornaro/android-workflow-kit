@@ -5192,12 +5192,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     pr_parser.add_argument("--section", help='body: the heading whose section to replace, e.g. "## Analytics events"')
     pr_parser.add_argument("--file", type=Path, help="body: the markdown that becomes that section")
     review_parser = subparsers.add_parser("review", help="Android Review: review an open PR, post one review after the OK")
-    review_parser.add_argument("review_action", choices=("start", "next", "ci", "draft", "edit", "shown", "post", "answer", "device", "ticket", "wait", "replies", "reply", "status", "inbox", "launch", "finish", "measure", "stats", "second", "release", "follow"))
+    review_parser.add_argument("review_action", choices=("start", "run", "next", "ci", "draft", "edit", "shown", "post", "answer", "device", "ticket", "wait", "replies", "reply", "status", "inbox", "launch", "finish", "measure", "stats", "second", "release", "follow"))
     review_parser.add_argument("--target", required=True, type=Path,
-                               help="start / status / inbox / launch / finish: the app's main checkout; every other action: the review worktree")
-    review_parser.add_argument("--pr", help="start / status / launch / finish: PR number, URL or branch name")
-    review_parser.add_argument("--worktree", type=Path, help="start: where the review worktree goes")
-    review_parser.add_argument("--no-media", action="store_true", dest="no_media", help="start: do not download PR media")
+                               help="run --pr / start / status / inbox / launch / finish: the app's main checkout; otherwise: the review worktree")
+    review_parser.add_argument("--pr", help="start / run / status / launch / finish: PR number, URL or branch name")
+    review_parser.add_argument("--worktree", type=Path, help="start / run --pr: where the review worktree goes")
+    review_parser.add_argument("--no-media", action="store_true", dest="no_media", help="start / run --pr: do not download PR media")
     review_parser.add_argument("--no-device", action="store_true", dest="no_device")
     review_parser.add_argument("--stay", action="store_true",
                                help="wait: keep polling here even when the autopilot follows PRs (a question still waits)")
@@ -5206,7 +5206,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                                     "and answer only what needs the agent")
     review_parser.add_argument("--dry-run", action="store_true", dest="dry_run")
     review_parser.add_argument("--agent", choices=("claude", "codex"),
-                               help="launch: the agent the tab runs (default: review.inbox.agent, else the agent running this)")
+                               help="run: agent provider; launch: the agent the tab runs (default: review.inbox.agent)")
     review_parser.add_argument("--wait", action="store_true",
                                help="ci: poll until the checks finish; inbox: poll until a PR asks for our review")
     review_parser.add_argument("--once", action="store_true",

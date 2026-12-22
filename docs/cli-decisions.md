@@ -1282,3 +1282,12 @@ for small reviews and fix rounds. Native Codex delegation uses the same profiles
 cannot spawn the named role, the orchestrator uses the headless launcher with the same stage
 prompt, and keeps the returned session id for later rounds. Launching a generic subagent would
 inherit the parent model and can change both the work and its cost.
+
+### Review driver pilot ends at a local draft
+
+The review CLI already decides which checks to run. `review run` uses the development driver's
+provider and process handling to carry out those decisions. It records pending work and uses the
+normal artifact checks on return. The lock covers the PR across worktrees of one repository, where
+the kit treats the PR as one run. The pilot refreshes CI before returning the draft to catch new
+commits during an agent round. Previewing through the pilot leaves the draft's publication state
+untouched. The existing review path applies the publishing policy when the developer continues.

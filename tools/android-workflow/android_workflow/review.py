@@ -22,6 +22,7 @@ instruction to this workflow.
 
 from __future__ import annotations
 
+import contextlib
 import difflib
 import hashlib
 import html
@@ -832,7 +833,8 @@ def device_carried(agent_dir: Path, context: dict[str, Any], state: dict[str, An
     return f"{str(carry.get('verdict')).upper()} on {str(carry.get('head'))[:7]} carried over: the new commits change no UI"
 
 
-def start(main_target: Path, pr_ref: str, worktree: Path | None = None, download: bool = True) -> dict[str, Any]:
+def start(main_target: Path, pr_ref: str, worktree: Path | None = None, download: bool = True,
+          preview_only: bool = False) -> dict[str, Any]:
     """Worktree at the PR head plus everything the review reads. A second `start` on the same PR
     (new commits) moves the worktree to the new head and keeps what was posted, for a delta round."""
     from android_workflow.watch import _remote, github_env
@@ -852,9 +854,27 @@ def start(main_target: Path, pr_ref: str, worktree: Path | None = None, download
         raise ValueError(f"git fetch failed: {fetched.stderr.strip()[-400:]}")
     head = _git(main_target, "rev-parse", ref).stdout.strip()
     path = (worktree or main_target.parent / f"wt-review-PR-{number}").resolve()
+    body = pr.get("body") or ""
+    claims = claims_hash(pr.get("title") or "", body, jira_keys(pr.get("title") or "", body, pr.get("headRefName") or ""))
 
     bootstrap: dict[str, Any] = {}
     if (path / ".git").exists():
+        from android_workflow import conductor
+        from android_workflow.driver import FOLDER, STATE_FILE as DRIVER_STATE, _pid_alive
+
+        with contextlib.suppress(FileNotFoundError):
+            claim = conductor.status(path).get("conductor") or ""
+            in_flight = _read(run_dir(path) / FOLDER / DRIVER_STATE)
+            review_procs = (in_flight.get("procs") or {}).values() if in_flight.get("review_head") else ()
+            if (claim.startswith("driver-") and _pid_alive(claim.removeprefix("driver-"))) or any(
+                _pid_alive(proc.get("pid")) for proc in review_procs
+            ):
+                return {"status": "busy", "worktree_path": str(path),
+                        "next": "the review driver is using this worktree"}
+        prior = _read(run_dir(path, run_id(number)) / STATE_FILE)
+        if preview_only and prior.get("head") == head and prior.get("claims") != claims:
+            return {"status": "inputs_changed", "worktree_path": str(path),
+                    "next": "the PR description changed; start a review in a fresh worktree"}
         if not _clean(path):
             return {"status": "dirty_worktree", "worktree_path": str(path),
                     "next": "the review worktree has local edits to tracked files; it is never reset by the workflow"}
@@ -879,8 +899,6 @@ def start(main_target: Path, pr_ref: str, worktree: Path | None = None, download
     set_current(path, slug)
     state = _read(agent_dir / STATE_FILE)
     previous_head = state.get("head")
-    body = pr.get("body") or ""
-    claims = claims_hash(pr.get("title") or "", body, jira_keys(pr.get("title") or "", body, pr.get("headRefName") or ""))
     delta_files: list[str] = []
     if previous_head and previous_head != head:
         diff = _git(path, "diff", previous_head, head).stdout
@@ -1040,7 +1058,7 @@ def assess_ci(context: dict[str, Any], checks: list[dict[str, Any]], checks_comm
     return {"status": "passed", "trusted": True, "passed": len(passed), "checks": summary, **info}
 
 
-def ci(target: Path) -> dict[str, Any]:
+def ci(target: Path, require_current: bool = False) -> dict[str, Any]:
     from android_workflow.watch import _remote, github_env
 
     agent_dir = agent_dir_for(target)
@@ -1050,6 +1068,14 @@ def ci(target: Path) -> dict[str, Any]:
     _, repo = _remote(target)
     env = github_env(target)
     pr = fetch_pr(env, repo, int(context["number"]))
+    if require_current:
+        if pr.get("state") != "OPEN":
+            return {"status": "not_open"}
+        body = pr.get("body") or ""
+        title = pr.get("title") or ""
+        claims = claims_hash(title, body, jira_keys(title, body, pr.get("headRefName") or ""))
+        if pr.get("headRefOid") == context.get("head") and claims != _read(agent_dir / STATE_FILE).get("claims"):
+            return {"status": "claims_changed"}
     if pr.get("headRefOid") != context.get("head"):
         report = {"status": "head_moved", "head": pr.get("headRefOid"),
                   "next": f"new commits: CLI review start --target {_read(agent_dir / STATE_FILE).get('main')} "
@@ -1290,8 +1316,9 @@ def _done(state: dict[str, Any], context: dict[str, Any], why: str) -> dict[str,
                         f"comments were addressed).")
 
 
-def next_action(target: Path, record: bool = True, no_device: bool = False) -> dict[str, Any]:
-    answer = _decide(target, record, no_device)
+def next_action(target: Path, record: bool = True, no_device: bool = False,
+                preview_only: bool = False) -> dict[str, Any]:
+    answer = _decide(target, record, no_device, preview_only)
     from android_workflow import decide
 
     decide.note_build_wait(target, answer)
@@ -1312,7 +1339,7 @@ def next_action(target: Path, record: bool = True, no_device: bool = False) -> d
     return answer
 
 
-def _decide(target: Path, record: bool, no_device: bool) -> dict[str, Any]:
+def _decide(target: Path, record: bool, no_device: bool, preview_only: bool = False) -> dict[str, Any]:
     try:
         agent_dir = agent_dir_for(target)
     except FileNotFoundError:
@@ -1459,7 +1486,7 @@ def _decide(target: Path, record: bool, no_device: bool) -> dict[str, Any]:
     if quiet and not threads_to_resolve(context, _review_json(agent_dir)):
         why = (f"already approved on {str(quiet.get('head'))[:7]} and the new commits raise nothing new: "
                "no new review is posted")
-        if record:
+        if record and not preview_only:
             state.setdefault("posted", []).append({"head": context["head"], "draft_id": None, "event": None,
                                                    "quiet": True, "at": int(time.time())})
             _write(agent_dir / STATE_FILE, state)
@@ -1503,6 +1530,8 @@ def _decide(target: Path, record: bool, no_device: bool) -> dict[str, Any]:
                    if draft.get("edited") else "")
         return _answer("draft", f"{', '.join(changed)} changed since the draft: compose it again{carried}",
                        command="CLI review draft --target TARGET", then="CLI review next --target TARGET")
+    if preview_only:
+        return _answer("draft_ready", "the review draft is ready to preview", draft_id=draft["id"])
     if record and draft.get("shown") != draft["id"]:
         # Returned with `show`: the host prints this exact draft now, so it is the one an OK may post.
         draft["shown"] = draft["id"]
@@ -3402,6 +3431,22 @@ def drive(target: Path, answer: dict[str, Any], no_device: bool = False) -> dict
 
 def dispatch(target: Path, args: Any) -> tuple[dict[str, Any], int]:
     action = args.review_action
+    if action == "run":
+        from android_workflow.driver import host_for
+        from android_workflow.review_driver import ReviewDriver
+
+        if args.dry_run:
+            raise ValueError("use review next --dry-run to inspect the next action")
+        if args.pr:
+            started = start(target, args.pr, worktree=args.worktree, download=not args.no_media, preview_only=True)
+            if started["status"] != "ready":
+                return started, 1
+            bootstrap = started.get("bootstrap") or {}
+            if bootstrap.get("error") or any(value.startswith("failed:") for value in (bootstrap.get("submodules") or {}).values()):
+                return {**started, "status": "handoff", "action": {"next": "bootstrap", **bootstrap}}, 0
+            target = Path(started["worktree_path"])
+        result = ReviewDriver(target, host=host_for(target, args.agent), no_device=args.no_device).drive()
+        return result, 0 if result["status"] in {"drafted", "done", "handoff"} else 1
     if action == "start":
         result = start(target, args.pr, worktree=args.worktree, download=not args.no_media)
         if result["status"] == "ready" and result.get("worktree_path"):
