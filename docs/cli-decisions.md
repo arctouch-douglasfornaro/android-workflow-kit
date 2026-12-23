@@ -732,36 +732,17 @@ once, because blocking there would wait for something no one started. The poll d
 and records only the answer it returns, so `decisions.jsonl` gets one row per call, and the limit (570 s)
 stays under the 10-minute command limit of the hosts' shells.
 
-## The loop can run in a cheaper subagent, the conductor
+## One driver per run, held by a claim
 
-The orchestrator (the developer's Opus session) was about half of the workflow's spend, and nearly all of it
-is the loop: `next`, spawn or wait, log, `next`. `next` already decides each step from the run's files, so
-the loop needs a careful executor, not the strongest model. Three ways were weighed:
+A driver's recorded `next` carries `--conductor ID` and claims the run, and a recorded `next` from a session
+or a second driver is refused before anything is logged: two loops on one run would log a stage twice. A
+claim lapses after 3 hours without a call (longer than any agent round a driver waits on) or with
+`conductor --release`, so a dead driver never locks a run.
 
-- A subagent conductor in the developer's session (chosen). Claude Code lets a subagent spawn agents, see the
-  `aw-*` types, override a model (the strong tiers stay on Opus through each agent's definition) and get its
-  children's notices, so it can run the whole loop. It runs under the session's own permissions and hooks,
-  and the office still shows every agent because agents log through the CLI. It cannot ask the developer,
-  so every question, draft to show, refusal and the end come back to the session as a hand-back, and the
-  session resumes it with the answer word for word.
-- A headless `claude -p --model sonnet` process per run, as the evals do. It needs its own permission mode
-  outside the session (the evals bypass permissions, which a real repository must not), and each question
-  costs a relaunch. Kept in mind for a listener with no session.
-- Switching models mid-session: only the developer can do that (`/model`).
-
-The CLI enforces one driver per run: a conductor's `next` carries `--conductor ID` and claims the run, and
-a recorded `next` from the session or a second conductor is refused before anything is logged. A claim
-lapses after 3 hours without a call (longer than any agent round the conductor waits on) or with
-`conductor --release`, so a dead conductor never locks a run.
-
-The conductor does not spawn the workflow agents itself. Claude Code lists a subagent's own agents nested
-under it, so the developer saw a `general-purpose` line and had to open it to learn whether the Planner or
-the Device was at work. The conductor ends its turn with a `SPAWN` hand-back instead (agent, description,
-model, prompt, or the id to resume), the session starts those agents and forwards each one's end to it
-as `RETURNED`. Each spawn and each return costs the session one short turn; the loop itself stays on the
-cheaper model. The conductor itself spawns as `aw-conductor` (a Claude-only pointer to `conductor.md`, with
-no Agent tool), so its own line in the agent list names it too instead of `general-purpose`. It is opt-in (`orchestrator.model`, default
-`inherit`) until real runs show the cost drop without more questions or fix rounds.
+The name is from what used the claim first: `orchestrator.model` could move the session's loop into a
+cheaper-model subagent, the conductor, which handed every spawn and question back to the session. It was
+opt-in and stayed unused, and the driver in code (*A script drives the ticket*) pays nothing for the loop,
+so the mode was removed. A project config that still has `orchestrator.model` is read as if it did not.
 
 ## A session hands its own PR watch over only to a live tab, and otherwise keeps it
 
@@ -862,7 +843,7 @@ A ticket can spend most of its time waiting on the developer for things no code 
 - An account a capture needs (`account: free` in plan.md) had no credentials, found only when the Device
   logged in. The answer that spawns the Implementer now names those kinds (`accounts`) and notifies the
   developer once, so they fill the file while the code is written.
-- A conductor's hand-back was only text in a background tab. `conductor --handback` notifies and marks
+- A driver's hand-back was only text in a background tab. `conductor --handback` notifies and marks
   the run as waiting, as a CLI `ask_user` already did.
 - The autopilot asks next-work every `next_work_minutes` (15) while a slot is free, even when the last answer had
   nothing it could start: a ticket assigned since then is picked up within that time. It runs on
@@ -1040,8 +1021,8 @@ to fix, not a reason to switch engines.
 The orchestrator was the largest part of the workflow's spend, almost all of it cache reads: every turn of
 its session reread the whole context to carry out one answer of `next`. `next` already decides every step
 from the run's files, so carrying the answer out needs no model. `--returned` and `--wait` (one call per
-return, waits inside the CLI) cut turns but not the reread, and the conductor (a cheaper subagent) stayed
-opt-in and unused.
+return, waits inside the CLI) cut turns but not the reread, and a cheaper-model subagent running the loop
+stayed opt-in and unused (removed).
 
 `CLI run` (`driver.py`) is the loop in code. Each answer kind has a handler: commands and `also` run as
 processes, a `spawn` starts the agent headless and keeps its session id for the resume of a fix round, a
@@ -1085,7 +1066,7 @@ process runs the watch to the merge. Three choices shaped it:
   lists all notes as requirements, so the Reviewer checks them and Delivery puts them in the PR. No model
   routes the note: where the run is decides it.
 
-One driver per run reuses the conductor's claim (`next --conductor driver-<pid>`). A restarted driver reads
+One driver per run: it claims the run (`next --conductor driver-<pid>`). A restarted driver reads
 `RUN/driver/state.json`: an agent process still alive is waited on (the agents run in their own process
 group, so they outlive the driver), one whose stage `next` still waits for is logged, one that was cut off
 is resumed with its session id. `pr finish --keep-session` removes the worktree without stopping the

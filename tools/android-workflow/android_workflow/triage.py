@@ -893,11 +893,7 @@ def _done(agent_dir: Path, bug: dict[str, Any], state: dict[str, Any]) -> dict[s
 def dispatch(target: Path, args: Any) -> tuple[dict[str, Any], int]:
     action = args.triage_action
     if action == "start":
-        result = start(target, args.input or "", no_device=args.no_device)
-        from android_workflow.conductor import offer
-
-        conductor = offer(target, "android-bug-triage") if isinstance(result, dict) else None
-        return ({**result, "conductor": conductor} if conductor else result), 0
+        return start(target, args.input or "", no_device=args.no_device), 0
     if action == "next":
         from android_workflow.cli import returned_of
         from android_workflow.decide import answer_after

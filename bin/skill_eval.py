@@ -697,7 +697,7 @@ def answer_prompt(workdir: Path, answers: str) -> str:
 
 def asks(reply: str, workdir: Path) -> bool:
     """The agent stopped on a business question: it says NEEDS_INPUT, or the run has one open (a session
-    relaying a conductor's `ASK` words the question its own way), or the run's driver waits on an answer."""
+    words the question its own way), or the run's driver waits on an answer."""
     if "NEEDS_INPUT" in reply[:200] or driver_question(workdir):
         return True
     return any(question.get("answer") is None
