@@ -19,7 +19,8 @@ and `analytics` (an AC about sound or events adds them back whatever the Planner
 base build only for a visual change; the device `before` only with a passed base build and a
 device, else a late `before` that replays the `after` flows on the base APK; a Device PASS
 only on flows replayed for the current source (or `Maestro: unavailable — <why>`); a PASS with
-Anomalies, or `PARTIAL`, asks the developer; no device → an emulator is started for the run, and
+Anomalies, or `PARTIAL`, is decided by `autonomy.partial_device` (by code on the default level: ready when
+every AC is proved, else a draft; a critical change asks the developer); no device → an emulator is started for the run, and
 `finish --skip-device "<reason>"` only when there is no SDK or AVD to start one.
 The gate itself: formatter (fixing first when it can), then compile, unit tests, detekt and lint
 for the touched modules in one build, plus compile and unit tests for modules that use a changed
@@ -170,9 +171,8 @@ device APK build never build in the same checkout at once.
 - **Post mode** (`review.post_mode`, `review.inbox.post_mode` for inbox sessions): one setting with
   three values instead of more booleans. `default` is the rule above; `manual` asks for everything
   (the old `auto_post: false`, still read when `post_mode` is unset); `full` posts every draft and
-  every reply batch the agent proposed. Even `full` holds two things: a possible security finding
-  (whether to write it on the PR at all is the developer's call) and a draft or batch the developer
-  edited (they are in the loop, so their OK posts it). An inbox `post_mode` wins over the project's
+  every reply batch the agent proposed, a possible security finding included. It holds one thing: a draft
+  or batch the developer edited after being asked (they are in the loop, so their OK posts it). An inbox `post_mode` wins over the project's
   for the sessions it launched, so a developer can run unattended tabs fully automatic or fully
   manual without changing how their own reviews post.
 - **Post**: one review via `POST /repos/{o}/{r}/pulls/{n}/reviews` pinned to the reviewed commit;
@@ -224,7 +224,8 @@ no ledger (from before it existed) gets one round rebuilt from review.json and t
   OK stays in that PR's session. Drafts, forks, bots and authors outside `review.inbox.author_associations`
   are reported once, never launched (launching builds the PR's code locally). `review finish` / `pr
   finish` stop a session by the PID its launcher recorded only when that process is older than the PID
-  file (a reused PID is not ours); a session started by hand has no PID file and is never stopped.
+  file (a reused PID is not ours); a session started by hand has no PID file and is found by its working
+  folder (*A finished PR ends its session, launched or started by hand*).
 - **New round from the inbox** (`review_inbox.due`): a PR we already reviewed gets a new session (none
   alive) when GitHub shows something new since our latest review round: the head moved past the commit
   we reviewed, or our review was requested again after it. Read from GitHub on every poll, not from the
@@ -523,8 +524,8 @@ while the run is live, files the Implementers edit included; you never refresh i
 Speak in **role names**, never bare T-codes. One line per stage:
 `{Role}: {result} → {artifact}`. Example: `Reviewer: approved, 0 blocking → review.json`.
 Durable log: `RUN/stage-log.md`; time and tokens per stage: `RUN/stage-metrics.json` (used to
-debug runs and find improvements). Every `log` for an agent stage passes the token total that
-agent's result reports (`--tokens N`); never estimate. When the host's transcript names the agent
+debug runs and find improvements). A `log` for an agent stage passes `--tokens N` only when
+the host already reported that agent's total; never estimate, never wait for it. When the host's transcript names the agent
 (Claude Code, Codex) the CLI's own reading wins and a different `--tokens` is kept as
 `tokens_reported`; `processed_tokens` adds up every request of the round (cached input included). The orchestrator owns every `completed`: agents never run `CLI log`, so one writer logs each round
 (with `--file` for the paths the Implementer or Tech Lead returned). Every `wait` on an agent carries
@@ -536,8 +537,7 @@ block the gate. `log` answers with a `warnings` entry
 when an agent stage has none; if the host truly exposes no count, say so once in the final
 summary. When you paused to ask the user, add `--wait-seconds S` so waiting is not counted.
 While an agent works, the office reads its tokens so far from the host's own transcript (Claude
-Code, Codex), and a `completed` without `--tokens` takes them from there; you still pass `--tokens`
-whenever the agent's result reports them.
+Code, Codex), and a `completed` without `--tokens` takes them from there.
 
 ## android-workflow: Run cost
 
@@ -558,8 +558,9 @@ whenever the agent's result reports them.
   in `usage.DEFAULT_PRICES`; `cost.prices_per_mtok` in the developer's or the project's config overrides a
   model or a kind. A model with no price keeps its tokens and is listed in `unpriced`, never priced as
   another model.
-- **Codex** has no price per request (it bills by plan), so its agents count tokens only: the thread's
-  last `total_token_usage` minus the forked parent's.
+- **Codex** bills by plan, so its transcript carries no price: its agents' tokens are the thread's last
+  `total_token_usage` minus the forked parent's, and credits and dollars are estimates from the Codex rate
+  cards (*The dashboard reads the retro records and borrows names from the office*).
 
 ## android-workflow: Retro guard
 
@@ -814,7 +815,7 @@ the next tickets, start a run for each, and start the next ticket when one finis
 polling for hours would pay for every idle pass and grow its context until it died with the host. The loop
 needs no judgement, so it is plain Python (`autopilot.py`) started in its own session. Judgement stays
 where it already was: `next-work` picks the tickets (run headless only when a slot is free, its answer
-reused for 30 min), and each review, watch and ticket is the ordinary workflow in its own tab, with the
+reused for `next_work_minutes`, 15 by default), and each review, watch and ticket is the ordinary workflow in its own tab, with the
 same questions and posting rules as when the developer starts it.
 
 A ticket holds a slot only until its PR opens. Several PRs can wait for review while there is work to do,
@@ -943,7 +944,12 @@ the item was one of their `ask_user` calls; any other `--drop`/`--set`/`--keep-o
 `full` keeps posting. `full` also posts a draft with a possible security finding: it is the mode in which
 nothing waits for the developer, and the CLI still tells them to raise it in the team's security channel.
 
-## The autopilot follows open PRs itself; agent tabs only do agent work
+## The autopilot can follow open PRs itself (opt-in); by default each PR has its own session
+
+The default is `autopilot.follow: tabs`: the supervisor only picks up work and opens sessions, with each PR
+watched in its own session until it is merged or closed. A ticket tab that hands its PR over closes itself
+right after opening the PR, which reads as the session quitting before its goal. `supervisor` is an opt-in,
+and the rest of this section is about it.
 
 A watch tab spent a model turn over its whole session on every `review wait` or `pr wait` (every 5 to 9
 minutes, for hours), and a model that ended its turn ended the watch. The decisions those waits feed were
@@ -953,11 +959,7 @@ when an agent has work. A session hands the PR back with `release` once there is
 tab closes; a session the developer started stays open). The supervisor never follows a PR a session works
 on: a live tab, a ticket session, or run files changed after the supervisor's own last read (`MARK_FILE`),
 so its own writes never look like someone else's. At most 3 tabs open per pass, and the same PR gets a new
-tab at most every 10 minutes. `autopilot.follow: tabs` keeps the old behaviour.
-
-The default is `tabs`: the supervisor only picks up work and opens sessions, with each PR watched in its
-own session until it is merged or closed. A ticket tab that hands its PR over closes itself right after
-opening the PR, which reads as the session quitting before its goal. `supervisor` is an opt-in.
+tab at most every 10 minutes.
 
 `review next --drive` runs `draft`, an allowed `post` and the device hand-back on `done` in the same call:
 each was a turn whose only content was running the command the answer named.
@@ -1338,8 +1340,10 @@ an existing pull request. A failed push or PR request remains a delivery error. 
 the current branch and PR before deciding which operations remain.
 
 Once the PR opens, the existing watch loop triages comments and checks, runs fixes through the
-Implementer and gate, and pushes to the same PR. With manual merge, it announces approval and
-continues polling for new feedback or a merge. Existing stop conditions and the supervisor handoff
+Implementer and gate, and pushes to the same PR. With manual merge
+(`watch.auto_merge: false`), the driver announces that the PR is ready and continues polling for new
+feedback or a merge. A session that runs the watch without the driver says the PR is ready and stops: each
+poll there costs a turn over the whole session. Existing stop conditions and the supervisor handoff
 still apply.
 
 ### `delta` and `perf stability` in a PR review
