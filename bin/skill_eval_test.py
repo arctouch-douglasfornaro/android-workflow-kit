@@ -215,6 +215,13 @@ class SkillEvalTests(unittest.TestCase):
         self.assertEqual(picked("README.md")["run"], [])
         self.assertEqual(picked("skills/android-bug-triage/SKILL.md")["uncovered"], ["skills/android-bug-triage/SKILL.md"])
 
+    def test_every_skill_no_case_reads_is_reported_as_uncovered(self):
+        skills = ["skills/android-autopilot/SKILL.md", "skills/next-work/SKILL.md"]
+        with patch.object(skill_eval, "changed_files", return_value=[*skills, "README.md", "docs/cli-decisions.md"]):
+            result = skill_eval.affected()
+        self.assertEqual(result["run"], [])
+        self.assertEqual(result["uncovered"], skills)
+
     def test_a_case_whose_input_did_not_change_reuses_its_last_score(self):
         prepared = skill_eval.prepare("setup-app-id")
         skill_eval.record(prepared["id"], checks_only=True)

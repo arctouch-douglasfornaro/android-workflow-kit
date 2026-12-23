@@ -4,12 +4,11 @@
 
 These files are instructions the workflow agents follow; the unit tests do not see them:
 
-- `skills/android-workflow/SKILL.md`, `orchestrator.md`, `listener.md`, `review-rules.md`
-- `skills/android-workflow/agents/*.md` (the `aw-*` roles, `planner-review.md`, `planner-triage.md`)
-- `skills/android-review/SKILL.md`, `skills/android-bug-triage/SKILL.md`,
-  `skills/android-workflow-improve/SKILL.md`
-- `skills/device-driving/SKILL.md`, `skills/device-driving/adb-fallback.md`
-- `skills/android/*/SKILL.md` (the Android skills the CLI picks per ticket)
+- every `.md` under `skills/`: the workflow (`skills/android-workflow/*.md`), its roles
+  (`skills/android-workflow/agents/*.md`), the Android skills the CLI picks per ticket
+  (`skills/android/*/SKILL.md`) and every other skill (`android-review`, `android-bug-triage`,
+  `android-workflow-improve`, `device-driving`, `next-work`, `android-autopilot`, `investigate-first`,
+  `create-ticket`, `eval-playbook`)
 
 The Python CLI (`tools/android-workflow/`, `bin/*.py`) is code: its unit tests cover it.
 
@@ -56,10 +55,12 @@ shifts lines updates those cases in the same commit.
 A change a user or another agent would notice (a new command, config key, stage, evidence kind or eval
 case) updates `README.md` (what the workflow does) or `tools/android-workflow/README.md` (the CLI
 reference: `tests/test_readme.py` fails when a command or a `DEFAULT_CONFIG` key has no row) in the same
-commit; the reasoning behind a CLI decision goes in `docs/cli-decisions.md`.
+commit; the reasoning behind a CLI decision goes in `docs/cli-decisions.md`. When you change a decision, edit
+the old section there: a new section that leaves the old one standing gives readers two answers.
 
 ## Commits
 
-Commit straight to `main` (no branches in this kit). The subject is one full sentence saying what changed
+Commit straight to `main` (no branches in this kit). The one exception is a cloud agent: it may use a branch
+and a pull request. The subject is one full sentence saying what changed
 for a user of the kit; the body is short bullets, one per change, then the attribution line the host
 asks for. One commit per logical change.
