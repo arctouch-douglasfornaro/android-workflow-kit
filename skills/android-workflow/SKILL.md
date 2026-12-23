@@ -202,7 +202,7 @@ tracker itself. Its answer:
   - `question`: ask the developer its `question.question` once, word for word, with its `options` as the
     choices (AskUserQuestion when the host has it). Then run `CLI run --target T --answer "<their reply,
     verbatim>"` in the background the same way. Never answer for the developer.
-  - `ended`: say its `ended` and `why` in one line (`merged`, `closed`, `ready`, `done`, `needs_user`,
+  - `ended`: say its `ended` and `why` in one line (`merged`, `closed`, `done`, `needs_user`,
     `blocked`, `stopped`) with the office link; a `blocked` or `needs_user` says what the developer does.
   - `ended: crashed` (a bug in the driver; `why` names the error and its line): record it with `CLI retro note
     --target T --stage orchestrator --cause tool_gap --text "<why>"`, tell the developer in one line, and drive
@@ -223,7 +223,9 @@ tracker itself. Its answer:
 - The run belongs to this session: closing it (or quitting the agent) cancels the run, its agents and its
   device within seconds; `CLI run --target T` from a new session resumes it. A run started with `--detach`
   belongs to no session.
-- Once the driver ended (`ready`, `done`, `needs_user`, `blocked`, `stopped`) and the developer wants to change
+- A ready PR with `watch.auto_merge` off does not end the driver: it notifies the developer once and keeps
+  watching until the PR is merged or closed.
+- Once the driver ended (`done`, `needs_user`, `blocked`, `stopped`) and the developer wants to change
   the PR, work in the run's `target` (its worktree) from this session, or `CLI run --target T` again to let
   the workflow do it.
 - A host with no background notices: run it in the foreground with `--limit 570` (and `--await` once the run
@@ -436,7 +438,7 @@ tracker itself. Its answer:
       Never rebase or force-push. A merged or closed PR is never pushed to again (`deliver` refuses).
     - `merge`: with `auto_merge` (the default) → `CLI pr merge --target TARGET` (it reads the PR again
       and merges only if still ready, never past branch protection); `not_ready` → wait again. Without
-      `auto_merge` → tell the developer it is ready and stop.
+      `auto_merge` → tell the developer it is ready and stop (only the driver keeps watching then).
     - `wait` (`waiting_for`: running checks, reviewers who have not approved, a draft, branch rules):
       nothing to do; wait again. Say what it waits for once, not on every poll.
     Failing checks the CLI can classify never reach the agent: a runner or network failure (or a

@@ -34,14 +34,14 @@ Run, in `TARGET`:
 ```bash
 python3 ~/.ai/bin/android-workflow list --target TARGET      # workflow runs of this app
 python3 ~/.ai/bin/android-workflow work status --target TARGET   # `retry`: tickets the autopilot started that ended with no PR
-gh pr list --author @me --state open --json number,title,headRefName
+python3 ~/.ai/bin/android-workflow pr gh --target TARGET -- pr list --author @me --state open --json number,title,headRefName
 git log --since=<since> --author="$(git config user.email)" --format='%s' --all | head -50
 git for-each-ref --sort=-committerdate --count=10 --format='%(refname:short)' refs/heads
 ```
 
-`gh` answers `[]` without an error when its active account cannot see the repository. Check first
-with `gh api repos/{owner}/{repo} --jq .full_name`; on a 404, prefix the `gh` commands with
-`GH_TOKEN=$(gh auth token --user <login>)` for the logged-in account (`gh auth status`) that can.
+`pr gh` runs `gh` with the logged-in account that can see the repository and answers its output in `stdout`.
+A bare `gh` answers `[]` without an error when its active account cannot see it. Never put a token in the
+shell (`GH_TOKEN=$(gh auth token …)`): it can leak into logs.
 
 Collect the ticket keys they name (`ABC-123`) and the branch titles. A ticket with a run, an open
 PR or a branch is in progress: leave it out. Match by title too: a ticket moved between trackers

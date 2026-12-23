@@ -36,8 +36,8 @@ and the IME stay on the Device stage + `device-driving` (Maestro). A Preview is 
 
 Preference order:
 
-1. `android screen capture --output=<path>` if `command -v android` succeeds.
-2. Maestro screenshot step (`device-driving`).
+1. A Maestro flow's `takeScreenshot` step (`device-driving`).
+2. `CLI evidence capture` only for a state no flow captures, said under Anomalies in the report.
 3. `adb exec-out screencap -p` only under the device-driving fallback rule.
 
 Inspect hierarchy with `android layout` (JSON) when the CLI is present, instead of dumping the entire `uiautomator` XML.
