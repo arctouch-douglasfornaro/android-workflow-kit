@@ -118,7 +118,7 @@ the base branch has (`git grep -n <symbol> origin/<base>`), run `CLI base refres
 --reason "<symbol> merged after today's base"` and continue on its answer (`refused` lists the files
 your edits share with the base branch: report it under open risks).
 Commit, push, touch `.ai/workflow/` except the notes, reset or restore user files, run
-`connected*AndroidTest` (except the plan's Macrobenchmark task at performance level 2), or paste Gradle logs. Never write outside `TARGET`: the workflow toolkit
+`connected*AndroidTest`, or paste Gradle logs. Never write outside `TARGET`: the workflow toolkit
 (`~/.ai`, where the toolkit lives) and other worktrees are off limits. When the gate
 itself is wrong (a finding misclassified, a waiver missed), return `TOOLKIT_DEFECT: <what>` and stop.
 Never add a coverage-ignore annotation or exclusion (e.g. a Kover/Jacoco

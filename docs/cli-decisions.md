@@ -395,8 +395,9 @@ on the device.
   skill in `skills.json` is level 1, and no budget applies to it.
 - **Instructions by level.** The long performance rules left the Planner's and Implementer's base prompts
   for `skills/android-workflow/performance.md`, which `skills.json` → `perf.read` names only at level 1+,
-  so a ticket below it pays no tokens for them. Its Macrobenchmark and flag-override rules apply only
-  at an effective level 2. Nothing is added to the app (no dependency, no build file edit).
+  so a ticket below it pays no tokens for them. The Macrobenchmark rules of level 2 wait in
+  [`performance-level-2.md`](performance-level-2.md) until the CLI has the preflight: no run can reach
+  them today. Nothing is added to the app (no dependency, no build file edit).
 - **Runtime.** `atrace --async_start -a <application id> view gfx am` around each flow, `--async_stop -z`
   after; the text is parsed in Python (no trace_processor on the host). Compose's own sections
   (`Compose:recompose`, `Compose:applyChanges`, `Recomposer:recompose`…) are paired begin/end per thread.
