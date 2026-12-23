@@ -261,6 +261,145 @@ in `~/.config/android-workflow/config.json` (every app) or the project's `.ai/an
 {"cost": {"prices_per_mtok": {"claude-opus-5-5": {"input": 4, "cache_write_1h": 8, "cache_write_5m": 5, "cache_read": 0.2, "output": 20}}}}
 ```
 
+## Hosts and models
+
+Each agent has a tier (strong, standard, fast). On Claude Code that is opus, sonnet and haiku. Codex
+uses each role's `model` and `model_reasoning_effort` in `.codex/agents/aw-*.toml` when starting or
+resuming an agent. Planner and Reviewer use `gpt-6.2-sol` with high reasoning, Implementer
+uses `gpt-6.1-terra` with medium reasoning and Delivery uses `gpt-6-luna` with low reasoning.
+If a named Codex role is unavailable in a session, `CLI codex-agent` starts it with the same profile.
+Cursor and Gemini use the session model. With `review.second_engine: other`
+the panel's second Reviewer runs on the other provider (Codex `gpt-6.2-sol` under Claude Code, Opus
+under Codex), headless through `CLI review second`. Setup runs on the strong tier because
+it runs once per build configuration and every later run trusts what it records.
+
+## Two runs at once
+
+Two tickets at once work too: run each with `--worktree` in its own session. The CLI shares build
+slots (`execution.max_parallel_builds`, default 2) and gives each run its own emulator, up to
+`device.max_emulators`. A free build slot goes to the build closest to a PR first (the Device build, then a
+fix round's gate and the base build, then a ticket's first gate), and `next` and the office say when a run
+waits for a build slot. An AC that only shows on a tablet gets a tablet AVD (`update-spec --device-kind
+tablet`). Every new branch of the day starts from one pinned base commit, so the day's tickets share one
+base APK; the pin moves forward by itself when a ticket needs code merged after it (`CLI base`). By default (`device.dedicated: true`) runs only use emulators the workflow
+started, never the emulator you opened or your phone; `false` lets them. With 3 or more runs on one
+laptop, keep 2 build slots or fewer and close Android Studio. Details: [`docs/cli-decisions.md`](../../docs/cli-decisions.md).
+
+## The device check and the reviewers
+
+Code reviewer: an independent review of the diff (bugs, side effects, callers, duplication, project conventions), in parallel with the gate. A risky diff (persistence, DI, navigation, the build, flows and lifecycle, a large or cross-module change) gets two reviewers with different focuses that never see each other's work, and a lone reviewer that is unsure calls a second one; the CLI merges both into one review (`review.panel`: `auto`, `single`, `always`). `review.second_engine: other` runs the second one on the other provider (Codex under Claude Code), so the two reviews come from different models. Blocking findings go back once.
+
+Device check: installs the app, reaches the change with Maestro flows and captures the evidence, paired with the before. The Planner decides per criterion: a video for anything that happens over time (a tap and its result, navigation, typing, loading, an error and its retry), a screenshot only for the look of one state, the filtered logcat for an analytics event or a sound, and a system check read with adb for what the app leaves behind (a notification, an alarm, a WorkManager job, a database row); on doubt, a video. On an emulator the CLI records the clips itself (no length limit, and a flow that fails still leaves a video of the failure), with a clean status bar (12:00, full battery and signal, no notifications) and each tap drawn where it landed; the PR shows each clip as a player in its Before/After cell. Flows open a screen through its deep link from the feature map instead of tapping their way there, log in the test account each criterion needs, and run in one Maestro call (6 or more flows split across two emulators of the same AVD). A performance ticket repeats each flow and compares medians (frames, screen open, memory, cold start, Compose recompositions and stability) between the base and the change; a measured regression makes the check PARTIAL, never a block, and the PR gets the table. A check that left a criterion unverified, or saw something odd, is PARTIAL: the CLI decides by default (ready when something else proved every criterion, else a draft), and asks you when the change is critical or the project's `autonomy` says so.
+
+Performance is measured by level, which the CLI decides per ticket and keeps in `ticket-spec.json` with its reason: none for a ticket with no Compose change and no performance signal (it costs nothing), 0 for an ordinary Compose change (cheap checks only: recomposition counts and stability), 1 when the ticket names jank, scrolling, slowness or frames or the diff or plan has frame-sensitive code such as a lazy list, a pager, scrolling, an animation or image loading (the replay measures each flow base against change on the emulator, plus the Compose stability diff), 2 for a ticket that asks for frame, startup or benchmark numbers (capped at 1 until a preflight exists). The Planner can raise or lower it with a reason; past its time budget (`perf.budget_minutes`) the level drops by one and the PR says why. It never asks you and never blocks.
+
+| Needed for | What |
+| --- | --- |
+| An app behind a login | Test accounts by kind in `device.accounts` (e.g. `free`, `pro`), their values in a local file outside the repo and the app's `.ai/flows/_login.yaml`: `android-workflow accounts init --target .` adds an empty entry per kind for you to fill. The CLI logs each flow's account in; agents never see the credentials |
+| A state no account reaches | The Device climbs: other data, data it creates on the test account, another account kind, then a forced scenario: a small patch at the seam the code decides that state (`## Scenario seams` in the profile), built into the APK by `CLI device scenario` and reverted at once, never in the PR, and disclosed per AC. An AC nothing reached but this change's unit tests prove opens the PR ready, saying so |
+| A condition hard to set by hand | device-driving §7 says how per condition (background and return, process death, rotation, a runtime theme or font change, a window size, split screen, offline, event payload fields). The Device writes an AC off only with what it tried (`tried:`), which `log` checks; an AC proved by unit tests, renders or a follow-up never counts as "not verified" in the PR or the review |
+
+## JVM renders
+
+Static UI (layout, colors, texts, empty, error, dark or RTL states) can be proved by a JVM render in
+1 to 3 minutes instead of a device run: Robolectric draws the composable in the unit-test JVM. What
+happens within one screen (a tap expands a card, typing enables Save, a swipe reveals Delete) can be
+proved the same way with the `interaction` proof: the render runs taps, typing and swipes through the
+Compose test rule and captures a frame after each step. Navigation, permissions, rotation and the
+network stay on the device. Both stay off until Setup's `CLI render probe` passes in the module, and the
+CLI picks render, device or both per acceptance criterion. `CLI render prefer --mode device` turns it off.
+
+With the Android CLI installed, a state can also be an existing @Preview drawn by `android preview render`
+in layoutlib: a few seconds per run, one frame per multipreview variant, and the component tree's texts and
+test tags to check against the AC. Static states the Render analyst writes are drawn the same way, as a
+generated @Preview (a fraction of Robolectric's time); taps and typing, qualifiers and font weight
+stay on Robolectric, which draws a custom font's weight right where layoutlib may not. A @Preview that needs
+Hilt fails there. The same @Preview can be drawn on the base commit too, so the PR and the review show it
+before and after.
+
+## What the PR carries
+
+- A PR every time code was written: ready for review when every check passed, or a draft listing what
+  is still open. It follows the repo's PR template and carries no tool or AI attribution unless the
+  project sets `{"attribution": {"enabled": true}}` in `.ai/android-workflow.json` (the CLI then adds
+  the host's `Generated with` line, and a `Co-Authored-By` trailer on Claude Code).
+- Your team on it once it is ready for review: `{"pr": {"reviewers": ["login", "org/team"]}}` asks them
+  for a review and assigns you (`pr.assignees`, `pr.reviewers_count` to ask only N of them). A draft
+  gets nobody until it is ready, also when you mark it ready on GitHub while the PR is watched.
+- The PR template's checklist filled in: the Reviewer validates each item against the diff (a rule the
+  item links included) and `deliver` ticks only what it proved, plus a runtime item once the device check
+  or the performance measurement passed. Actions outside the repo stay for you, and a block the template
+  marks as optional (`only needed if …`, `<!-- If …, delete otherwise -->`) leaves the PR unless the
+  ticket asks for it.
+
+## The office page
+
+When a run waits for you (a question from the Planner, or any step that asks you), the Orchestrator
+raises its hand, the tab title counts the runs waiting ("(1) …"), the tab icon gets a red mark and the
+page rings once; the bell button mutes it in that browser. On a Mac the CLI also posts one notification
+per new question. `office.alerts.sound` / `office.alerts.notify` turn either off for a project.
+
+The office dresses for the date: the season where you are (the hemisphere comes from the browser's time
+zone) and, in their week, Christmas, Halloween, Easter and Valentine's Day (12 June in Brazil), with hats
+for the agents. The Decor picker in the top bar forces one of them or turns it off; the choice stays in
+the browser. The art is drawn by the page itself, so nothing is downloaded.
+
+## After a review is posted
+
+After the post it keeps following the PR until it is merged or closed (`--no-watch` stops right
+after the post, or say stop at any time):
+
+- New commits: a delta review of only those commits, checking whether our earlier comments were
+  addressed. The device and the media check run again only when the commits change UI or the
+  attachments changed. When we already approved and nothing new comes up, no second review is posted;
+  it only offers to resolve our addressed threads.
+- A reply in a thread we took part in, or an @mention: it drafts the answers and posts them after your OK.
+- One of our threads settled: it proposes resolving it in the draft you approve.
+- A comment you write on the PR by hand is recorded as `missed` in `review-decisions.jsonl`, what the
+  review did not catch.
+
+It never resolves another reviewer's thread, never requests changes or posts a partly checked review without your OK, and never
+merges. Closing the session stops the watch.
+
+When a PR is merged or closed (`review finish`, the end of `review wait`, `pr finish`), the CLI reads
+every inline comment a person wrote on it (no bots, replies, the PR's author or our own reviews) and
+checks whether one of our findings from an earlier round sat on the same file within 3 lines:
+`caught` (same head), `caught_other_head` (another head, or the Reviewer of `/android-workflow`, which
+reviews before any commit), or `missed`. A comment on a commit android-review never reviewed
+(`unreviewed_head`) or written before our first review (`before_review`) is counted apart and stays
+out of the recall. `android-workflow review stats [--repo owner/name] [--mode pr|workflow] [--since-days N]`
+prints, per repository and mode, the findings by severity, how many comments you dropped (dismiss
+rate), how often you changed the event, caught vs missed with the recall, and tokens per run.
+`review measure --pr N` measures a closed PR by hand, also from an archived run. The store
+(`~/.cache/android-workflow/review-precision/`) keeps the comment URL and the verdict only, never its
+text, author or file.
+
+## What a retro record holds
+
+Each run of the three workflows leaves one record on your machine when it ends (`finish`, `deliver`, the
+PR merged or closed, a review posted, a triage posted or done): `~/.cache/android-workflow/retro/runs/`.
+A record holds counts and fixed categories only: the fix rounds, the device verdicts, the questions the
+workflow asked you, the changes human reviewers asked for after our Reviewer approved, the CI failures
+that were ours, the stages' attempts (each with why it ran: first, resumed after your answer, continued, rework after a failed or refused round, fix round, or repeat), time and tokens, what each stage and the orchestrator cost (US$ and tokens, read from the hosts' transcripts), and the kit commit. It never holds the ticket, a
+path, class or name of the app, a person, a log, a capture or code; the app is a salted hash. Agents and
+you can add short notes (`CLI retro note`), which are scrubbed of secrets, personal data, links, ticket
+keys, paths, code names and the app's own names before they are kept, and refused if anything is left.
+Records stay 180 days; `AW_RETRO=0` or `"retro": {"enabled": false}` turns them off.
+
+Each workflow agent also says what got in its own way, while it works. Before it returns, it reads
+`CLI retro digest --stage <role>`: what its own host transcript shows about the round (tool errors,
+commands run again, files read three times or more, waits over 2 minutes, refused tools). When an
+instruction misled it, a tool was missing or the environment cost it turns, it keeps a gripe with
+`CLI retro gripe --stage <role> --cause <cause> --step "<what it was doing>" --text "<what got in the
+way>" --fix "<what would have helped>" --cost <turns>`, scrubbed like a note (at most 3 per stage, 15 per
+run; the same gripe again is counted). The record keeps the gripes and, per stage, only the digest's
+counts (the CLI also takes them when a round is logged `completed`). They show up in `retro report` as
+`gripe.<stage>.<cause>` (with the turns lost) and `friction.<stage>.<count>`, and the improve skill
+plans from them like any other signal.
+
+Only rework counts as a retry (`stage.<name>.retried`); a record captured before attempts had reasons
+shows a stage that ran more than once as `stage.<name>.repeated`, its cause unknown.
+
 ## Tests
 
 ```bash
