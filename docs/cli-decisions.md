@@ -15,6 +15,7 @@ tune the CLI. The code wins where the two differ.
 - [A driver bug ends the run as `crashed`, and the session takes it over](#a-driver-bug-ends-the-run-as-crashed-and-the-session-takes-it-over)
 - [The driver's contract with the CLI is tested from the CLI's side](#the-drivers-contract-with-the-cli-is-tested-from-the-clis-side)
 - [Codex launches use the role's profile](#codex-launches-use-the-roles-profile)
+- [Host commands for an agent in the Codex sandbox](#host-commands-for-an-agent-in-the-codex-sandbox)
 - [A driven run shows itself in the terminal, not through the session](#a-driven-run-shows-itself-in-the-terminal-not-through-the-session)
 - [The run's progress: a pane in Claude Code, a config for the chat](#the-runs-progress-a-pane-in-claude-code-a-config-for-the-chat)
 - [Run files](#android-workflow-run-files)
@@ -1415,3 +1416,25 @@ rule to the PR's own files. The review still gets no level: one would add measur
 
 A development round whose review is not logged yet takes the tree from `review.json`. A tree git no longer has
 is `unavailable`: `git diff` against it printed nothing, which read as "nothing changed".
+
+### Host commands for an agent in the Codex sandbox
+
+`codex exec` runs the agents with `workspace-write`: the worktree and the temp folder are writable, nothing
+else. Checked with `codex sandbox` on the fixture app, the build queue's lock, `~/.gradle`, `~/.maestro` and the
+repository's `.git/objects` were all refused, so `perf stability` failed, `delta` had no snapshot to compare and
+no Gradle task ran.
+
+`writable_roots` was the short fix and was not taken. The workflow's state folder holds
+`shared-build-cache.gradle`, an init script the host's own Gradle runs, and the base checkouts it builds;
+`~/.gradle` runs init scripts too. An agent that can write either can run code outside the sandbox. A writable
+`.git` adds hooks.
+
+The process that starts the agent runs a short list of CLI commands for it instead (`host_bridge.py`). The
+sandboxed command leaves a request in the worktree and prints what the host's run printed. The list has builds,
+device checks and reads of the run. `deliver`, `approve`, `finish`, `pr` and `review` are not on it: a command
+off the list runs in the sandbox as before. The host parses the request with the CLI's parser and refuses
+another target, a path outside the worktree and the temp folder, and the options that carry a developer's
+answer. Project code still runs outside the sandbox when Gradle builds it, as the gate already does.
+
+The agent can write the request folder, so the server opens files through the folder's descriptor and follows
+no link. A driver that dies leaves its agent without a server: the command then runs in the sandbox as before.

@@ -47,6 +47,7 @@ How the workflow runs (stages, agents, levels, stops) is described in one place 
 | `emulator … --wait-free [--for perf\|tablet] [--min-api N]` | Blocks until this run has a booted device of its own, of the kind it needs. [Details](#emulator---wait-free) |
 | `emulator --target APP --new-avd yes\|no` | The developer's answer to `next`'s offer to create an AVD for frame metrics; `no` (also for no answer) is kept so the run measures without frame numbers and never asks again |
 | `evidence capture\|ingest\|compare\|list\|frames --target APP` | Screenshots/videos in `media/{before,after}/` and `media/compare.md`. `capture --kind video --seconds N` records through the emulator console on an emulator (no device encoder, no 180 s limit). `frames --name N` writes one grid image of a clip's frames per phase (`media/frames/`), what an agent opens to judge a clip |
+| `gradle --target APP -- TASK… [--tests PATTERN]` | Local Gradle tasks of the change, in the machine's build queue, for an agent in the Codex sandbox, which cannot write `~/.gradle`. [Details](#gradle) |
 | `perf report --target APP` | Performance level 0+: `RUN/perf-report.md`, the table of base against change with each regression past its limit. [Details](#perf-report) |
 | `perf stability --target APP` | Performance level 0+: the Compose compiler reports of base and change compared, in `RUN/compose-stability.json`. [Details](#perf-stability) |
 | `finish --target APP [--skip-device "reason"] [--keep-device "reason"] [--draft "reason"]` | Final check: gate, review and device belong to the code that ships. `--draft` turns what is still unresolved into a draft PR's known issues; `--keep-device` keeps an earlier device PASS for a PR feedback round with nothing visible on the device |
@@ -508,6 +509,16 @@ emulator … --wait-free [--for perf|tablet] [--min-api N]
   renders on the GPU with that API first, else starts an AVD whose config.ini fits, else takes the closest free
   one and `fit.create_avd` says which AVD to create (system image, flags, commands): the CLI never creates it,
   `next` asks the developer (default no)
+
+### gradle
+
+```text
+gradle --target APP -- TASK… [--tests PATTERN]
+```
+
+- Local Gradle tasks of the change (`host_bridge.py`), in the machine's build queue and the checkout's build lock: tasks by name, a test filter and output flags only; a task that publishes, installs or needs a device, an init script, a project folder or a `-P` property is refused.
+- Answers `passed`/`failed`, the `log` and the last 80 lines.
+- For an agent in the Codex sandbox, which cannot write `~/.gradle`. There, this command and `delta`, `perf`, `render probe|run|verdict`, `emulator`, `evidence`, `base`, `retro digest|gripe` and the `device` commands run on the host, by the process that started the agent.
 
 ### perf report
 

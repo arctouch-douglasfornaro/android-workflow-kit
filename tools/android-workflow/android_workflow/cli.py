@@ -5338,6 +5338,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "android-cli", help="what the official Android CLI on this machine offers (version, commands), cached")
     android_cli_parser.add_argument("--refresh", action="store_true", help="probe again even if the cache matches")
     android_cli_parser.set_defaults(target=None)
+    gradle_parser = subparsers.add_parser(
+        "gradle", help="local Gradle tasks of the change: gradle --target APP -- :module:task [--tests 'Pattern']")
+    gradle_parser.add_argument("--target", required=True, type=Path)
     perf_parser = subparsers.add_parser("perf", help="performance ticket checks: Compose stability of the change vs its base")
     perf_parser.add_argument("action", choices=("stability", "report"))
     perf_parser.add_argument("--target", required=True, type=Path)
@@ -5345,6 +5348,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     passthrough: list[str] = []
     if argv[:2] == ["pr", "gh"] and "--" in argv:
         # `pr gh --target T -- <gh arguments>`: everything after `--` goes to gh untouched.
+        cut = argv.index("--")
+        argv, passthrough = argv[:cut], argv[cut + 1:]
+    if argv[:1] == ["gradle"] and "--" in argv:  # `gradle --target T -- <tasks>`: Gradle's own words
         cut = argv.index("--")
         argv, passthrough = argv[:cut], argv[cut + 1:]
     argv = _join_quotes(argv)
@@ -5844,6 +5850,10 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
 
         result = dispatch_render(target, args)
         return result, 0 if result.get("status") not in {"invalid", "refused"} else 1
+    if args.command == "gradle":
+        from android_workflow.host_bridge import gradle
+
+        return gradle(target, args.gh_args)
     if args.command == "perf":
         from android_workflow import perf
 
@@ -5982,8 +5992,16 @@ def main(argv: list[str] | None = None) -> int:
         from android_workflow import live_feed
 
         return live_feed.watch(args.id, args.target.resolve() if args.target else None, once=args.once)
-    from android_workflow import toolenv
+    from android_workflow import host_bridge, toolenv
 
+    try:
+        host_bridge.check(args)
+        served = host_bridge.forward(args, sys.argv[1:] if argv is None else argv)
+    except (OSError, ValueError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
+    if served is not None:  # a sandboxed agent's command: the host ran it and its output is printed
+        return served
     toolenv.prepare(args.target.resolve() if getattr(args, "target", None) else None)
     try:
         result, code = _dispatch(args)
