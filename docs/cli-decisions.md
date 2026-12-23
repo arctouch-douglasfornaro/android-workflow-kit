@@ -921,7 +921,10 @@ like a note. `retro digest` gives the agent a mirror of its own round from the h
 gripe rests on what happened (four failed runs of one command, a file read five times) and not on
 memory. Only the counts reach the record: commands, paths and errors stay in the agent's context. The
 CLI digests again at a round's `completed`, keyed by the round's start, so an agent that skips the step
-still leaves its counts and one that runs it is not counted twice. Thresholds (`friction.THRESHOLDS`)
+still leaves its counts and one that runs it is not counted twice. The rules for a gripe (when, the
+command, what is not one) are in the digest's answer (`friction.gripe_rules`) and not in the nine agent
+files, which each paid for a copy on every turn; it returns them with no transcript too, so no host
+loses them. Thresholds (`friction.THRESHOLDS`)
 keep a single slip out of the report.
 
 ## The review watch is the run's loop, and the agent's own draft edits do not hold the post

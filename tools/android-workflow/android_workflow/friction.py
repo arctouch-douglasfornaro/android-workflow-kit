@@ -9,7 +9,8 @@ Two parts, both kept in the run folder and carried into the retro record (`retro
   the same gripe twice is counted, not stored twice.
 - `digest`: what the agent's own host transcript shows about the round it is in (tool errors,
   commands run again, files read again and again, long waits, refused tools). The agent reads it
-  before it returns and decides whether one of them deserves a gripe. Only the counts are kept (by
+  before it returns and decides whether one of them deserves a gripe, by the `gripe_rules` the answer
+  carries (the agents' own files only point here). Only the counts are kept (by
   round); the details (commands, paths, errors) are shown to the agent and never stored.
 
 Nothing here leaves the machine.
@@ -36,6 +37,8 @@ DETAIL_ITEMS = 5
 # Agent stage names (retro.NOTE_STAGES) → the stage id the host transcript is matched by (usage.ROLE_STAGES).
 STAGE_IDS = {"setup": "T0", "planner": "T3", "tech_lead": "T4L", "implementer": "T4", "reviewer": "T6",
              "device": "T7", "delivery": "T8", "pr_watcher": "T10"}
+# The Media analyst has no stage of its own in the transcripts: its digest answers the gripe rules alone.
+RULES_ONLY = ("media",)
 # What a digest count must reach before it is a retro signal (`friction.<stage>.<count>`).
 THRESHOLDS = {"tool_errors": 3, "repeated_commands": 3, "reread_files": 3, "long_waits": 2, "denied": 1}
 COUNT_KEYS = ("tool_calls", "tool_errors", "repeated_commands", "reread_files", "long_waits", "denied", "minutes")
@@ -156,6 +159,27 @@ def gripe(target: Path, stage: str, cause: str, text: str, step: str = "", fix: 
 
 
 # ---------------------------------------------------------------- digest
+
+def gripe_rules(target: Path, stage: str) -> dict[str, str]:
+    """When an agent keeps a gripe and how: the one copy of the rules, which every `aw-*.md` points to."""
+    from android_workflow import retro
+
+    return {
+        "keep_one_when": "an instruction misled you or was missing; a workflow file you were handed was wrong (a stale "
+                         "feature-map row, a profile or recipe that no longer matches the code); a tool or command you "
+                         "needed did not exist; the environment cost you turns; or you waited for nothing. One gripe "
+                         f"per cause, right when it happens or before you return, at most {MAX_PER_STAGE}; none is a fine answer",
+        "command": f"CLI retro gripe --target {target} --stage {stage} --cause <{'|'.join(retro.NOTE_CAUSES)}> "
+                   "--step \"<what you were doing>\" --text \"<what got in the way>\" --fix \"<the instruction, tool or "
+                   "check that would have helped>\" --cost <turns lost>",
+        "write_about": "the workflow (a kit file, a CLI command, a step), never the app: no names, paths, links or "
+                       "code. `refused`: say it more generically once",
+        "not_a_gripe": "your own slip you fixed at once; a defect of the app or the change (that goes in your report); "
+                       "a step that worked as written",
+        "report": "a gripe never replaces your report: what the report or plan must say still goes there. The return "
+                  "names the gripes in one line (`Gripes: 2 kept` / `Gripes: none`)",
+    }
+
 
 def _epoch(value: Any) -> float | None:
     from android_workflow.usage import _epoch as parse
@@ -305,14 +329,26 @@ def analyze(calls: list[dict[str, Any]]) -> tuple[dict[str, int], dict[str, list
 
 def digest(target: Path, stage: str, slice_id: str | None = None, since: float | None = None,
            keep: bool = True) -> dict[str, Any]:
-    """What this stage's agent did in its current round, read from its own host transcript."""
+    """What this stage's agent did in its current round, read from its own host transcript, and the gripe rules
+    (`gripe_rules`), which come back also when no transcript is found."""
+    from android_workflow import retro
+
+    stage_word = retro._word(stage, retro.NOTE_STAGES) or ""
+    if stage_word in RULES_ONLY:
+        result: dict[str, Any] = {"status": "unavailable", "why": "this stage's transcript is not read"}
+    elif stage_word in STAGE_IDS:
+        result = _round_digest(target, stage_word, slice_id, since, keep)
+    else:
+        raise ValueError(f"digest needs --stage one of {', '.join(sorted((*STAGE_IDS, *RULES_ONLY)))}")
+    return {**result, "gripe_rules": gripe_rules(target, stage_word)}
+
+
+def _round_digest(target: Path, stage_word: str, slice_id: str | None, since: float | None,
+                  keep: bool) -> dict[str, Any]:
     from android_workflow import retro
     from android_workflow.usage import _matches, transcripts
 
-    stage_word = retro._word(stage, retro.NOTE_STAGES)
-    stage_id = STAGE_IDS.get(stage_word or "")
-    if not stage_id:
-        raise ValueError(f"digest needs --stage one of {', '.join(sorted(STAGE_IDS))}")
+    stage_id = STAGE_IDS[stage_word]
     if os.environ.get("ANDROID_WORKFLOW_NO_USAGE"):
         return {"status": "unavailable", "why": "transcript reading is off (ANDROID_WORKFLOW_NO_USAGE)"}
     target = Path(target)
@@ -341,7 +377,7 @@ def digest(target: Path, stage: str, slice_id: str | None = None, since: float |
     result: dict[str, Any] = {"status": "ok", "stage": stage_word, "counts": counts, "details": details}
     result["next"] = (
         f"{', '.join(over)} reached the retro threshold: if an instruction, a missing tool or the environment caused "
-        "it (not your own slip), keep one gripe per cause with `retro gripe`; the details above are not stored"
+        "it (not your own slip), keep one gripe per cause (`gripe_rules`); the details above are not stored"
         if over else "nothing over the thresholds: a gripe only if something else got in your way")
     return result
 
