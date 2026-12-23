@@ -380,6 +380,9 @@ class CodexHost(Host):
         pointer = (f"Read `{AGENTS_DIR / (agent + '.md')}` and act exactly as that role: it is the "
                    "agent the workflow spawned.\n\n")
         flags = [*CODEX_SANDBOX, "--model", model, "-c", f"model_reasoning_effort={json.dumps(effort)}"]
+        from android_workflow.host_bridge import NOTE
+
+        prompt = f"{prompt}\n{NOTE}"
         if session:
             return ["codex", "exec", "resume", "--json", *flags, "--", session, prompt]
         return ["codex", "exec", "--json", "-C", str(self.target), *flags, "--", pointer + prompt]
@@ -1704,9 +1707,24 @@ def note_prompt(text: str, agent: str) -> str:
 
 
 def _popen(argv: list[str], out: Path, err: Path, cwd: Path, env: dict[str, str]) -> Any:
-    with out.open("w", encoding="utf-8") as stdout, err.open("w", encoding="utf-8") as stderr:
-        return subprocess.Popen(argv, cwd=str(cwd), stdout=stdout, stderr=stderr, stdin=subprocess.DEVNULL, env=env,
-                                start_new_session=True)
+    from android_workflow import host_bridge
+
+    bridge = None
+    if host_bridge.sandboxed(argv):  # its builds and device checks run here, outside the sandbox
+        with contextlib.suppress(OSError):
+            bridge = host_bridge.Bridge(cwd)
+            env = {**env, host_bridge.ENV: str(bridge.folder)}
+    try:
+        with out.open("w", encoding="utf-8") as stdout, err.open("w", encoding="utf-8") as stderr:
+            process = subprocess.Popen(argv, cwd=str(cwd), stdout=stdout, stderr=stderr, stdin=subprocess.DEVNULL,
+                                       env=env, start_new_session=True)
+    except OSError:
+        if bridge is not None:
+            bridge.close()
+        raise
+    if bridge is not None:
+        bridge.serve(process)
+    return process
 
 
 def run_codex_agent(target: Path, role: str, prompt: str, resume: str | None) -> tuple[dict[str, Any], int]:
