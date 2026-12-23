@@ -4,6 +4,90 @@ The orchestrators (`skills/android-workflow`, `skills/android-review`) act on wh
 `CLI review next` return and never re-derive these rules. This page is for people who maintain or
 tune the CLI. The code wins where the two differ.
 
+## Topics
+
+**The loop and the driver**
+
+- [android-workflow (`android_workflow/decide.py`)](#android-workflow-android_workflowdecidepy)
+- [The orchestrator logs a returned agent and asks for the next step in one call](#the-orchestrator-logs-a-returned-agent-and-asks-for-the-next-step-in-one-call)
+- [One driver per run, held by a claim](#one-driver-per-run-held-by-a-claim)
+- [A script drives the ticket, not an orchestrator session](#a-script-drives-the-ticket-not-an-orchestrator-session)
+- [A driver bug ends the run as `crashed`, and the session takes it over](#a-driver-bug-ends-the-run-as-crashed-and-the-session-takes-it-over)
+- [The driver's contract with the CLI is tested from the CLI's side](#the-drivers-contract-with-the-cli-is-tested-from-the-clis-side)
+- [Codex launches use the role's profile](#codex-launches-use-the-roles-profile)
+- [A driven run shows itself in the terminal, not through the session](#a-driven-run-shows-itself-in-the-terminal-not-through-the-session)
+- [The run's progress: a pane in Claude Code, a config for the chat](#the-runs-progress-a-pane-in-claude-code-a-config-for-the-chat)
+- [Run files](#android-workflow-run-files)
+- [Stage log and tokens](#android-workflow-stage-log-and-tokens)
+- [A route without the Device is checked against the diff](#a-route-without-the-device-is-checked-against-the-diff)
+- [Delivering from artifacts and continuing to watch](#delivering-from-artifacts-and-continuing-to-watch)
+
+**Setup, skills and the base commit**
+
+- [Setup suggests the kit options a project has not configured](#setup-suggests-the-kit-options-a-project-has-not-configured)
+- [Setup keeps an accepted profile current by code](#setup-keeps-an-accepted-profile-current-by-code)
+- [Android skills](#android-workflow-android-skills)
+- [New untracked files under `src/` are the change](#new-untracked-files-under-src-are-the-change)
+
+**Gate, builds and concurrency**
+
+- [Concurrency and devices](#android-workflow-concurrency-and-devices)
+- [Build faults that are not the change rerun on their own, and what the developer must do is said early](#build-faults-that-are-not-the-change-rerun-on-their-own-and-what-the-developer-must-do-is-said-early)
+- [A gate fix round that changes nothing reruns the gate once before the draft](#a-gate-fix-round-that-changes-nothing-reruns-the-gate-once-before-the-draft)
+- [A check that fails two rounds in a row makes the next fix test its premise](#a-check-that-fails-two-rounds-in-a-row-makes-the-next-fix-test-its-premise)
+- [The agents' Bash calls that never end are refused before they run](#the-agents-bash-calls-that-never-end-are-refused-before-they-run)
+- [A review starts both APK builds with the Planner whenever the PR changes app code](#a-review-starts-both-apk-builds-with-the-planner-whenever-the-pr-changes-app-code)
+
+**Device, renders and performance**
+
+- [JVM renders](#android-workflow-jvm-renders)
+- [Video evidence](#android-workflow-video-evidence)
+- [Performance tickets](#android-workflow-performance-tickets)
+- [A replay reruns a failed flow only when the failure may not be the flow's](#a-replay-reruns-a-failed-flow-only-when-the-failure-may-not-be-the-flows)
+- [Forced scenarios: patched for one build call, reverted in that call](#forced-scenarios-patched-for-one-build-call-reverted-in-that-call)
+- [A device AC is written off only with what was tried](#a-device-ac-is-written-off-only-with-what-was-tried)
+- [The Device stage reads what the app leaves in the system](#the-device-stage-reads-what-the-app-leaves-in-the-system)
+- [`device again` instead of a spawn in an option](#device-again-instead-of-a-spawn-in-an-option)
+- [The Android CLI is probed once per binary](#the-android-cli-is-probed-once-per-binary)
+- [A render state can be an existing @Preview](#a-render-state-can-be-an-existing-preview)
+- [Static render states draw in layoutlib, Robolectric keeps what it alone does right](#static-render-states-draw-in-layoutlib-robolectric-keeps-what-it-alone-does-right)
+
+**The PR and its watch**
+
+- [A ready PR gets the project's team as reviewers and assignees](#a-ready-pr-gets-the-projects-team-as-reviewers-and-assignees)
+- [The workflow never undoes what the developer changed in the PR description](#the-workflow-never-undoes-what-the-developer-changed-in-the-pr-description)
+- [The PR checklist is ticked from the Reviewer's proof, never the author's](#the-pr-checklist-is-ticked-from-the-reviewers-proof-never-the-authors)
+- [A session hands its own PR watch over only to a live tab, and otherwise keeps it](#a-session-hands-its-own-pr-watch-over-only-to-a-live-tab-and-otherwise-keeps-it)
+- [A finished PR ends its session, launched or started by hand](#a-finished-pr-ends-its-session-launched-or-started-by-hand)
+- [AI comments posted from a person's account](#ai-comments-posted-from-a-persons-account)
+- [PR listeners can run without a task board](#pr-listeners-can-run-without-a-task-board)
+
+**Android review**
+
+- [android-review (`android_workflow/review.py`)](#android-review-android_workflowreviewpy)
+- [Review-rule candidates are collected from a cursor and grouped over everything kept](#review-rule-candidates-are-collected-from-a-cursor-and-grouped-over-everything-kept)
+- [The review watch is the run's loop, and the agent's own draft edits do not hold the post](#the-review-watch-is-the-runs-loop-and-the-agents-own-draft-edits-do-not-hold-the-post)
+- [A follower process keeps a reviewed PR followed after its session stops](#a-follower-process-keeps-a-reviewed-pr-followed-after-its-session-stops)
+- [Review driver pilot ends at a local draft](#review-driver-pilot-ends-at-a-local-draft)
+- [`delta` and `perf stability` in a PR review](#delta-and-perf-stability-in-a-pr-review)
+
+**Autopilot**
+
+- [The autopilot is a Python supervisor, not an agent session in a loop](#the-autopilot-is-a-python-supervisor-not-an-agent-session-in-a-loop)
+- [A ticket whose session ended with no PR starts again by itself](#a-ticket-whose-session-ended-with-no-pr-starts-again-by-itself)
+- [The autopilot can follow open PRs itself (opt-in); by default each PR has its own session](#the-autopilot-can-follow-open-prs-itself-opt-in-by-default-each-pr-has-its-own-session)
+
+**Retro, cost and dashboard**
+
+- [Run cost](#android-workflow-run-cost)
+- [Retro guard](#android-workflow-retro-guard)
+- [Attempt reasons and deterministic device checks](#android-workflow-attempt-reasons-and-deterministic-device-checks)
+- [The retro records when the Mac slept during a run](#the-retro-records-when-the-mac-slept-during-a-run)
+- [Agents keep their own gripes, and the CLI counts what their transcript shows](#agents-keep-their-own-gripes-and-the-cli-counts-what-their-transcript-shows)
+- [The dashboard reads the retro records and borrows names from the office](#the-dashboard-reads-the-retro-records-and-borrows-names-from-the-office)
+- [A run's cost is its own sessions, and a question is recorded once](#a-runs-cost-is-its-own-sessions-and-a-question-is-recorded-once)
+- [Dashboard usage by stage and attempt](#dashboard-usage-by-stage-and-attempt)
+
 ## android-workflow (`android_workflow/decide.py`)
 
 level `full` for high risk or complexity, lifecycle/room_migration/workmanager surfaces or a
@@ -1321,7 +1405,7 @@ feedback or a merge. A session that runs the watch without the driver says the P
 poll there costs a turn over the whole session. Existing stop conditions and the supervisor handoff
 still apply.
 
-### `delta` and `perf stability` in a PR review
+## `delta` and `perf stability` in a PR review
 
 Both commands read what a development run records: the reviewed tree logged with the Reviewer stage and the
 performance level in `ticket-spec.json`. A PR review has neither. `delta` answered `no_previous_review` in a
