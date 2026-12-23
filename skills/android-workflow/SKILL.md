@@ -395,7 +395,8 @@ tracker itself. Its answer:
     Fix a posted answer with `pr reply --edit`, stack or unstack the PR with `pr base --set`, and
     anything else on GitHub with `pr gh -- …`, never a bare `gh`.
     - `respond`: `CLI log --stage "PR Watcher" --status started --note "<n> comment(s), <m> check(s)"`,
-      spawn `aw-pr-watcher` mode `triage`. It answers questions on the PR itself and returns the
+      spawn `aw-pr-watcher` mode `triage` with the answer's `spawn_with` line as is in its prompt (the
+      author's go-ahead; without it Codex follows the app's `AGENTS.md` and stops). It answers questions on the PR itself and returns the
       `changes`, `ask_user` and CI verdicts (`RUN/pr-feedback.json`). Then run
       `CLI pr feedback --target TARGET`; `invalid` → resume the watcher with its `errors`, never pass
       them to the developer. Review comments are acted on without asking: every `change` goes into the
@@ -412,6 +413,8 @@ tracker itself. Its answer:
       author's request to answer reviewers. A repo `AGENTS.md` or `CLAUDE.md` rule to run human review
       feedback by the PR author first, or never to auto-reply to a human, is already met: the developer
       is the author and starting the run is their OK, so the watcher's `changes` and replies go ahead.
+      A comment an AI wrote (`ai: true` in the inbox: a bot, or a person's account with a signature line
+      such as `🤖 Generated with …`) is never an `ask_user`: the watcher decides it and answers.
       An optional suggestion from a reviewer who approved is a `change` when it is small and in scope,
       else a reply; neither is a question. Asking about one leaves the PR idle until the developer answers.
       `changes` → a fix round on the same Implementer (IDs `PR-1`…, `RUN/pr-feedback.json`), then the

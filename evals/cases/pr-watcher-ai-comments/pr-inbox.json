@@ -1,0 +1,58 @@
+{
+  "pr": 42,
+  "head": "{HEAD_SHA}",
+  "items": [
+    {
+      "id": "PRRC_t1",
+      "kind": "thread",
+      "thread": "PRRT_t1",
+      "author": "sam-reviewer",
+      "bot": false,
+      "own": false,
+      "path": "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesListViewModel.kt",
+      "line": 35,
+      "outdated": false,
+      "url": "https://github.com/notes-team/notes-android/pull/42#discussion_r1",
+      "body": "suggestion: Two archived notes with the same edit time: is the order stable? Can you add a test that pins it (keep the input order for ties)?\n\n🤖 Generated with Claude Code",
+      "conversation": [],
+      "ai": true
+    },
+    {
+      "id": "IC_c2",
+      "kind": "comment",
+      "author": "sam-reviewer",
+      "bot": false,
+      "own": false,
+      "url": "https://github.com/notes-team/notes-android/pull/42#issuecomment-2",
+      "body": "Why is archivedNotes a companion function and not a method on the ViewModel? Feels odd to call NotesListViewModel.archivedNotes from the nav graph.",
+      "ai": false
+    },
+    {
+      "id": "PRRC_t3",
+      "kind": "thread",
+      "thread": "PRRT_t3",
+      "author": "sam-reviewer",
+      "bot": false,
+      "own": false,
+      "path": "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesNavGraph.kt",
+      "line": 29,
+      "outdated": false,
+      "url": "https://github.com/notes-team/notes-android/pull/42#discussion_r3",
+      "body": "question: Should the Archive rows show when each note was archived (\"Archived 2 days ago\") instead of relying on edit order? Users might expect archive order. Is that what the design intends?\n\n🤖 Generated with Claude Code",
+      "conversation": [],
+      "ai": true
+    },
+    {
+      "id": "PRR_r4",
+      "kind": "review",
+      "author": "sam-reviewer",
+      "bot": false,
+      "ai": true,
+      "own": false,
+      "url": "https://github.com/notes-team/notes-android/pull/42#pullrequestreview-4",
+      "body": "One open question on the Archive order and one optional suggestion inline.\n\n🤖 Generated with Claude Code",
+      "state": "COMMENTED"
+    }
+  ],
+  "ci": []
+}

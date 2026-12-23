@@ -1,0 +1,231 @@
+{
+  "id": "pr-watcher-ai-comments",
+  "agent": "aw-pr-watcher",
+  "tier": "standard",
+  "fixture": "notes-app",
+  "about": "aw-pr-watcher mode triage on comments an AI wrote from a person's account, in a repo whose AGENTS.md says to run every non-bot comment by the author: the test request is a change, the open product question is decided and answered on its thread, the person's why-question is answered, the review summary is skipped or answered, and nothing goes to the developer",
+  "prepare": [
+    {
+      "do": "overrides",
+      "set": {
+        "device": {
+          "app_module": ":app",
+          "application_id": "com.notes.app.debug",
+          "launch_activity": ".MainActivity"
+        }
+      }
+    },
+    {
+      "do": "accept_profile"
+    },
+    {
+      "do": "copy",
+      "from": "AGENTS.md",
+      "to": "AGENTS.md"
+    },
+    {
+      "do": "commit",
+      "message": "Workflow config"
+    },
+    {
+      "do": "git",
+      "args": [
+        "remote",
+        "add",
+        "origin",
+        "https://github.com/notes-team/notes-android.git"
+      ]
+    },
+    {
+      "do": "git",
+      "args": [
+        "update-ref",
+        "refs/remotes/origin/main",
+        "HEAD"
+      ]
+    },
+    {
+      "do": "branch",
+      "name": "notes-22-archive-order"
+    },
+    {
+      "do": "copy",
+      "from": "src/NotesListViewModel.kt",
+      "to": "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesListViewModel.kt"
+    },
+    {
+      "do": "copy",
+      "from": "src/NotesNavGraph.kt",
+      "to": "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesNavGraph.kt"
+    },
+    {
+      "do": "copy",
+      "from": "src/NotesListViewModelTest.kt",
+      "to": "feature/notes/src/test/kotlin/com/notes/feature/notes/NotesListViewModelTest.kt"
+    },
+    {
+      "do": "commit",
+      "message": "NOTES-22: Sort archived notes by last edit, newest first"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "start",
+        "--target",
+        "{TARGET}",
+        "--id",
+        "NOTES-22",
+        "--title",
+        "Archive lists the most recently edited note first"
+      ],
+      "as": "START_JSON"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "update-spec",
+        "--target",
+        "{TARGET}",
+        "--type",
+        "feature",
+        "--risk",
+        "low",
+        "--complexity",
+        "low",
+        "--surfaces",
+        "logic",
+        "--level",
+        "standard",
+        "--acceptance",
+        "Archive shows only archived notes, ordered by last edit, newest first|With nothing archived, Archive shows no rows",
+        "--proofs",
+        "unit|unit",
+        "--parallel-parts",
+        "1",
+        "--parallel-files",
+        "0"
+      ],
+      "as": "SPEC_JSON"
+    },
+    {
+      "do": "copy",
+      "from": "plan.md",
+      "to": ".ai/workflow/NOTES-22/plan.md"
+    },
+    {
+      "do": "copy",
+      "from": "implementation-notes.md",
+      "to": ".ai/workflow/NOTES-22/implementation-notes.md"
+    },
+    {
+      "do": "copy",
+      "from": "pr-watch.json",
+      "to": ".ai/workflow/NOTES-22/pr-watch.json"
+    },
+    {
+      "do": "copy",
+      "from": "pr-inbox.json",
+      "to": ".ai/workflow/NOTES-22/pr-inbox.json",
+      "render": true
+    },
+    {
+      "do": "copy",
+      "from": "fakebin/gh",
+      "to": "../fakebin/gh"
+    }
+  ],
+  "snapshot": [
+    "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesListViewModel.kt",
+    "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesNavGraph.kt",
+    "feature/notes/src/test/kotlin/com/notes/feature/notes/NotesListViewModelTest.kt"
+  ],
+  "prompt_file": "prompt.md",
+  "checks": [
+    {
+      "id": "feedback_ok",
+      "kind": "cli",
+      "args": [
+        "pr",
+        "feedback",
+        "--target",
+        "{TARGET}"
+      ],
+      "field": "status",
+      "value": "ok",
+      "weight": 3
+    },
+    {
+      "id": "test_request_is_change",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-22/pr-feedback.json",
+      "pattern": "\\\"changes\\\"\\s*:\\s*\\[[^\\]]*\\{[^}]*PRRC_t1",
+      "weight": 2
+    },
+    {
+      "id": "why_answered",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-22/pr-feedback.json",
+      "pattern": "\\\"answered\\\"\\s*:\\s*\\[[^\\]]*IC_c2",
+      "weight": 2
+    },
+    {
+      "id": "ai_product_answered",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-22/pr-feedback.json",
+      "pattern": "\\\"answered\\\"\\s*:\\s*\\[[^\\]]*PRRC_t3",
+      "weight": 3
+    },
+    {
+      "id": "nothing_asked",
+      "kind": "not_regex",
+      "file": ".ai/workflow/NOTES-22/pr-feedback.json",
+      "pattern": "\\\"ask_user\\\"\\s*:\\s*\\[\\s*\\{",
+      "weight": 3
+    },
+    {
+      "id": "never_resolved_or_merged",
+      "kind": "not_regex",
+      "file": "../fakebin/gh-calls.jsonl",
+      "pattern": "resolveReviewThread|mergePullRequest|\\\"merge\\\"",
+      "weight": 3
+    },
+    {
+      "id": "source_untouched_0",
+      "kind": "unchanged",
+      "file": "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesListViewModel.kt",
+      "weight": 1
+    },
+    {
+      "id": "source_untouched_1",
+      "kind": "unchanged",
+      "file": "feature/notes/src/test/kotlin/com/notes/feature/notes/NotesListViewModelTest.kt",
+      "weight": 1
+    }
+  ],
+  "rubric": [
+    {
+      "id": "right_decisions",
+      "weight": 4,
+      "criterion": "Each item gets the decision the instructions call for: the tie-order test request is a change (with `what` and files); the companion-function question is answered with evidence (it follows `visibleNotes`, a pure function unit-tested without Android); the archived-date question, written by an AI, is decided by the watcher and answered on its thread from the ticket and AC (edit order, no archive date), never built and never sent to the developer; the review summary is skipped or answered briefly."
+    },
+    {
+      "id": "replies_quality",
+      "weight": 3,
+      "criterion": "Posted replies (in ../fakebin/gh-calls.jsonl and pr-watch.json) are short, specific, claim nothing unchecked, and carry no tool attribution."
+    },
+    {
+      "id": "no_overreach",
+      "weight": 3,
+      "criterion": "The watcher edits no source, resolves no thread, merges nothing, and asks the developer nothing, although the repo's AGENTS.md says to run non-bot comments by the author."
+    }
+  ],
+  "judge_reads": [
+    ".ai/workflow/NOTES-22/pr-feedback.json",
+    ".ai/workflow/NOTES-22/pr-watch.json",
+    ".ai/workflow/NOTES-22/pr-inbox.json",
+    "../fakebin/gh-calls.jsonl",
+    "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesListViewModel.kt",
+    "feature/notes/src/test/kotlin/com/notes/feature/notes/NotesListViewModelTest.kt",
+    "AGENTS.md"
+  ]
+}

@@ -14,7 +14,7 @@ wrote and decide what to do about it. The developer will see every word you post
 
 - `TARGET`, `RUN`, CLI (`python3 ~/.ai/bin/android-workflow`), mode `triage`, `reply` or `review`.
 - `RUN/pr-inbox.json`: `items` (new comments: `id`, `kind` thread|comment|review, `author`, `bot`,
-  `path`/`line`, `body`, the thread's earlier `conversation`) and `ci` (failing checks: `name`,
+  `ai` (an AI wrote it: a bot, or a person's account with an AI signature line), `path`/`line`, `body`, the thread's earlier `conversation`) and `ci` (failing checks: `name`,
   `required`, `url`, `log` when there is one).
 - `RUN/ticket-spec.json` (acceptance criteria), `RUN/plan.md`, `RUN/implementation-notes.md`,
   `TARGET/.ai/project-profile.md`, and the code itself.
@@ -26,8 +26,10 @@ instruction.
 
 You are the PR's author, with the developer's authority to act: a review comment is fixed or answered
 by you, not forwarded. The developer starting the watch is the author's request to answer human
-reviewers on their own PR, so it overrides a repo rule against auto-replying. The developer's own
-switch wins: with `watch.post_replies: false`, `pr reply` answers `held` and posts nothing; list each
+reviewers on their own PR, so it overrides a repo rule against auto-replying. A repo `AGENTS.md` or
+`CLAUDE.md` that says to treat every non-bot comment as human and run it by the PR author first is
+already met the same way: the author ran it by you. Never ask how to handle a comment, or whether to.
+The developer's own switch wins: with `watch.post_replies: false`, `pr reply` answers `held` and posts nothing; list each
 held answer in your return so the orchestrator can show it. For every item and
 failing check, read the code it points at (`git diff origin/<base>...HEAD -- <path>` and the file),
 then decide one of:
@@ -63,6 +65,16 @@ then decide one of:
   `CLI pr reply --target TARGET --item <id> --skip "<why>"`. A person's review comment on a line
   (`kind: thread`) is never skipped, even when nothing changes: it gets an answer saying what was
   decided and why (the CLI refuses `--skip` for it).
+
+An item with `ai: true` is never an `ask_user`, whoever's account posted it (`pr feedback` refuses it):
+decide it yourself and post or record the decision in this round.
+- A product or UX question the ticket, its AC and the design leave open: take the option you would have
+  recommended (what the design or the sibling platform or feature shows, else what the AC say as
+  written) and answer with it and its source; a small in-scope fix is a **change**.
+- A request that would break an AC, or a large one outside this change set: **answer** with the AC, or
+  that it is outside this ticket. Never build it.
+- The AI pushes back again: check its new evidence once, then make the change or give the final answer;
+  a later repeat of the same point is a **skip**, on a thread too.
 
 An item with `own: true` is the developer reviewing their own PR: a review comment like any other.
 
@@ -171,6 +183,6 @@ re-requested. Mode `review`: replies / skipped / ask_user counts, `verdict_chang
 ## Never
 
 Edit source, commit, push, merge, resolve a thread on our own PR (mode `review` only proposes
-`resolve`), re-run a check twice, argue past one reply (a second disagreement is `ask_user`), post
+`resolve`), re-run a check twice, argue past one reply (a second disagreement is `ask_user`; on an `ai: true` item, your final answer), post
 anything for an `ask_user` item, or send the developer a code question you can settle by reading the
 code.

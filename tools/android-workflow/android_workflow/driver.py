@@ -72,6 +72,7 @@ AGENT_TIMEOUT = 4 * 3600
 STEP_TIMEOUT = 20 * 60
 PR_WAIT_TIMEOUT = 3300
 MAX_SAME_ANSWER = 6  # the same recorded answer this many times in a row with nothing running: the loop is stuck
+SAME_FEEDBACK_SECONDS = 300  # between looks at a PR whose same comments came back after that many rounds
 EDITING = frozenset({"aw-planner", "aw-tech-lead", "aw-implementer"})  # a note reaches them while they work
 MAX_SAME_RESUME = 3  # an agent resumed this many times in a row for the same reason: it cannot fix it alone
 WORD = re.compile(r"^\W*([A-Z][A-Z_]{2,})\b")
@@ -861,6 +862,10 @@ class Driver:
         if told:
             lines.append("The developer's notes for this run (requirements, as binding as the ticket; a Reviewer "
                          "checks they were met, Delivery lists them in the PR):\n" + "\n".join(f"- {t}" for t in told))
+        if agent == "aw-pr-watcher":
+            from android_workflow.watch import AUTHOR_OK
+
+            lines.append(AUTHOR_OK)
         if extra:
             lines.append(extra)
         lines.append("You run headless for the android-workflow driver, a script: no one reads this chat while you "
@@ -1453,7 +1458,11 @@ class Driver:
     def watch(self) -> None:
         """`pr wait` → the PR Watcher → the fix round → deliver → replies → `pr wait`, until merged or closed."""
         self.say("PR open: watching it until it is merged")
-        queue: list[dict[str, Any]] = []  # the watcher's questions; one is asked at a time, the watch goes on
+        # The watcher's questions; one is asked at a time, the watch goes on. A restarted driver takes back
+        # the ones still open: `pr wait` no longer returns their comments.
+        queue: list[dict[str, Any]] = self.open_asks()
+        batch: list[str] = []  # the inbox of the last `respond`, and how many times in a row it came back
+        repeats = 0
         current: tuple[str, dict[str, Any]] | None = None
         ready_notified = False
         while True:
@@ -1484,6 +1493,16 @@ class Driver:
                 continue
             if action == "respond":
                 ready_notified = False
+                ids = self.inbox_ids()
+                repeats = repeats + 1 if ids and ids == batch else 0
+                batch = ids
+                if repeats >= MAX_SAME_RESUME:
+                    # Its rounds change nothing: another one only spends tokens. New feedback starts it again.
+                    if repeats == MAX_SAME_RESUME:
+                        self.anomaly("same_feedback", ", ".join(ids)[:200])
+                        self.notify(f"{repeats} PR rounds left the same {len(ids)} item(s) open; waiting for new feedback")
+                    self.sleep(SAME_FEEDBACK_SECONDS)
+                    continue
                 queue.extend(self.respond(decision))
                 continue
             if action == "sync":
@@ -1537,6 +1556,16 @@ class Driver:
             self.pr_round()
         return self.asks()
 
+    def inbox_ids(self) -> list[str]:
+        inbox = _read_json(self.run / "pr-inbox.json")
+        return sorted(str(item.get("id")) for item in [*(inbox.get("items") or []), *(inbox.get("ci") or [])])
+
+    def open_asks(self) -> list[dict[str, Any]]:
+        """The questions of an earlier driver that nobody answered yet."""
+        watch = _read_json(self.run / "pr-watch.json")
+        still = set(watch.get("asked") or {}) - set(watch.get("handled") or {})
+        return [item for item in self.asks() if still & {str(i) for i in item.get("items") or []}]
+
     def asks(self) -> list[dict[str, Any]]:
         try:
             feedback = json.loads((self.run / "pr-feedback.json").read_text(encoding="utf-8"))
@@ -1561,6 +1590,12 @@ class Driver:
                                  "is a code change, record it as a `change` in RUN/pr-feedback.json instead.")
         self.finish_agent(proc)
         code, feedback = self.cli("pr", "feedback", "--target", str(self.target), timeout=300)
+        # Answered: a comment the watcher left without its reply is work again, not a question still open.
+        watch = _read_json(self.run / "pr-watch.json")
+        closed = {str(item_id) for item_id in item.get("items") or []} & set(watch.get("asked") or {})
+        if closed:
+            watch["asked"] = {key: at for key, at in watch["asked"].items() if key not in closed}
+            _write_json(self.run / "pr-watch.json", watch)
         if int(feedback.get("changes") or 0):
             self.pr_round()
 
@@ -1641,6 +1676,14 @@ def choose_option(reply: str, options: dict[str, Any] | None) -> str | None:
 
 def _yes(reply: str | None) -> bool:
     return (reply or "").strip().lower().split(" ")[0] in {"yes", "y", "sim", "s", "ok", "go", "approve", "pode"}
+
+
+def _read_json(path: Path) -> dict[str, Any]:
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
 
 
 def _write_json(path: Path, value: dict[str, Any]) -> None:

@@ -238,7 +238,9 @@ Once the PR is open the workflow keeps following it:
 - Review comments, from people and bots: a question gets an answer on the PR; a valid point becomes a
   fix round (Implementer, gate, delta review, device only when something visible changed), pushed as
   a new commit, and the thread gets a reply saying what changed. It answers threads but never resolves
-  them. A product decision or a disagreement the code cannot settle comes to you in the chat.
+  them. A product decision or a disagreement the code cannot settle comes to you in the chat, unless
+  an AI wrote the comment (a bot, or a person's account with a line such as `🤖 Generated with …`): the
+  Watcher decides those itself and answers on the thread.
 - CI: a failing check is classified as ours (fixed), flaky (re-run once) or unrelated.
 - Base branch: when the base moves or conflicts, it merges the base in, never a rebase or force-push.
 - Merge: once approved, nobody still asking for changes and the required checks green, it merges with

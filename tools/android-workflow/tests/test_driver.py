@@ -639,6 +639,42 @@ class DriverTest(unittest.TestCase):
         started = [call for call in cli.named("log") if "PR Watcher" in call and "started" in call]
         self.assertIn("1 comment(s), 0 check(s)", started[0])
 
+    def test_the_same_comments_again_and_again_stop_starting_the_watcher(self) -> None:
+        (self.run_dir / "pr-inbox.json").write_text(json.dumps({"items": [{"id": "c1"}], "ci": []}), encoding="utf-8")
+        cli = Cli([{"next": "watch", "command": "CLI pr wait --target TARGET"}],
+                  pr_waits=[{"action": "respond", "items": 1, "ci": []}] * 20 + [{"action": "merged"}],
+                  others={"pr feedback": {"status": "ok", "changes": 0}})
+        agents = Agents()
+        self.assertEqual(self.drive(cli, agents)["status"], "merged")
+        self.assertEqual(agents.names().count("aw-pr-watcher"), driver.MAX_SAME_RESUME)
+        self.assertEqual(sum("waiting for new feedback" in line for line in self.notices), 1)
+
+    def test_the_watcher_starts_with_the_authors_go_ahead(self) -> None:
+        from android_workflow.watch import AUTHOR_OK
+
+        cli = Cli([{"next": "watch", "command": "CLI pr wait --target TARGET"}],
+                  pr_waits=[{"action": "respond", "items": 1, "ci": []}, {"action": "merged"}],
+                  others={"pr feedback": {"status": "ok", "changes": 0}})
+        agents = Agents()
+        self.drive(cli, agents)
+        self.assertIn(AUTHOR_OK, agents.launched[0]["prompt"])
+        case = Path(__file__).resolve().parents[3] / "evals/cases/pr-watcher-ai-comments/prompt.md"
+        self.assertIn(AUTHOR_OK, case.read_text(encoding="utf-8"), "the eval gives the prompt the driver gives")
+
+    def test_a_restarted_driver_asks_the_open_question_again(self) -> None:
+        (self.run_dir / "pr-feedback.json").write_text(json.dumps({"ask_user": [
+            {"items": ["c1"], "question": "Short or long copy?"}, {"items": ["c2"], "question": "Old one?"}]}), encoding="utf-8")
+        watch_file = self.run_dir / "pr-watch.json"
+        watch_file.write_text(json.dumps({"asked": {"c1": 1, "c2": 1}, "handled": {"c2": {}}}), encoding="utf-8")
+        cli = Cli([{"next": "watch", "command": "CLI pr wait --target TARGET"}],
+                  pr_waits=[lambda: driver.answer(self.target, "short") and {"action": "wait"},
+                            {"action": "wait"}, {"action": "merged"}])
+        agents = Agents()
+        self.assertEqual(self.drive(cli, agents)["status"], "merged")
+        self.assertEqual([line for line in self.notices if line.endswith("?")], ["Short or long copy?"])
+        self.assertEqual(sum("decided on ['c1']: short" in item["prompt"] for item in agents.launched), 1)
+        self.assertNotIn("c1", json.loads(watch_file.read_text(encoding="utf-8"))["asked"])
+
     def test_a_bug_in_the_driver_ends_the_run_as_crashed_with_its_cause(self) -> None:
         cli = Cli([{"next": "watch", "command": "CLI pr wait --target TARGET"}],
                   pr_waits=[lambda: (_ for _ in ()).throw(TypeError("boom"))])

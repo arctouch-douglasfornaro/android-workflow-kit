@@ -1312,6 +1312,23 @@ Claude API list pricing comes from the model documentation for
 [Opus 5.6](https://platform.claude.com/docs/en/models/opus-5-6/overview) and
 [Sonnet 5.6](https://platform.claude.com/docs/en/models/sonnet-5-6/overview).
 
+### AI comments posted from a person's account
+
+Many review comments are written by an AI and posted from a colleague's account, so GitHub reports a
+user, not a bot. The inbox marks them `ai` from their signature line, and `pr feedback` refuses an
+`ask_user` for them: the watcher takes its own recommendation. `bot` keeps its meaning (it filters bot
+summaries), and an AI-signed review still counts as its account's approval or change request.
+
+A run followed the app's rule to treat every non-bot comment as human and asked "how would you like to
+address these?". `pr wait` then returned the same comments at once, and the driver resumed the watcher
+over a hundred times in an hour. So `pr feedback` refuses that question, a comment already asked about
+(`asked` in `pr-watch.json`) leaves the inbox and holds the merge until it is answered, and the driver
+stops starting rounds when the same items come back `MAX_SAME_RESUME` times.
+
+The role file already said the app's rule was met. In the eval, Codex still ranked the app's `AGENTS.md`
+above a role file it had read and returned without triaging. The author's go-ahead therefore goes in the
+prompt that starts the watcher: the driver adds it, and `pr wait` returns it as `spawn_with` for a session.
+
 ### Delivering from artifacts and continuing to watch
 
 The driver tries to fill a supported PR format from artifacts after `next` authorizes Delivery. If
