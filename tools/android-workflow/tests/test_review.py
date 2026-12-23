@@ -637,6 +637,26 @@ class FlowTests(unittest.TestCase):
         self.assertEqual(checks["run"][0]["mode"], "pr-delta")
         self.assertEqual(checks["run"][0]["tier"], "standard")  # a delta review runs on the standard tier
 
+    def test_delta_answers_with_the_pr_rounds_own_diff(self) -> None:
+        from android_workflow.cli import review_delta
+
+        with Project(self.CHANGE) as project:
+            worktree = self.run_to_draft(project, {"status": "approved", "blocking": []})
+            first = review_delta(worktree)
+            agent_dir = review.agent_dir_for(worktree)
+            state = read_json(agent_dir / review.STATE_FILE)
+            state.update({"round": 2, "previous_head": project.base})
+            (agent_dir / review.STATE_FILE).write_text(json.dumps(state), encoding="utf-8")
+            patch = git(worktree, "diff", project.base, project.head)
+            (agent_dir / review.DELTA_FILE).write_text(patch, encoding="utf-8")
+            second = review_delta(worktree)
+            kept = (agent_dir / review.DELTA_FILE).read_text(encoding="utf-8")
+        self.assertEqual(first["status"], "no_previous_review")
+        self.assertEqual((second["status"], second["previous_head"], second["head"]),
+                         ("ok", project.base, project.head))
+        self.assertEqual(second["files"], [REPO])
+        self.assertEqual(kept, patch)  # the prepared diff is read, never written again
+
     def test_a_changed_pr_text_runs_the_planner_again(self) -> None:
         with Project(self.CHANGE) as project:
             worktree = self.run_to_draft(project, {"status": "approved", "blocking": []})

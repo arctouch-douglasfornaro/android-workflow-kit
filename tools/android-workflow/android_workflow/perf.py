@@ -335,6 +335,19 @@ def compile_reports(root: Path, modules: list[str], variant: str, out: Path, tim
     return False, text[-1500:]
 
 
+def _changes_composables(target: Path) -> bool:
+    """A changed Kotlin file has (or had, in a removed line) `@Composable` code: the rule of level 0."""
+    from android_workflow.live import live_changes
+    from android_workflow.perf_level import COMPOSABLE, diff_text
+
+    changes = [item for item in live_changes(target) if str(item["path"]).endswith(".kt")
+               and not re.search(r"/src/\w*[tT]est\w*/", str(item["path"]))]
+    if COMPOSABLE.search(diff_text(target, changes)):
+        return True
+    return any(COMPOSABLE.search((target / item["path"]).read_text(encoding="utf-8", errors="replace"))
+               for item in changes if (target / item["path"]).is_file())
+
+
 def stability(target: Path) -> dict[str, Any]:
     """Compose stability of the change vs its base: RUN/compose-stability.json."""
     from android_workflow import base as base_build
@@ -345,7 +358,12 @@ def stability(target: Path) -> dict[str, Any]:
     agent_dir = run_dir(target)
     from android_workflow.flows import _compose_checks
 
-    if not _compose_checks(agent_dir):
+    if (read_json(agent_dir / "ticket-spec.json") if (agent_dir / "ticket-spec.json").is_file() else {}
+            ).get("mode") == "review":
+        # The spec of a PR review carries no level, so the diff decides.
+        if not _compose_checks(agent_dir) and not _changes_composables(target):
+            return {"status": "skipped", "reason": "no file this PR changes has @Composable code"}
+    elif not _compose_checks(agent_dir):
         return {"status": "skipped", "reason": "no performance level: the change touches no @Composable code "
                                                "(ticket-spec.json → perf)"}
     config_path = cache_dir(target) / "project-config.json"

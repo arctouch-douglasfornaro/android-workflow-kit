@@ -3861,18 +3861,39 @@ def snapshot_tree(target: Path) -> str | None:
 
 def review_delta(target: Path) -> dict[str, Any]:
     """What changed since the last review: `RUN/review-delta.diff` (new files included), for a
-    delta review that reads only that."""
+    delta review that reads only that. A PR review's own round prepared that file from the two heads
+    (`review start`): it is answered as it is. A review whose stage is not logged yet left its tree in
+    review.json."""
     agent_dir = run_dir(target)
     state = load_state(target)
+    whole = "review the whole diff from the base commit"
+    if state.get("mode") == "review":
+        from android_workflow.review import DELTA_FILE, STATE_FILE
+
+        round_state = read_json(agent_dir / STATE_FILE) if (agent_dir / STATE_FILE).is_file() else {}
+        before, head, path = round_state.get("previous_head"), round_state.get("head"), agent_dir / DELTA_FILE
+        if int(round_state.get("round") or 1) < 2 or not before or not path.is_file():
+            return {"status": "no_previous_review", "next": whole}
+        names = git_lines(target, "diff", "--name-only", str(before), str(head))
+        if names is None:
+            return {"status": "unavailable", "reason": f"commit {str(before)[:12]} is not in this repository",
+                    "next": whole}
+        return {"status": "ok", "previous_head": before, "head": head, "files": names, "diff": str(path)}
     old = ((state.get("stages") or {}).get("T6") or {}).get("reviewed_tree")
+    if not old and (agent_dir / "review.json").is_file():
+        old = read_json(agent_dir / "review.json").get("reviewed_tree")
     if not old:
-        return {"status": "no_previous_review", "next": "review the whole diff from the base commit"}
+        return {"status": "no_previous_review", "next": whole}
+    if git_lines(target, "ls-tree", "--name-only", str(old)) is None:
+        return {"status": "unavailable", "reason": f"the reviewed tree {str(old)[:12]} is not in this repository",
+                "next": whole}
     try:
         new = snapshot_tree(target)
     except (OSError, subprocess.SubprocessError):
         new = None
     if not new:
-        return {"status": "unavailable", "next": "review the whole diff from the base commit"}
+        return {"status": "unavailable", "next": whole,
+                "reason": "git could not write a snapshot of the working tree (a read-only .git?)"}
     names = git_lines(target, "diff", "--name-only", old, new) or []
     diff = subprocess.run(["git", "-C", str(target), "diff", old, new], text=True, capture_output=True, check=False).stdout
     path = agent_dir / "review-delta.diff"

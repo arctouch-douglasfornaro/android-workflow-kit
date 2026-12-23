@@ -152,6 +152,32 @@ class StabilityTests(unittest.TestCase):
         self.assertEqual(perf._variant({"commands": {"install": "./gradlew :app:installDevDebug"}}), "DevDebug")
         self.assertEqual(perf._variant({}), "Debug")
 
+    def stability_of_a_review(self, source: str) -> tuple[dict, mock.Mock]:
+        """`perf stability` in a PR review run, whose spec carries no level; the compile is not run."""
+        (self.dir / "ticket-spec.json").write_text('{"mode": "review", "perf": {"level": null}}', encoding="utf-8")
+        (self.dir / "Row.kt").write_text(source, encoding="utf-8")
+        compile_reports = mock.Mock(return_value=(False, "stopped here"))
+        with mock.patch("android_workflow.paths.run_dir", return_value=self.dir), \
+                mock.patch("android_workflow.paths.cache_dir", return_value=self.dir), \
+                mock.patch("android_workflow.live.live_changes", return_value=[{"path": "Row.kt", "status": "M"}]), \
+                mock.patch("android_workflow.base.repository", return_value={"id": "r"}), \
+                mock.patch("android_workflow.base.base_commit", return_value="abc"), \
+                mock.patch.object(perf, "changed_modules", return_value=([":app"], ["Row.kt"])), \
+                mock.patch("android_workflow.locks.build_slot"), \
+                mock.patch.object(perf, "compile_reports", compile_reports):
+            return perf.stability(self.dir), compile_reports
+
+    def test_a_pr_review_compares_when_a_changed_file_has_composables(self) -> None:
+        result, compiled = self.stability_of_a_review("@Composable\nfun Row() {}\n")
+        self.assertEqual((result["status"], result["phase"]), ("failed", "head"))
+        compiled.assert_called_once()
+
+    def test_a_pr_review_with_no_composable_is_skipped_before_any_build(self) -> None:
+        result, compiled = self.stability_of_a_review("class Repository\n")
+        self.assertEqual(result["status"], "skipped")
+        self.assertIn("no file this PR changes", result["reason"])
+        compiled.assert_not_called()
+
     def test_skipped_without_a_compose_change(self) -> None:
         with mock.patch("android_workflow.paths.run_dir", return_value=self.dir), \
                 mock.patch("android_workflow.flows._compose_checks", return_value=False):

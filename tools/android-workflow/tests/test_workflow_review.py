@@ -278,6 +278,22 @@ class LogTests(unittest.TestCase):
             result, _ = quiet("log", "--target", str(root), "--stage", "Implementer", "--status", "started")
         self.assertTrue(any("toolkit changed" in warning for warning in result.get("warnings", [])))
 
+    def test_delta_reads_the_tree_of_a_review_not_logged_yet_and_refuses_a_lost_one(self) -> None:
+        with GitProject() as root:
+            run(root, {"id": "V-2", "title": "Change ProfileScreen", "type": "chore"})
+            screen = root / "app/src/main/java/com/example/ProfileScreen.kt"
+            screen.write_text("package com.example\nclass ProfileScreen { val a = 1 }\n", encoding="utf-8")
+            review_file = run_dir(root) / "review.json"
+            review_file.write_text(json.dumps({"reviewed_tree": cli.snapshot_tree(root)}), encoding="utf-8")
+            screen.write_text("package com.example\nclass ProfileScreen { val a = 2 }\n", encoding="utf-8")
+            delta, _ = quiet("delta", "--target", str(root))
+            review_file.write_text(json.dumps({"reviewed_tree": "0" * 40}), encoding="utf-8")
+            lost, _ = quiet("delta", "--target", str(root))
+        self.assertEqual((delta["status"], delta["files"]),
+                         ("ok", ["app/src/main/java/com/example/ProfileScreen.kt"]))
+        self.assertEqual(lost["status"], "unavailable")  # never an empty delta that reads as "nothing changed"
+        self.assertIn("not in this repository", lost["reason"])
+
     def test_a_review_records_what_it_saw_without_touching_the_index(self) -> None:
         with GitProject() as root:
             run(root, {"id": "V-1", "title": "Change ProfileScreen", "type": "chore"})

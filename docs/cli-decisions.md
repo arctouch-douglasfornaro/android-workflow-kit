@@ -1341,3 +1341,14 @@ Once the PR opens, the existing watch loop triages comments and checks, runs fix
 Implementer and gate, and pushes to the same PR. With manual merge, it announces approval and
 continues polling for new feedback or a merge. Existing stop conditions and the supervisor handoff
 still apply.
+
+### `delta` and `perf stability` in a PR review
+
+Both commands read what a development run records: the reviewed tree logged with the Reviewer stage and the
+performance level in `ticket-spec.json`. A PR review has neither. `delta` answered `no_previous_review` in a
+second round, and `perf stability` said the change had no `@Composable` code when only the level was missing.
+In review mode `delta` now returns the diff `review start` prepared, and `perf stability` applies the level 0
+rule to the PR's own files. The review still gets no level: one would add measured replays to its device check.
+
+A development round whose review is not logged yet takes the tree from `review.json`. A tree git no longer has
+is `unavailable`: `git diff` against it printed nothing, which read as "nothing changed".
