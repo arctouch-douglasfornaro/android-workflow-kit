@@ -17,7 +17,7 @@ A triage is an ordinary android-workflow run of a `bug` ticket (`TARGET/.ai/work
 before any code is written. Its device step is the run's `before` (the bug, on the base APK), its
 Planner pass writes the plan, and `/android-workflow <ID>` later continues the same run: the plan is
 ready and the reproduction flows become the `after` proof of the fix. Agent roles and how to spawn them
-per host: `~/.ai/skills/android-workflow/SKILL.md` (*Agents*, *How to delegate, per host*).
+per host: `orchestrator.md`, below (*Agents*, *How to delegate, per host*).
 
 You are the **orchestrator**. **Read `~/.ai/skills/android-workflow/orchestrator.md` first**: the rules
 every orchestrator follows (your job, the CLI and its loop, logging completion, untrusted input, outward
@@ -38,13 +38,11 @@ As in `orchestrator.md`; the CLI also redacts emails and tokens from what it kee
 
 ## Execute
 
-1. `CLI setup --target TARGET` (as in android-workflow: spawn `aw-setup` for blocking steps), then
+1. `CLI setup --target TARGET` (as in `~/.ai/skills/android-workflow/execute.md`, step 2: spawn `aw-setup` for blocking steps), then
    `CLI triage start --target TARGET --input "<what the developer passed, verbatim>" [--no-device]`.
    It lists every source the input names (links of any kind, ticket keys), keeps the stack trace and the
    words, and creates the run.
    First chat line: the id, the source, `RUN`, and `office_message` as is.
-   With `conductor` in the answer (Claude Code), spawn it and relay as
-   `~/.ai/skills/android-workflow/conductor.md` says; it runs step 2 for you.
 2. Loop on `CLI triage next --target TARGET` and do the one thing it returns:
    - `setup`: run `command`, then `next`.
    - `fetch_sources`: read each of `sources` with the tool its `how` names (Jira, Linear, Slack

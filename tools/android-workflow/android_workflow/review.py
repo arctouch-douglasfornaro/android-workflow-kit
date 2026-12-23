@@ -3450,12 +3450,6 @@ def dispatch(target: Path, args: Any) -> tuple[dict[str, Any], int]:
         return result, 0 if result["status"] in {"drafted", "done", "handoff"} else 1
     if action == "start":
         result = start(target, args.pr, worktree=args.worktree, download=not args.no_media)
-        if result["status"] == "ready" and result.get("worktree_path"):
-            from android_workflow.conductor import offer
-
-            conductor = offer(Path(result["worktree_path"]), "android-review")
-            if conductor:
-                result = {**result, "conductor": conductor}
         return result, 0 if result["status"] == "ready" else 1
     if action == "next":
         from android_workflow.cli import returned_of

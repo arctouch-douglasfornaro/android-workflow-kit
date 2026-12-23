@@ -445,7 +445,7 @@ def answer_after(target: Path, decide: Any, returned: dict[str, Any] | None = No
     workflow's own `next_action`; what it decides does not change, only how the return is logged and
     where the wait happens. `wait`: while the answer is a wait the CLI can watch, look again every few
     seconds without recording, until it changes or the time runs out; then answer once, recorded.
-    `conductor`: the id of the conductor subagent driving this run (`conductor.py`); a run another one
+    `conductor`: the id of the driver of this run (`conductor.py`); a run another one
     drives is refused before anything is logged."""
     from android_workflow import conductor as conductors
 

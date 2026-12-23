@@ -1,0 +1,287 @@
+# Running a ticket without the driver
+
+Part of the android-workflow skill (`SKILL.md` next to this file). Read it when you are the orchestrator:
+`CLI run` answered `status: llm`, the driver ended `crashed` (start at step 4), or the invocation is a
+`--watch` of one PR (start at step 5). `orchestrator.md` has the rules every orchestrator follows; here, in
+addition:
+- a merge or sync conflict → the Implementer, never you;
+- a screenshot or render the developer asks for → `aw-media` mode `render` (`CLI render run`), never
+  a test written into the repository's sources;
+- Figma → only `fetch_design` (frames saved as data, as its `how` says); judging a design is the
+  Planner's and `aw-media`'s.
+
+## Commands (exact syntax; do not probe with `--help`)
+
+The commands you type yourself; the rest come whole in `next`'s answers (`command`, `how`, `then`),
+and every command is in `tools/android-workflow/README.md`.
+
+```text
+python3 ~/.ai/bin/feature_workspace.py --repo-root T --ticket ID --title "…" [--worktree]
+CLI setup    --target T [--source-repo MAIN]
+CLI start    --target T --id ID --title "…" [--type bug --reproduction "…"] [--level L] [--autonomy L]
+CLI next     --target T [--no-device] [--no-watch] [--level express|standard] [--dry-run] [--returned <Role> --note "…" [--file P]… [--tokens N]] [--wait]
+CLI resume   --target T --question-id Q --answer "…"
+CLI update-spec --target T [--surfaces ui] [--acceptance "a|b"] [--question "q1|q2"]
+CLI log      --target T --stage <Role> --status started|completed --note "…" [--slice S2] [--file P]… [--tokens N] [--wait-seconds S] [--no-code "why"]
+CLI finish   --target T [--skip-device "r"] [--no-device [--developer-said "quote"]] [--draft "r"] [--accept-partial "what"] [--keep-device "why"]
+CLI deliver  --target T [--subject "ID: …"] [--keep-body] [--no-push|--no-pr]
+CLI pr wait|status|feedback|merge|sync|launch|finish|release --target T [--pr N] [--timeout S] [--continue] [--stay]
+CLI pr reply --target T --item ID (--body "…" | --skip "why" | --approved) [--edit]
+CLI pr body  --target T --section "<heading>" --file F.md       CLI pr ci --target T --check NAME --as ours|unrelated|rerun --reason "…"
+CLI pr base  --target T --set BRANCH       CLI pr rerequest --target T --reviewer LOGIN       CLI pr gh --target T -- <gh args>
+CLI render prefer --target T --mode auto|device|render          CLI emulator --target T --stop
+CLI office|status|list --target T          CLI clean --target T [--ticket ID | --stale [HOURS]]
+CLI cleanup --target T [--all] [--pr N] [--base] [--dry-run]
+```
+
+## Execute
+
+1. **Workspace first, in-place by default:** run `feature_workspace.py` without `--worktree`
+   unless the user asked for one. On this ticket's branch it continues there; on the base branch it
+   creates or reuses `<user>/<ID>-<slug>` in the same checkout. With `--worktree`, or when it prints
+   `auto_worktree:` (the checkout is on another ticket's branch, or another ticket's run is going
+   there: never share one checkout between two sessions), `TARGET` becomes the printed
+   `worktree_path`. `start` refuses a checkout where another ticket's agent is still working; only
+   when the user confirms that session is gone, `start --take-over`. Starting a ticket in a new
+   worktree closes its unfinished copy in the other checkout as `moved`. A new branch starts from
+   today's base (`daily_base:` in its output): one pinned commit per repository per day, so every
+   ticket of the day shares one base APK; it moves forward by itself when a ticket needs newer code. The script initialises what the main checkout already
+   uses (initialised submodules, `local.properties`) and prints `bootstrap_*` lines; relay any
+   `bootstrap_submodule … failed` or `bootstrap_not_copied` line to the user and STOP until they
+   answer; no agent works around it (nor runs the repository's own worktree setup scripts).
+   An `other_ticket_branches:` line means this ticket already ran: name those branches and ask
+   whether to continue before `start`, so a repeat run is a choice, not an accident.
+2. **Setup, once, on the final `TARGET`:** `CLI setup --target TARGET [--source-repo <main checkout>]`.
+   `ready` → reuse. The CLI keeps an accepted profile current by itself, with no agent: a worktree adopts
+   the main checkout's setup (`adopted_setup`), and a changed build, a moved cited file or an edited
+   profile is re-checked by code (`rechecked_setup`); never copy the profile or run `setup --accept` by hand.
+   Every run checks; only what is missing runs. For each entry in `spawn`, spawn `aw-setup` with its
+   `steps` and `tier` and the JSON: a `blocking` entry (`needs_setup_agent`) finishes before `start`,
+   its questions batched to the user once; the `feature_map` entry runs in the background and is never
+   waited on (the Planner and the Device use the map when it is there). `profile` is a full Setup (a project
+   never set up, or `--force`); `profile_delta` fixes only the `facts_changed` the code found wrong. A
+   missing formatter or app id never blocks a domain-only ticket.
+   `new_options` (kit options this project never answered) → ask the developer once, in one batched
+   question with the start message: each key's `what`, its `suggested` value, and set / later / never.
+   Record the answer with `CLI options --target TARGET --set KEY=JSON` / `--later KEY` / `--decline KEY`
+   and go on; the run never waits on it, and a declined option is never asked again.
+3. **Ticket:** `CLI start` (add `--type bug --reproduction "..."`, `--acceptance "a|b"`,
+   `--surfaces` when known, and the developer's `--level` and `--no-device`). It writes `ticket-spec.json` (with the
+   level the rules give) and `change-set-map.json` (the likely files).
+4. **From here on, `CLI next` decides.** Run `CLI next --target TARGET [--no-device] [--no-watch]`
+   and do the one thing it returns, then run it again. It reads the run's files (state, verdicts,
+   source fingerprints, round counts) and answers with `next` and a one-line `why`; the same files
+   always give the same answer, and each answer is appended to `RUN/decisions.jsonl`. Do not
+   re-derive what it decided (level, team or single, which checks to run, fix round or draft,
+   device or skip): those rules live in the CLI, not in your reading of this file. When it hands a
+   stage to an agent it already logged that stage `started` (`logged`), so do not log it again; a
+   repeated `next` while the agent works says `wait`. Every background command that ends (the gate,
+   `device build`, `pr wait`, an emulator), passed, failed or killed, is followed in that same turn by
+   `CLI next` and one line to the developer: a session never goes quiet while the run waits on
+   nothing. A gate whose process died is marked not finished by `next`, which runs it again.
+   - The level is the CLI's: `express` for a look-only change (a color, text, size or icon on at most
+     2 files, low risk, not a bug), which skips the Planner, writes no new test, gets a standard-tier
+     review and one render or device capture with no base build; `full` for risky work; `standard`
+     otherwise. Only the developer's `--level` overrides it.
+   - `update_spec` (express): run `CLI update-spec` as `how` says, with the AC and surfaces from the ticket text (a
+     visible change is `ui`), then `next`.
+   - `spawn`: spawn (or, with `resume`, resume) `agent` with `mode`, `level`, `ids` (fix-round
+     finding IDs), `read` (the reports they come from) and `premise` when present (the same check failed
+     two rounds in a row: pass it as is), as in `orchestrator.md`, *How to delegate*. On Claude Code, `tier: standard`
+     uses Sonnet. On Codex, each role keeps its configured model and reasoning effort for all rounds.
+     `also` lists commands to start in the same turn, in the background (the emulator, the base
+     build, a second `next` that says whether to capture the device `before`). `slices` → one
+     `aw-implementer` per slice in the same turn, each logged with `--stage Implementer --slice S<n>`.
+     `accounts` → tell the developer its `tell` in one line and go on (the CLI also notified them): the
+     plan's captures log in as an account with no credentials on this machine yet.
+     `first` → run it before spawning. `replay`, `scaffold`, `done` and `serial` → pass them to `aw-device`
+     (the serial is leased to this run while it is on the device; the next answer that needs no device
+     gives it back, and `released_device` says so). `budget_seconds` → pass
+     it to `aw-device` (`before` writes the flows while the Implementer works, `after` replays them and judges).
+   - `checks`: run what `run` lists in the same turn: `CLI gate --target TARGET` (long command
+     timeout, e.g. 30 min) and/or `agent` (`aw-reviewer`, `mode` `full` or `delta` with the `fixed`
+     IDs and the `tree` it reviews) in the background. A review.json of another tree is refused at `log`. The review only reads code, so it never waits for the gate.
+     With `second` (the CLI's panel picked two Reviewers from the diff), spawn that second `aw-reviewer` in
+     the same turn with its fields as given (`role: second`, `focus`, `writes`, `never_read`, `tree`), and
+     pass `focus` to the first one. A `spawn` or `wait` with `role: second` is that second Reviewer too
+     (an escalation of a lone review, or one still running). A `second` (or a `spawn` with `role: second`)
+     that carries `command` runs on another provider (`review.second_engine`): run that command in the
+     background (60 min timeout) instead of spawning an agent; it ends when the review is written, then
+     `next`. It writes `RUN/review.second.json`, never
+     logs the Reviewer stage, and never sees the first one's review.json; `next` merges the two. Start `also`
+     in the background too (`CLI device build`: the APK the Device installs, built before it holds a
+     device).
+   - `fix` (a team): resume the Implementer of each slice in `routes` with its IDs (logged with its
+     `--slice`), the Tech Lead for `Tech Lead`.
+   - `wait`, `wait_prebuild`, `wait_device`: an agent, a build or a device is still busy; run
+     `command` if given (long timeout or in the background), else wait for the agent's return, then
+     `next`. A base build still running or an emulator `booting`: `CLI next --wait` does both in one call. A `wait` with `if_returned`: when that agent already returned, run it (its `completed`
+     was never logged, so `next` would wait forever). `log … --status completed` refuses a stage whose
+     file (plan.md, implementation-notes.md, review.json, device-report.md, pr-description.md) is
+     missing, empty, the stub or older than the round's `started`; `next` then answers `spawn` with
+     `resume` for that agent: resume it to write the file, never write it yourself. `wait_device` starting with `booting`: an
+     emulator is starting for this run (`CLI emulator --wait`); otherwise it names the run holding each
+     device and `CLI emulator --wait-free` returns once this run has one (a performance ticket already gets a
+     GPU device first; one whose measurement needs an API, e.g. a benchmark module's minSdk, adds `--for perf --min-api N`; an AC only a tablet shows, `--for tablet`). A `wait` with `build_wait`: the run's build is queued for a build slot; keep waiting, it is not stuck. Past `device.wait_max_seconds`
+     (900) of waiting it answers `ask_user` instead (keep waiting / JVM renders / skip the device).
+   - `spawn` with `with_agent` (route `both`): spawn both in the same turn: `aw-device` for the AC that
+     need a running app and the `with_agent` (`aw-media` mode `render`) for `render_ac`, the states the
+     device does not reach. Tell the Device agent those AC are the renders' and not to spend its budget on them.
+   - `spawn` of `aw-media` mode `render` (route `render`, or no device): pass `ac`, `interaction_ac`,
+     `modules`, `design`, `budget_seconds`, `previews`; it writes `RUN/render-request.json`, runs `CLI render run`, judges the images and
+     runs `CLI render verdict` (in the `render` route that verdict is the device report). No emulator, no APK.
+   - `fetch_design`: the ticket links a Figma frame. With the Figma tool (MCP: `create_session`, then
+     `get_design_context` for each `links` entry; `get_screenshot` too when the host can save it as a file)
+     write each `writes` file as data: size, layout and spacing, colors, typography, texts. No Figma tool →
+     `CLI render design --target TARGET --skip "<why>"`. Then `next`.
+   - `replay_before`: run `command` (the saved flows on the cached base APK, no agent: the `before`
+     column the run could not capture earlier), then `next`.
+   - `finish`: run `command` as is. With `draft`, the PR opens as a draft listing what is open.
+     **Never skip the device on your own.** `finish --no-device` is refused unless the run was started
+     with `--no-device` or `--developer-said "<the developer's words, verbatim>"` quotes them; the stage log
+     and the PR quote those words, and nothing says the developer asked otherwise.
+     The one exception is the kit's rule: when the Device could not reach the changed
+     surface by navigation (`Unreachable: <why>` in a BLOCKED or PARTIAL device-report.md, nothing under
+     Anomalies), `next` answers `finish` (`--skip-device` / `--accept-partial` with that reason) and you run
+     it without asking; the PR opens ready for review and says the device did not verify it.
+   - `ask_user`: ask `question` once (batched), then run `then`. With `options` (a PARTIAL device
+     check), offer them as the choices and run the one the developer picks. With `create_avd` (a performance
+     ticket and no AVD that renders on the GPU): run its `yes` commands only on the developer's explicit yes;
+     a no or no answer → its `no` option (the run measures without frame numbers, never waits); never create an AVD otherwise.
+   - `watch` / `done`: step 5 / the summary in `SKILL.md`, *Done*; run `also` (`CLI emulator --stop`: gives the device
+     back and closes the emulators the workflow started that no other run is waiting for) first.
+
+   When an agent returns, log its `completed` yourself (agents never run `CLI log`; see *Chat log and
+   telemetry*), then act on its first word. Verdicts in files (`approved`, `PASS`, `FAIL`, `PARTIAL`, the
+   Device's `BLOCKED`) are `next`'s to read; these returns are yours:
+
+   | Return | From | You do |
+   |---|---|---|
+   | `READY`, `TEAM`, `SINGLE`, a summary | any | `next` |
+   | `NEEDS_INPUT` | Planner | unless `next` already says `ask_user`: `CLI update-spec --target TARGET --question "q1\|q2"`; ask, `CLI resume` each answer, `next` (it re-runs the Planner) |
+   | `NEEDS_DECISION` | Implementer | ask the developer that one question; resume it with the answer (an AC change: `CLI update-spec --acceptance … --proofs …` first); never a redesign round on your own |
+   | `NEEDS_OTHER_SLICE` | Implementer (slice) | resume the Tech Lead with it |
+   | `BLOCKED` | Implementer | an environment error: tell the developer and stop |
+   | `TOOLKIT_DEFECT` | Implementer | `finish --draft "<the defect>"`, then Delivery |
+   | `NEEDS_APPROVAL` | Delivery | see `SKILL.md`, *Invocation* |
+
+   A red gate is never waived by hand; a gate that itself looks wrong (a misclassified waiver, a
+   parser miss) is a toolkit defect: `finish --draft`. No agent edits the
+   toolkit (`~/.ai`) during a run; `start` fingerprints the code that judges a run, and a change to it
+   is noted in the stage log and fingerprinted again (the run goes on; never re-run `start` for it).
+   `start` on a run that is not finished resumes it: every AC, stage, verdict and metric stays; a new
+   AC is only appended.
+
+   The rules `next` applies live in `android_workflow/decide.py` (summary: `docs/cli-decisions.md`).
+
+5. **Watch the PR** (unless `--no-watch` or a `--no-*` flag stopped before the PR; `--watch` starts
+    here for a ticket whose run exists, and with no run: `CLI start` with the PR's title, then this).
+    A request such as "see the PR comments", "veja os comentários do PR" or "resolve the comments"
+    is this loop too, never a one-shot look (`pr status` alone, or spawning `aw-pr-watcher` by hand):
+    `pr wait` → watcher → fix → push → reply → `pr wait`. The CLI reads the PR; you act on the one
+    `action` it returns, then run its `then` (the next command, `pr wait` again). Loop:
+    `CLI pr wait --target TARGET [--pr N]`: it polls GitHub (every minute, slower while nothing
+    changes) and returns as soon as there is something to do. Run it in the background where the
+    host allows (Claude Code: `run_in_background` with `--timeout 3300`), else in the foreground
+    with the default `--timeout 540` and a 10-minute command timeout; `timed_out` → run it again.
+    The loop never pauses for the developer: while an `ask_user` waits for an answer, `pr wait --stay`
+    keeps running in the background, and every `pr reply` returns `then` with the next `pr wait`.
+    Only when the autopilot follows PRs itself (`autopilot.follow: supervisor`, off by default) does it take the PR from this session: `pr wait` reads
+    once and, with nothing to do, answers `handoff` → `CLI pr release --target TARGET`, then end the turn
+    with its `tell` line (a launched tab closes; the autopilot merges, syncs a PR that is only behind and
+    finishes a merged one by itself, and opens a watch tab for comments, failing checks or a conflict). The watch
+    ends only on `merged`, `closed`, `needs_user` or the developer saying stop. Opening or readying the
+    PR, a green CI, a reply posted or an `ask_user` sent never ends the turn: the next command is
+    `pr wait`. Only when the developer leaves ("fica ouvindo", "keep watching", closing the session)
+    run `CLI pr launch --target TARGET`: the watch continues in its own terminal tab
+    (`/android-workflow <ID> --watch --pr N`), never twice for the same PR. Any answer but `launched`
+    → its `then`: keep the loop in this session.
+    Fix a posted answer with `pr reply --edit`, stack or unstack the PR with `pr base --set`, and
+    anything else on GitHub with `pr gh -- …`, never a bare `gh`.
+    - `respond`: `CLI log --stage "PR Watcher" --status started --note "<n> comment(s), <m> check(s)"`,
+      spawn `aw-pr-watcher` mode `triage` with the answer's `spawn_with` line as is in its prompt (the
+      author's go-ahead; without it Codex follows the app's `AGENTS.md` and stops). It answers questions on the PR itself and returns the
+      `changes`, `ask_user` and CI verdicts (`RUN/pr-feedback.json`). Then run
+      `CLI pr feedback --target TARGET`; `invalid` → resume the watcher with its `errors`, never pass
+      them to the developer. Review comments are acted on without asking: every `change` goes into the
+      fix round below with no confirmation, and is answered on its thread once pushed.
+      A `pr reply` that answers `held` (`watch.post_replies: false`) → show the developer that answer
+      as is; only on an explicit OK run its `ask` (`pr reply --item ID --approved`).
+      `ask_user` (only `product`, `breaks_ac`, `large_scope` or `second_disagreement`, each with the
+      watcher's `recommendation`) → one question per prompt, in the developer's language, the
+      recommendation as the default choice, never merged with a permission prompt or a host problem,
+      while the changes go on in parallel; the answer becomes a change, or a reply through
+      `CLI pr reply --body` on the reviewer's thread (also when the decision is to change nothing:
+      say what was decided and why; a person's comment is never skipped). The same applies when the
+      developer settles a reviewer's point in conversation: post that reply before anything else. Never ask "should I apply these comments?" or "may I reply?": the watch is the
+      author's request to answer reviewers. A repo `AGENTS.md` or `CLAUDE.md` rule to run human review
+      feedback by the PR author first, or never to auto-reply to a human, is already met: the developer
+      is the author and starting the run is their OK, so the watcher's `changes` and replies go ahead.
+      A comment an AI wrote (`ai: true` in the inbox: a bot, or a person's account with a signature line
+      such as `🤖 Generated with …`) is never an `ask_user`: the watcher decides it and answers.
+      An optional suggestion from a reviewer who approved is a `change` when it is small and in scope,
+      else a reply; neither is a question. Asking about one leaves the PR idle until the developer answers.
+      `changes` → a fix round on the same Implementer (IDs `PR-1`…, `RUN/pr-feedback.json`), then the
+      gate and a delta Reviewer in parallel (`CLI next`, same limits), then Device `after` only when a
+      change has `device: true`; otherwise `next` answers `CLI finish --target TARGET --keep-device "<why nothing
+      visible changed>"`, which works even when the run never had a device PASS (analytics, renders,
+      a draft) and the PR says the device was not re-checked. A partial device check the developer
+      already accepted is accepted again without asking. Never commit or push with plain git: a
+      refused `finish` or `deliver` is a toolkit gap to report. Then, with no Delivery agent:
+      `CLI deliver --target TARGET --subject "<ID>: <what this round changed>" --keep-body` (it also
+      asks every reviewer who commented or requested changes without approving to review again). Then resume
+      `aw-pr-watcher` mode `reply` with the pushed `sha` and the change IDs (`--keep-body` keeps the
+      developer's edits; when the round changes what the description says, the watcher updates that
+      section with `CLI pr body`). A gate or review that stays
+      red after its fix rounds: push nothing, tell the developer what is open, keep watching.
+    - `sync` (`behind` or `conflict`): `CLI pr sync --target TARGET`. `synced` → wait again.
+      `conflict` → the Implementer resolves the listed files (keeping both intents), the gate runs,
+      then `CLI pr sync --target TARGET --continue` (new files: `git add` them first, it says which).
+      Never rebase or force-push. A merged or closed PR is never pushed to again (`deliver` refuses).
+    - `merge`: with `auto_merge` (the default) → `CLI pr merge --target TARGET` (it reads the PR again
+      and merges only if still ready, never past branch protection); `not_ready` → wait again. Without
+      `auto_merge` → tell the developer it is ready and stop (only the driver keeps watching then).
+    - `wait` (`waiting_for`: running checks, reviewers who have not approved, a draft, branch rules):
+      nothing to do; wait again. Say what it waits for once, not on every poll.
+    Failing checks the CLI can classify never reach the agent: a runner or network failure (or a
+    cancelled/timed-out job) is re-run once by `pr wait` itself (`wait` for `re-run of …`, logged).
+    The rest reach `aw-pr-watcher` with a `hint` (`ours` when the log names a file this PR changed).
+    - `merged` / `closed` → `CLI log --stage "PR Watcher" --status completed --note "<merged|closed>"`,
+      then, last, `CLI pr finish --target TARGET` (removes this PR's worktree and ends this session,
+      launched or started by hand in the run's checkout; `session.itself` → the summary in one message, nothing else runs), stop. Asked to
+      delete worktrees → `CLI cleanup` (never `git worktree remove` or `rm -rf` by hand: an open PR's
+      run is archived by it and `start` in a recreated worktree resumes it). `needs_user` (only when the project sets `watch.max_rounds` or `watch.max_hours`; both default to no limit) → tell the developer and stop.
+    When a PR is ready to merge is the CLI's (approved and nobody asking for changes, required checks
+    green, never a stacked PR; the `watch.*` keys in `tools/android-workflow/README.md`). Your own
+    comments on the PR are answered like anyone else's (`own: true`); the watcher never answers its own
+    replies. Threads are answered, never resolved.
+
+## Two runs at once
+
+Two runs at once (two tickets, two worktrees) are kept apart by the CLI: build slots, one
+device leased per run (`wait_device` names who holds each), base APKs cached by commit. With 3 or
+more runs, tell the developer to keep `execution.max_parallel_builds` at 2 or less and close
+Android Studio.
+
+## How visible AC are proved (JVM render or device)
+
+`CLI next` picks the route (`device`, `render` or `both`) by code from the Planner's `--proofs`;
+act on its `spawn`. A render draws a composable in the unit-test JVM; an `interaction` AC (behavior
+within one screen) is rendered with steps (taps, typing, swipes) and a frame per step, listed in the
+spawn's `interaction_ac`. Both are off until `CLI render probe` passed in the module. The developer overrides with
+`CLI render prefer --mode device|render|auto`.
+
+## Android skills
+
+`RUN/skills.json` names the skills each agent reads; the CLI refreshes it (`start`, `update-spec`,
+every Implementer `started`) and the Planner corrects it (`CLI skills --add/--drop`). A project
+skill on the same topic wins. Never copy a project's skills into the kit.
+
+## Chat log and telemetry
+
+Right before you spawn or resume an agent that `CLI next` did not already log (its answer says
+`logged`; Setup, the PR Watcher and team slices are yours), run `CLI log --stage <Role> --status
+started --note "<one line>"`: it starts that agent's clock and lights its desk in the office.
+Completion and retro notes: `orchestrator.md`; a slice logs with `--slice S<n>`, and a pause to ask the
+user adds `--wait-seconds S`. Speak in role names, one line per stage:
+`Reviewer: approved, 0 blocking → review.json`.

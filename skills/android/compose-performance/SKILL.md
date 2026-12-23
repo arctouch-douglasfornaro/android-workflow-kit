@@ -54,7 +54,7 @@ No backwards write: never write a state after it was read in the same pass (comp
 
 ## How to prove
 
-- If the ticket names jank: Layout Inspector / Compose recomposition counts, or the profiler the profile names. A green unit suite is not proof.
+- If the ticket names jank: a JVM or Robolectric Compose test that counts recompositions, on the base and on the change (never Layout Inspector), or the profiler the profile names. A green unit suite is not proof.
 - Do not add Macrobenchmark or a baseline profile unless the repo already has that pipeline (`android-performance`).
 
 ## Do not

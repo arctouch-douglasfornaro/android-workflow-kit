@@ -21,7 +21,7 @@ commit, so a change is judged against the run before it.
 
 1. **Pick the cases.** The developer named cases or an agent → those. Otherwise `EVAL affected`
    (`--since <ref>` for a change already committed): `run` lists the cases whose agent reads a changed
-   file (a role `.md` → that role's cases; a workflow `SKILL.md`, `orchestrator.md` or `review-rules.md` →
+   file (a role `.md` → that role's cases; a workflow `SKILL.md`, `execute.md`, `orchestrator.md` or `review-rules.md` →
    the end-to-end cases; `device-driving` → the device cases; an Android skill → the cases whose fixture
    picks it), `unchanged` the ones whose input (case, fixture, the files they read, the CLI) is the same
    as their last recorded run, with that score reused, and `uncovered` a changed instruction no case reads.

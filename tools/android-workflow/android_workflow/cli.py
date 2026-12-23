@@ -146,8 +146,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # The office's sound and the macOS notification when a run waits for the developer.
     "office": {"alerts": {"sound": True, "notify": True}},
     # Who runs a ticket's loop: `driver` (`CLI run`, driver.py: code, headless agents, a cheap model only for
-    # judgment steps) or `llm` (the session loops on `next`); `model`: the conductor subagent of the `llm` loop.
-    "orchestrator": {"mode": "driver", "model": "inherit", "step_model": "sonnet", "permission_mode": "auto",
+    # judgment steps) or `llm` (the session loops on `next`).
+    "orchestrator": {"mode": "driver", "step_model": "sonnet", "permission_mode": "auto",
                      "host": "claude", "progress": "silent"},
     # `autopilot start`: how much runs at once and how often it looks (autopilot.py, DEFAULTS).
     "autopilot": dict(AUTOPILOT_DEFAULTS),
@@ -3556,7 +3556,7 @@ def add_returned_args(parser: argparse.ArgumentParser, wait: bool = True) -> Non
     parser.add_argument("--seconds", type=float, help="next --returned: stage wall time, when the host measured it")
     parser.add_argument("--file", action="append", default=[], dest="files", help="next --returned: a file it changed")
     parser.add_argument("--conductor", metavar="ID",
-                        help="next: the conductor subagent driving this run (`start` → conductor.id); claims the run")
+                        help="next: the id of the driver of this run; claims the run")
     if wait:
         parser.add_argument("--wait", action="store_true",
                             help="block while the answer is a base build or emulator boot still under way")
@@ -5079,11 +5079,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     next_parser.add_argument("--dry-run", action="store_true", help="decide without recording or logging")
     next_parser.add_argument("--level", choices=LEVELS, help="express or standard, when `next` said choose_level")
     add_returned_args(next_parser)
-    conductor_parser = subparsers.add_parser("conductor", help="the conductor subagent that drives this run, if any")
+    conductor_parser = subparsers.add_parser("conductor", help="who drives this run, if anyone (its claim)")
     conductor_parser.add_argument("--target", required=True, type=Path)
-    conductor_parser.add_argument("--release", action="store_true", help="end its claim: the session drives the run again")
+    conductor_parser.add_argument("--release", action="store_true", help="end its claim: another driver or the session can drive the run")
     conductor_parser.add_argument("--handback", choices=("ASK", "SHOW", "BLOCKED"),
-                                  help="the conductor stops for the developer: notify them and show it in the office")
+                                  help="the driver stops for the developer: notify them and show it in the office")
     conductor_parser.add_argument("--why", default="", help="--handback: one line, the question or the blocker")
     run_parser = subparsers.add_parser(
         "run", help="drive a ticket from start to its PR's merge with no orchestrator session (driver.py)")
@@ -5440,12 +5440,6 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
         refresh_skills(target)  # which Android skills this ticket needs, from the ticket and its likely files
         if isinstance(result, dict) and not args.no_device:
             result = {**result, **_accounts_notice(target)}
-        if isinstance(result, dict):
-            from android_workflow.conductor import offer
-
-            conductor = offer(target, "android-workflow")
-            if conductor:
-                result = {**result, "conductor": conductor}
         return result, 0
     if args.command == "run":
         return run_command(args), 0

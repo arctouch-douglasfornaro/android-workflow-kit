@@ -14,7 +14,8 @@ The PR Watcher of `/android-workflow` (`CLI pr launch`) uses the same launcher w
 `CLI review finish` / `CLI pr finish` end a PR whose story is over (merged or closed): they remove its
 worktree (`CLI cleanup --pr N --force`) and stop the session the launcher started for it. The PID is
 the agent's own process (the launcher `exec`s it), whichever agent `review.inbox.agent` names, so
-nothing needs to know which agent runs. A session started by hand has no PID file and is never stopped.
+nothing needs to know which agent runs. A session started by hand has no PID file: `finish` stops it only
+when its working folder is the PR's checkout or the app's main checkout (`agent_session`).
 
 Starting a review builds the PR's code on this machine, so only PRs from this repository (never a
 fork) by authors with a trusted association (owner, member, collaborator) are launched; anything
@@ -859,7 +860,7 @@ def finish(target: Path, number: int, kind: str = "PR", hand_session: bool = Tru
     `kind` PR: a review session (`target` is the app's main checkout or the review worktree; its PID
     lives in the main checkout). `kind` WATCH: the PR Watcher of `/android-workflow` (`target` is the
     run's worktree, where its PID lives). An open PR keeps both; a session started by hand has no PID
-    file and keeps running."""
+    file and is found by its working folder (`hand_session`)."""
     from android_workflow.cleanup import cleanup, main_checkout
 
     target = target.resolve()

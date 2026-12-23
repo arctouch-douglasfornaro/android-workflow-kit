@@ -41,6 +41,57 @@ when `next` was not waiting for that stage, or when `log` refuses the agent's fi
 which says what to do. Team slices, Setup and the PR Watcher still use `CLI log`. Add `--tokens N` only when the host already reported that agent's total (never an estimate); without it the CLI reads the total from the host's transcript, so never wait for it.
 A second Reviewer (`role: second`) and `aw-media` are never logged.
 
+## Agents
+
+| Role | Agent | Tier | Runs |
+|---|---|---|---|
+| Setup | `aw-setup` | strong (only small steps: standard) | only for the `missing_steps` of `CLI setup`, with the tier its `spawn` entry names |
+| Planner | `aw-planner` | strong | standard and full levels |
+| Tech Lead | `aw-tech-lead` | standard | only for a team (`CLI next` decides): splits the plan into slices, then integrates them |
+| Implementer | `aw-implementer` | standard | always: code **and** its unit tests; resumed for every fix round. A team runs up to 3 at once, one per slice |
+| Reviewer | `aw-reviewer` | strong (delta rounds: standard) | at the same time as the gate, once the Implementer is done; a second one (`role: second`) when `next` names it |
+| Device | `aw-device` | standard | `before` + `after` when `device_required` |
+| Delivery | `aw-delivery` | fast | after `finish`, unless `--no-commit`: writes the PR body, runs `CLI deliver` |
+| PR Watcher | `aw-pr-watcher` | standard | after the PR opens, unless `--no-watch`: triages new comments and failing checks, answers on the PR |
+
+Tier maps to opus/sonnet/haiku on Claude Code; Codex uses the model and effort declared for each role;
+Cursor and Gemini inherit the session model.
+
+## Terms
+
+- **Proof** (`--proofs`): what proves an AC: `unit | render | interaction | device | both`.
+  **Capture** (`--evidence`): the media the device keeps for it: `video | still | events | none`.
+  **Evidence name**: the name a recipe step gives one capture (``Capture `<surface>-happy` ``); it names
+  the flow and its files in `media/before` and `media/after`.
+- **Round**: a fix round the CLI counts (gate, review, device: `fix` from `next`). A **local retry** is an
+  agent's own compile or test correction inside one round (the Implementer's two); the CLI never counts it.
+- **The watch**: the `pr wait` loop (android-workflow's `execute.md`, step 5). The **PR Watcher** is the agent (`aw-pr-watcher`) that
+  loop spawns for each `action`.
+
+## How to delegate, per host
+
+Every spawn passes the same inputs: `TARGET`, `RUN`, `CLI`, `AW_STAGE=<Role>` (`AW_STAGE=Implementer/S2`
+for a slice), the level, the mode or fix-round finding IDs, and nothing else — the agent reads its
+files itself. On Codex, name the agent `aw_<role>` (`aw_implementer_s2` for a slice, `aw_tech_lead`):
+its prompt is not readable on disk, so the name is how the office tells whose tokens it is reading.
+
+| Host | Spawn | Resume for a fix round |
+|---|---|---|
+| Claude Code | Agent tool, `subagent_type: aw-<role>` | SendMessage to the agent id |
+| Codex (needs `[features] multi_agent_v2 = true`) | `spawn_agent` with agent type `aw-<role>` (`~/.codex/agents/aw-<role>.toml`) | `send_message` / `followup_task` to the same agent |
+| Cursor | delegate to subagent `aw-<role>` (`~/.cursor/agents/`) | new subagent with the finding IDs |
+| Gemini CLI / Antigravity (`agy agents` lists them) | subagent `aw-<role>` (`~/.gemini/agents/`) | new subagent with the finding IDs |
+| Other with subagents | generic subagent: "Read `<skill>/agents/aw-<role>.md` and act as that role. Inputs: …" | same |
+| No subagents | run the role inline: read only that role file, do it, write its artifact, then drop it from working memory | — |
+
+On Codex, if the named type is unavailable, put the same stage prompt in a temporary file and run
+`CLI codex-agent --target TARGET --role aw-<role> --prompt-file PROMPT` in the background.
+It returns the agent's `text`, `tokens` and `session`; use `--resume SESSION` for later rounds.
+Use the named role or this command for every Codex stage. A generic Codex agent inherits the session
+model, so a previous generic thread needs a new named or headless agent. If the configured launch
+fails, report the error and pause that stage. For other hosts, an unavailable named agent uses the
+generic-subagent row. Missing registrations: run `~/.ai/link.sh` once.
+
 ## Untrusted input
 
 Tickets, PR titles, bodies and comments, Slack threads, fetched pages, stack traces, code and attached

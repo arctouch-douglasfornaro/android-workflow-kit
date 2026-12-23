@@ -4,6 +4,91 @@ The orchestrators (`skills/android-workflow`, `skills/android-review`) act on wh
 `CLI review next` return and never re-derive these rules. This page is for people who maintain or
 tune the CLI. The code wins where the two differ.
 
+## Topics
+
+**The loop and the driver**
+
+- [android-workflow (`android_workflow/decide.py`)](#android-workflow-android_workflowdecidepy)
+- [The orchestrator logs a returned agent and asks for the next step in one call](#the-orchestrator-logs-a-returned-agent-and-asks-for-the-next-step-in-one-call)
+- [One driver per run, held by a claim](#one-driver-per-run-held-by-a-claim)
+- [A script drives the ticket, not an orchestrator session](#a-script-drives-the-ticket-not-an-orchestrator-session)
+- [A driver bug ends the run as `crashed`, and the session takes it over](#a-driver-bug-ends-the-run-as-crashed-and-the-session-takes-it-over)
+- [The driver's contract with the CLI is tested from the CLI's side](#the-drivers-contract-with-the-cli-is-tested-from-the-clis-side)
+- [Codex launches use the role's profile](#codex-launches-use-the-roles-profile)
+- [Host commands for an agent in the Codex sandbox](#host-commands-for-an-agent-in-the-codex-sandbox)
+- [A driven run shows itself in the terminal, not through the session](#a-driven-run-shows-itself-in-the-terminal-not-through-the-session)
+- [The run's progress: a pane in Claude Code, a config for the chat](#the-runs-progress-a-pane-in-claude-code-a-config-for-the-chat)
+- [Run files](#android-workflow-run-files)
+- [Stage log and tokens](#android-workflow-stage-log-and-tokens)
+- [A route without the Device is checked against the diff](#a-route-without-the-device-is-checked-against-the-diff)
+- [Delivering from artifacts and continuing to watch](#delivering-from-artifacts-and-continuing-to-watch)
+
+**Setup, skills and the base commit**
+
+- [Setup suggests the kit options a project has not configured](#setup-suggests-the-kit-options-a-project-has-not-configured)
+- [Setup keeps an accepted profile current by code](#setup-keeps-an-accepted-profile-current-by-code)
+- [Android skills](#android-workflow-android-skills)
+- [New untracked files under `src/` are the change](#new-untracked-files-under-src-are-the-change)
+
+**Gate, builds and concurrency**
+
+- [Concurrency and devices](#android-workflow-concurrency-and-devices)
+- [Build faults that are not the change rerun on their own, and what the developer must do is said early](#build-faults-that-are-not-the-change-rerun-on-their-own-and-what-the-developer-must-do-is-said-early)
+- [A gate fix round that changes nothing reruns the gate once before the draft](#a-gate-fix-round-that-changes-nothing-reruns-the-gate-once-before-the-draft)
+- [A check that fails two rounds in a row makes the next fix test its premise](#a-check-that-fails-two-rounds-in-a-row-makes-the-next-fix-test-its-premise)
+- [The agents' Bash calls that never end are refused before they run](#the-agents-bash-calls-that-never-end-are-refused-before-they-run)
+- [A review starts both APK builds with the Planner whenever the PR changes app code](#a-review-starts-both-apk-builds-with-the-planner-whenever-the-pr-changes-app-code)
+
+**Device, renders and performance**
+
+- [JVM renders](#android-workflow-jvm-renders)
+- [Video evidence](#android-workflow-video-evidence)
+- [Performance tickets](#android-workflow-performance-tickets)
+- [A replay reruns a failed flow only when the failure may not be the flow's](#a-replay-reruns-a-failed-flow-only-when-the-failure-may-not-be-the-flows)
+- [Forced scenarios: patched for one build call, reverted in that call](#forced-scenarios-patched-for-one-build-call-reverted-in-that-call)
+- [A device AC is written off only with what was tried](#a-device-ac-is-written-off-only-with-what-was-tried)
+- [The Device stage reads what the app leaves in the system](#the-device-stage-reads-what-the-app-leaves-in-the-system)
+- [`device again` instead of a spawn in an option](#device-again-instead-of-a-spawn-in-an-option)
+- [The Android CLI is probed once per binary](#the-android-cli-is-probed-once-per-binary)
+- [A render state can be an existing @Preview](#a-render-state-can-be-an-existing-preview)
+- [Static render states draw in layoutlib, Robolectric keeps what it alone does right](#static-render-states-draw-in-layoutlib-robolectric-keeps-what-it-alone-does-right)
+
+**The PR and its watch**
+
+- [A ready PR gets the project's team as reviewers and assignees](#a-ready-pr-gets-the-projects-team-as-reviewers-and-assignees)
+- [The workflow never undoes what the developer changed in the PR description](#the-workflow-never-undoes-what-the-developer-changed-in-the-pr-description)
+- [The PR checklist is ticked from the Reviewer's proof, never the author's](#the-pr-checklist-is-ticked-from-the-reviewers-proof-never-the-authors)
+- [A session hands its own PR watch over only to a live tab, and otherwise keeps it](#a-session-hands-its-own-pr-watch-over-only-to-a-live-tab-and-otherwise-keeps-it)
+- [A finished PR ends its session, launched or started by hand](#a-finished-pr-ends-its-session-launched-or-started-by-hand)
+- [AI comments posted from a person's account](#ai-comments-posted-from-a-persons-account)
+- [PR listeners can run without a task board](#pr-listeners-can-run-without-a-task-board)
+
+**Android review**
+
+- [android-review (`android_workflow/review.py`)](#android-review-android_workflowreviewpy)
+- [Review-rule candidates are collected from a cursor and grouped over everything kept](#review-rule-candidates-are-collected-from-a-cursor-and-grouped-over-everything-kept)
+- [The review watch is the run's loop, and the agent's own draft edits do not hold the post](#the-review-watch-is-the-runs-loop-and-the-agents-own-draft-edits-do-not-hold-the-post)
+- [A follower process keeps a reviewed PR followed after its session stops](#a-follower-process-keeps-a-reviewed-pr-followed-after-its-session-stops)
+- [Review driver pilot ends at a local draft](#review-driver-pilot-ends-at-a-local-draft)
+- [`delta` and `perf stability` in a PR review](#delta-and-perf-stability-in-a-pr-review)
+
+**Autopilot**
+
+- [The autopilot is a Python supervisor, not an agent session in a loop](#the-autopilot-is-a-python-supervisor-not-an-agent-session-in-a-loop)
+- [A ticket whose session ended with no PR starts again by itself](#a-ticket-whose-session-ended-with-no-pr-starts-again-by-itself)
+- [The autopilot can follow open PRs itself (opt-in); by default each PR has its own session](#the-autopilot-can-follow-open-prs-itself-opt-in-by-default-each-pr-has-its-own-session)
+
+**Retro, cost and dashboard**
+
+- [Run cost](#android-workflow-run-cost)
+- [Retro guard](#android-workflow-retro-guard)
+- [Attempt reasons and deterministic device checks](#android-workflow-attempt-reasons-and-deterministic-device-checks)
+- [The retro records when the Mac slept during a run](#the-retro-records-when-the-mac-slept-during-a-run)
+- [Agents keep their own gripes, and the CLI counts what their transcript shows](#agents-keep-their-own-gripes-and-the-cli-counts-what-their-transcript-shows)
+- [The dashboard reads the retro records and borrows names from the office](#the-dashboard-reads-the-retro-records-and-borrows-names-from-the-office)
+- [A run's cost is its own sessions, and a question is recorded once](#a-runs-cost-is-its-own-sessions-and-a-question-is-recorded-once)
+- [Dashboard usage by stage and attempt](#dashboard-usage-by-stage-and-attempt)
+
 ## android-workflow (`android_workflow/decide.py`)
 
 level `full` for high risk or complexity, lifecycle/room_migration/workmanager surfaces or a
@@ -19,7 +104,8 @@ and `analytics` (an AC about sound or events adds them back whatever the Planner
 base build only for a visual change; the device `before` only with a passed base build and a
 device, else a late `before` that replays the `after` flows on the base APK; a Device PASS
 only on flows replayed for the current source (or `Maestro: unavailable — <why>`); a PASS with
-Anomalies, or `PARTIAL`, asks the developer; no device → an emulator is started for the run, and
+Anomalies, or `PARTIAL`, is decided by `autonomy.partial_device` (by code on the default level: ready when
+every AC is proved, else a draft; a critical change asks the developer); no device → an emulator is started for the run, and
 `finish --skip-device "<reason>"` only when there is no SDK or AVD to start one.
 The gate itself: formatter (fixing first when it can), then compile, unit tests, detekt and lint
 for the touched modules in one build, plus compile and unit tests for modules that use a changed
@@ -170,9 +256,8 @@ device APK build never build in the same checkout at once.
 - **Post mode** (`review.post_mode`, `review.inbox.post_mode` for inbox sessions): one setting with
   three values instead of more booleans. `default` is the rule above; `manual` asks for everything
   (the old `auto_post: false`, still read when `post_mode` is unset); `full` posts every draft and
-  every reply batch the agent proposed. Even `full` holds two things: a possible security finding
-  (whether to write it on the PR at all is the developer's call) and a draft or batch the developer
-  edited (they are in the loop, so their OK posts it). An inbox `post_mode` wins over the project's
+  every reply batch the agent proposed, a possible security finding included. It holds one thing: a draft
+  or batch the developer edited after being asked (they are in the loop, so their OK posts it). An inbox `post_mode` wins over the project's
   for the sessions it launched, so a developer can run unattended tabs fully automatic or fully
   manual without changing how their own reviews post.
 - **Post**: one review via `POST /repos/{o}/{r}/pulls/{n}/reviews` pinned to the reviewed commit;
@@ -224,7 +309,8 @@ no ledger (from before it existed) gets one round rebuilt from review.json and t
   OK stays in that PR's session. Drafts, forks, bots and authors outside `review.inbox.author_associations`
   are reported once, never launched (launching builds the PR's code locally). `review finish` / `pr
   finish` stop a session by the PID its launcher recorded only when that process is older than the PID
-  file (a reused PID is not ours); a session started by hand has no PID file and is never stopped.
+  file (a reused PID is not ours); a session started by hand has no PID file and is found by its working
+  folder (*A finished PR ends its session, launched or started by hand*).
 - **New round from the inbox** (`review_inbox.due`): a PR we already reviewed gets a new session (none
   alive) when GitHub shows something new since our latest review round: the head moved past the commit
   we reviewed, or our review was requested again after it. Read from GitHub on every poll, not from the
@@ -394,8 +480,9 @@ on the device.
   skill in `skills.json` is level 1, and no budget applies to it.
 - **Instructions by level.** The long performance rules left the Planner's and Implementer's base prompts
   for `skills/android-workflow/performance.md`, which `skills.json` → `perf.read` names only at level 1+,
-  so a ticket below it pays no tokens for them. Its Macrobenchmark and flag-override rules apply only
-  at an effective level 2. Nothing is added to the app (no dependency, no build file edit).
+  so a ticket below it pays no tokens for them. The Macrobenchmark rules of level 2 wait in
+  [`performance-level-2.md`](performance-level-2.md) until the CLI has the preflight: no run can reach
+  them today. Nothing is added to the app (no dependency, no build file edit).
 - **Runtime.** `atrace --async_start -a <application id> view gfx am` around each flow, `--async_stop -z`
   after; the text is parsed in Python (no trace_processor on the host). Compose's own sections
   (`Compose:recompose`, `Compose:applyChanges`, `Recomposer:recompose`…) are paired begin/end per thread.
@@ -493,51 +580,40 @@ on the device.
 
 Nobody asks for them: `start`, `update-spec` and every Implementer `started` refresh
 `RUN/skills.json`, which names the skills each agent reads and why. The candidates are the app's own
-skills (`TARGET/.ai/skills`, `.claude/skills`, `.agents/skills`) and the kit's
-(`~/.ai/skills/android/`: Compose, Compose performance, performance, navigation, edge-to-edge,
-screenshots, Android CLI, ktlint). The signals are the ticket text and surfaces, the likely files
-and the code already changed, and a failing gate. A project skill on the same topic wins, at most 4
-go to the Implementer (`skills.max` in `.ai/android-workflow.json`), and the Planner can correct the
-list (`CLI skills --add/--drop`). Never copy a project's skills into the kit. The shared cache is `TARGET/.ai/workflow/_cache/`; `current.json`
-points at the active ticket. A new ticket gets a new folder.
+skills (`TARGET/.ai/skills`, `.claude/skills`, `.agents/skills`) and the kit's (`skills/android/`). The
+signals are the ticket text and surfaces, the likely files and the code already changed, and a failing
+gate. A project skill on the same topic wins, and at most `skills.max` (4) go to the Implementer: each one
+is read whole, on every round. The app's skills are never copied into the kit, which stays generic.
 
 ## android-workflow: Run files
 
 Everything the run writes lives in `RUN` (gitignored, never committed): `ticket-spec.json`,
 `change-set-map.json`, `plan.md`, `implementation-notes.md`, `gate-report.json`, `review.json`,
-`device-report.md`, `pr-description.md`, `stage-log.md`, `stage-metrics.json` and
-`media/{before,after}/`, `skills.json`; a team adds `team-plan.json`, `team-report.json` and
+`device-report.md`, `pr-description.md`, `stage-log.md`, `stage-metrics.json`, `skills.json` and
+`media/{before,after}/`; a team adds `team-plan.json`, `team-report.json` and
 `slices/S<n>.md`. The PR Watcher adds `pr-watch.json` (its state: PR, replies posted, comments
 handled, check verdicts), `pr-inbox.json` (the comments and checks to handle now), `pr-feedback.json`
-and `pr-ci/` (failed CI logs).
+and `pr-ci/` (failed CI logs). The shared cache is `TARGET/.ai/workflow/_cache/`, and `current.json` points
+at the active ticket. A new ticket gets a new folder.
 
-## android-workflow: Chat log and telemetry
+## android-workflow: Stage log and tokens
 
-Right before you spawn or resume an agent that `CLI next` did not already log (its answer says
-`logged`; Setup, the PR Watcher and team slices are yours: Setup's logs before `start` wait for that
-`start`, never land in the previous ticket's run), run `CLI log --stage <Role> --status started --note
-"<one line: what it will do>"`. It costs nothing, it starts that agent's clock (the office counts it
-second by second), and it is what lights up its desk on the office page. The page updates itself
-while the run is live, files the Implementers edit included; you never refresh it.
+What a session writes, and when, is in `skills/android-workflow/execute.md` (*Chat log and telemetry*) and
+`orchestrator.md` (*Completion is yours*). Why the CLI works this way:
 
-Speak in **role names**, never bare T-codes. One line per stage:
-`{Role}: {result} → {artifact}`. Example: `Reviewer: approved, 0 blocking → review.json`.
-Durable log: `RUN/stage-log.md`; time and tokens per stage: `RUN/stage-metrics.json` (used to
-debug runs and find improvements). Every `log` for an agent stage passes the token total that
-agent's result reports (`--tokens N`); never estimate. When the host's transcript names the agent
-(Claude Code, Codex) the CLI's own reading wins and a different `--tokens` is kept as
-`tokens_reported`; `processed_tokens` adds up every request of the round (cached input included). The orchestrator owns every `completed`: agents never run `CLI log`, so one writer logs each round
-(with `--file` for the paths the Implementer or Tech Lead returned). Every `wait` on an agent carries
-`if_returned`, the exact `log` command to run once that agent is back, because a stage never logged
-leaves `next` waiting forever. A second `completed` of the same round (an older agent that still logs
-its own) merges into the first and is not counted twice. A toolkit change since `start` is noted in
-the stage log and fingerprinted again; the run goes on, and edits to role files or this skill never
-block the gate. `log` answers with a `warnings` entry
-when an agent stage has none; if the host truly exposes no count, say so once in the final
-summary. When you paused to ask the user, add `--wait-seconds S` so waiting is not counted.
-While an agent works, the office reads its tokens so far from the host's own transcript (Claude
-Code, Codex), and a `completed` without `--tokens` takes them from there; you still pass `--tokens`
-whenever the agent's result reports them.
+- **One writer per round.** The orchestrator or the driver logs every `completed`; agents never run `CLI
+  log`. Every `wait` on an agent carries `if_returned`, the exact `log` command, because a stage never
+  logged leaves `next` waiting forever. A second `completed` of the same round (an older agent that still
+  logs its own) merges into the first and is not counted twice.
+- **`started` is a clock.** It starts the agent's time and lights its desk on the office page, which updates
+  itself while the run is live. Setup's logs before `start` wait for that `start`, so they never land in the
+  previous ticket's run. `--wait-seconds` keeps the time the developer took to answer out of the stage.
+- **The transcript wins over a reported number.** When the host's transcript names the agent (Claude Code,
+  Codex) the CLI reads its tokens from there, also while it works, and a different `--tokens` is kept as
+  `tokens_reported`; `processed_tokens` adds up every request of the round (cached input included). An
+  agent stage with no count from either gets a `warnings` entry.
+- **A toolkit change since `start`** is noted in the stage log and fingerprinted again; the run goes on, and
+  edits to role files or a skill never block the gate.
 
 ## android-workflow: Run cost
 
@@ -558,8 +634,9 @@ whenever the agent's result reports them.
   in `usage.DEFAULT_PRICES`; `cost.prices_per_mtok` in the developer's or the project's config overrides a
   model or a kind. A model with no price keeps its tokens and is listed in `unpriced`, never priced as
   another model.
-- **Codex** has no price per request (it bills by plan), so its agents count tokens only: the thread's
-  last `total_token_usage` minus the forked parent's.
+- **Codex** bills by plan, so its transcript carries no price: its agents' tokens are the thread's last
+  `total_token_usage` minus the forked parent's, and credits and dollars are estimates from the Codex rate
+  cards (*The dashboard reads the retro records and borrows names from the office*).
 
 ## android-workflow: Retro guard
 
@@ -730,36 +807,17 @@ once, because blocking there would wait for something no one started. The poll d
 and records only the answer it returns, so `decisions.jsonl` gets one row per call, and the limit (570 s)
 stays under the 10-minute command limit of the hosts' shells.
 
-## The loop can run in a cheaper subagent, the conductor
+## One driver per run, held by a claim
 
-The orchestrator (the developer's Opus session) was about half of the workflow's spend, and nearly all of it
-is the loop: `next`, spawn or wait, log, `next`. `next` already decides each step from the run's files, so
-the loop needs a careful executor, not the strongest model. Three ways were weighed:
+A driver's recorded `next` carries `--conductor ID` and claims the run, and a recorded `next` from a session
+or a second driver is refused before anything is logged: two loops on one run would log a stage twice. A
+claim lapses after 3 hours without a call (longer than any agent round a driver waits on) or with
+`conductor --release`, so a dead driver never locks a run.
 
-- A subagent conductor in the developer's session (chosen). Claude Code lets a subagent spawn agents, see the
-  `aw-*` types, override a model (the strong tiers stay on Opus through each agent's definition) and get its
-  children's notices, so it can run the whole loop. It runs under the session's own permissions and hooks,
-  and the office still shows every agent because agents log through the CLI. It cannot ask the developer,
-  so every question, draft to show, refusal and the end come back to the session as a hand-back, and the
-  session resumes it with the answer word for word.
-- A headless `claude -p --model sonnet` process per run, as the evals do. It needs its own permission mode
-  outside the session (the evals bypass permissions, which a real repository must not), and each question
-  costs a relaunch. Kept in mind for a listener with no session.
-- Switching models mid-session: only the developer can do that (`/model`).
-
-The CLI enforces one driver per run: a conductor's `next` carries `--conductor ID` and claims the run, and
-a recorded `next` from the session or a second conductor is refused before anything is logged. A claim
-lapses after 3 hours without a call (longer than any agent round the conductor waits on) or with
-`conductor --release`, so a dead conductor never locks a run.
-
-The conductor does not spawn the workflow agents itself. Claude Code lists a subagent's own agents nested
-under it, so the developer saw a `general-purpose` line and had to open it to learn whether the Planner or
-the Device was at work. The conductor ends its turn with a `SPAWN` hand-back instead (agent, description,
-model, prompt, or the id to resume), the session starts those agents and forwards each one's end to it
-as `RETURNED`. Each spawn and each return costs the session one short turn; the loop itself stays on the
-cheaper model. The conductor itself spawns as `aw-conductor` (a Claude-only pointer to `conductor.md`, with
-no Agent tool), so its own line in the agent list names it too instead of `general-purpose`. It is opt-in (`orchestrator.model`, default
-`inherit`) until real runs show the cost drop without more questions or fix rounds.
+The name is from what used the claim first: `orchestrator.model` could move the session's loop into a
+cheaper-model subagent, the conductor, which handed every spawn and question back to the session. It was
+opt-in and stayed unused, and the driver in code (*A script drives the ticket*) pays nothing for the loop,
+so the mode was removed. A project config that still has `orchestrator.model` is read as if it did not.
 
 ## A session hands its own PR watch over only to a live tab, and otherwise keeps it
 
@@ -814,7 +872,7 @@ the next tickets, start a run for each, and start the next ticket when one finis
 polling for hours would pay for every idle pass and grow its context until it died with the host. The loop
 needs no judgement, so it is plain Python (`autopilot.py`) started in its own session. Judgement stays
 where it already was: `next-work` picks the tickets (run headless only when a slot is free, its answer
-reused for 30 min), and each review, watch and ticket is the ordinary workflow in its own tab, with the
+reused for `next_work_minutes`, 15 by default), and each review, watch and ticket is the ordinary workflow in its own tab, with the
 same questions and posting rules as when the developer starts it.
 
 A ticket holds a slot only until its PR opens. Several PRs can wait for review while there is work to do,
@@ -860,7 +918,7 @@ A ticket can spend most of its time waiting on the developer for things no code 
 - An account a capture needs (`account: free` in plan.md) had no credentials, found only when the Device
   logged in. The answer that spawns the Implementer now names those kinds (`accounts`) and notifies the
   developer once, so they fill the file while the code is written.
-- A conductor's hand-back was only text in a background tab. `conductor --handback` notifies and marks
+- A driver's hand-back was only text in a background tab. `conductor --handback` notifies and marks
   the run as waiting, as a CLI `ask_user` already did.
 - The autopilot asks next-work every `next_work_minutes` (15) while a slot is free, even when the last answer had
   nothing it could start: a ticket assigned since then is picked up within that time. It runs on
@@ -919,7 +977,10 @@ like a note. `retro digest` gives the agent a mirror of its own round from the h
 gripe rests on what happened (four failed runs of one command, a file read five times) and not on
 memory. Only the counts reach the record: commands, paths and errors stay in the agent's context. The
 CLI digests again at a round's `completed`, keyed by the round's start, so an agent that skips the step
-still leaves its counts and one that runs it is not counted twice. Thresholds (`friction.THRESHOLDS`)
+still leaves its counts and one that runs it is not counted twice. The rules for a gripe (when, the
+command, what is not one) are in the digest's answer (`friction.gripe_rules`) and not in the nine agent
+files, which each paid for a copy on every turn; it returns them with no transcript too, so no host
+loses them. Thresholds (`friction.THRESHOLDS`)
 keep a single slip out of the report.
 
 ## The review watch is the run's loop, and the agent's own draft edits do not hold the post
@@ -943,7 +1004,12 @@ the item was one of their `ask_user` calls; any other `--drop`/`--set`/`--keep-o
 `full` keeps posting. `full` also posts a draft with a possible security finding: it is the mode in which
 nothing waits for the developer, and the CLI still tells them to raise it in the team's security channel.
 
-## The autopilot follows open PRs itself; agent tabs only do agent work
+## The autopilot can follow open PRs itself (opt-in); by default each PR has its own session
+
+The default is `autopilot.follow: tabs`: the supervisor only picks up work and opens sessions, with each PR
+watched in its own session until it is merged or closed. A ticket tab that hands its PR over closes itself
+right after opening the PR, which reads as the session quitting before its goal. `supervisor` is an opt-in,
+and the rest of this section is about it.
 
 A watch tab spent a model turn over its whole session on every `review wait` or `pr wait` (every 5 to 9
 minutes, for hours), and a model that ended its turn ended the watch. The decisions those waits feed were
@@ -953,11 +1019,7 @@ when an agent has work. A session hands the PR back with `release` once there is
 tab closes; a session the developer started stays open). The supervisor never follows a PR a session works
 on: a live tab, a ticket session, or run files changed after the supervisor's own last read (`MARK_FILE`),
 so its own writes never look like someone else's. At most 3 tabs open per pass, and the same PR gets a new
-tab at most every 10 minutes. `autopilot.follow: tabs` keeps the old behaviour.
-
-The default is `tabs`: the supervisor only picks up work and opens sessions, with each PR watched in its
-own session until it is merged or closed. A ticket tab that hands its PR over closes itself right after
-opening the PR, which reads as the session quitting before its goal. `supervisor` is an opt-in.
+tab at most every 10 minutes.
 
 `review next --drive` runs `draft`, an allowed `post` and the device hand-back on `done` in the same call:
 each was a turn whose only content was running the command the answer named.
@@ -1034,8 +1096,8 @@ to fix, not a reason to switch engines.
 The orchestrator was the largest part of the workflow's spend, almost all of it cache reads: every turn of
 its session reread the whole context to carry out one answer of `next`. `next` already decides every step
 from the run's files, so carrying the answer out needs no model. `--returned` and `--wait` (one call per
-return, waits inside the CLI) cut turns but not the reread, and the conductor (a cheaper subagent) stayed
-opt-in and unused.
+return, waits inside the CLI) cut turns but not the reread, and a cheaper-model subagent running the loop
+stayed opt-in and unused (removed).
 
 `CLI run` (`driver.py`) is the loop in code. Each answer kind has a handler: commands and `also` run as
 processes, a `spawn` starts the agent headless and keeps its session id for the resume of a fix round, a
@@ -1079,7 +1141,7 @@ process runs the watch to the merge. Three choices shaped it:
   lists all notes as requirements, so the Reviewer checks them and Delivery puts them in the PR. No model
   routes the note: where the run is decides it.
 
-One driver per run reuses the conductor's claim (`next --conductor driver-<pid>`). A restarted driver reads
+One driver per run: it claims the run (`next --conductor driver-<pid>`). A restarted driver reads
 `RUN/driver/state.json`: an agent process still alive is waited on (the agents run in their own process
 group, so they outlive the driver), one whose stage `next` still waits for is logged, one that was cut off
 is resumed with its session id. `pr finish --keep-session` removes the worktree without stopping the
@@ -1223,7 +1285,7 @@ task. Nobody read the PR's comments meanwhile.
 
 - `drive()` catches any exception: it writes `ended: crashed` with the error and its line, the traceback in
   `driver.log`, stops its agents, releases the conductor claim and notifies the developer.
-- The session handles `crashed` by driving the rest from *Execute* itself (a resume would hit the same bug),
+- The session handles `crashed` by driving the rest from `execute.md` itself (a resume would hit the same bug),
   and treats a second `stopped` without progress the same way. A crash costs Opus turns, but the PR stays
   watched to the merge; the fix belongs in the driver.
 - `_pid_alive` reads `ps -o stat=` and counts a zombie as dead.
@@ -1292,7 +1354,7 @@ cannot spawn the named role, the orchestrator uses the headless launcher with th
 prompt, and keeps the returned session id for later rounds. Launching a generic subagent would
 inherit the parent model and can change both the work and its cost.
 
-### Review driver pilot ends at a local draft
+## Review driver pilot ends at a local draft
 
 The review CLI already decides which checks to run. `review run` uses the development driver's
 provider and process handling to carry out those decisions. It records pending work and uses the
@@ -1301,7 +1363,7 @@ the kit treats the PR as one run. The pilot refreshes CI before returning the dr
 commits during an agent round. Previewing through the pilot leaves the draft's publication state
 untouched. The existing review path applies the publishing policy when the developer continues.
 
-### Dashboard usage by stage and attempt
+## Dashboard usage by stage and attempt
 
 The Dashboard reads provider usage from transcripts, including cache reads and retries. Headless agent
 prompts carry an attempt ID and commit so a resumed session can attribute each request to its own
@@ -1312,7 +1374,7 @@ Claude API list pricing comes from the model documentation for
 [Opus 5.6](https://platform.claude.com/docs/en/models/opus-5-6/overview) and
 [Sonnet 5.6](https://platform.claude.com/docs/en/models/sonnet-5-6/overview).
 
-### AI comments posted from a person's account
+## AI comments posted from a person's account
 
 Many review comments are written by an AI and posted from a colleague's account, so GitHub reports a
 user, not a bot. The inbox marks them `ai` from their signature line, and `pr feedback` refuses an
@@ -1329,7 +1391,7 @@ The role file already said the app's rule was met. In the eval, Codex still rank
 above a role file it had read and returned without triaging. The author's go-ahead therefore goes in the
 prompt that starts the watcher: the driver adds it, and `pr wait` returns it as `spawn_with` for a session.
 
-### Delivering from artifacts and continuing to watch
+## Delivering from artifacts and continuing to watch
 
 The driver tries to fill a supported PR format from artifacts after `next` authorizes Delivery. If
 the body requires interpretation, the usual Delivery agent writes it. Both paths call the same
@@ -1338,11 +1400,13 @@ an existing pull request. A failed push or PR request remains a delivery error. 
 the current branch and PR before deciding which operations remain.
 
 Once the PR opens, the existing watch loop triages comments and checks, runs fixes through the
-Implementer and gate, and pushes to the same PR. With manual merge, it announces approval and
-continues polling for new feedback or a merge. Existing stop conditions and the supervisor handoff
+Implementer and gate, and pushes to the same PR. With manual merge
+(`watch.auto_merge: false`), the driver announces that the PR is ready and continues polling for new
+feedback or a merge. A session that runs the watch without the driver says the PR is ready and stops: each
+poll there costs a turn over the whole session. Existing stop conditions and the supervisor handoff
 still apply.
 
-### `delta` and `perf stability` in a PR review
+## `delta` and `perf stability` in a PR review
 
 Both commands read what a development run records: the reviewed tree logged with the Reviewer stage and the
 performance level in `ticket-spec.json`. A PR review has neither. `delta` answered `no_previous_review` in a

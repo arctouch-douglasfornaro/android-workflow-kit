@@ -10,9 +10,8 @@ decides the level from the ticket and the code and keeps it, with its reason, in
   code (a lazy list or grid, a pager, scroll/fling, an animation, image loading): the CLI's replay measures each flow
   (Compose trace, frames, memory, cold start, medians of several runs, base against change) and
   `CLI perf stability` diffs the Compose compiler reports. No release or benchmark build.
-- **2**: an explicit performance ticket that asks for frame, startup or benchmark numbers, or names
-  Macrobenchmark: a benchmark build too. Until the kit has its preflight, the CLI caps the level at 1
-  and says so in `perf.reason` ("no preflight yet"): plan and build nothing of level 2 then.
+- **2** is asked for by a ticket that wants frame, startup or benchmark numbers. The CLI caps it at 1 until
+  the kit has a preflight and says so in `perf.reason`: plan and build nothing more than level 1.
 
 Each level has a time budget (`perf.budget_minutes`); past it, or when a precondition fails, the CLI
 drops the level by one and writes why in `perf.reason`. Nobody asks the developer about it and it
@@ -38,15 +37,10 @@ never ask the developer for a device, a tool or a flag toggle to measure:
   level the CLI computed is wrong for this ticket (a change with nothing worth measuring on a device, or a
   ticket that really asks for numbers): `CLI update-spec --target TARGET --perf-level 0|1|2|none
   --perf-reason "<why>"`. The reason goes in the PR.
-
-Only at an effective level 2 (`perf.level` is 2, never while `perf.reason` says "no preflight yet"):
-- **Benchmark:** when the project has a Macrobenchmark module the plan adds a scenario for the
-  interaction run with
-  `-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR`, 5+ iterations,
-  base then change on the same machine, compared only relatively and labeled indicative in the PR.
 - **Flags:** a remote flag the measured build needs on comes from the app's debug-only override (grep
-  the debug source set, debug menu or launch extras for it); plan to make it available to the benchmark
-  build type (source set or fallback), never hardcode it in production code. None exists → ask.
+  the debug source set, debug menu or launch extras for it), never hardcoded in production code. None
+  exists → ask.
+
 
 ## Implementer
 
@@ -54,10 +48,3 @@ Before editing production code, write what the plan names to measure and run it 
 then again after the change: a JVM or Robolectric Compose test that counts compositions of the
 composables under test (never Layout Inspector). Both numbers go under a `Performance` line in the
 notes, base → change, emulator ones marked indicative, with the level (`Performance level 1: …`).
-
-Only at an effective level 2, and only when the plan names one: a Macrobenchmark scenario. Run its
-Gradle task on the serial that `CLI emulator --target TARGET --wait-free` leases to this run, with the
-plan's iterations and, on an emulator,
-`-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR`. That task is the
-one `connected*AndroidTest` you may run. A flag the measured build needs on comes from the app's
-debug-only override made available to the benchmark build type, never hardcoded in production code.

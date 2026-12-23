@@ -19,10 +19,10 @@ the current workspace when it has `settings.gradle(.kts)`, else ask for the path
 
 The supervisor does the work, not this session: it is plain Python running in the background, and each
 review and ticket gets its own agent session in a new tab, exactly as when the developer starts it by hand.
-Open PRs (ours and the ones we reviewed) are followed by the supervisor itself (`autopilot.follow:
-supervisor`): it reads each one every pass, merges, syncs or finishes by code, and opens a tab only when an
-agent has work (replies, new commits, review comments, a failing check, a conflict); that tab hands the PR
-back when it is done. This session starts it, reports, and ends.
+Each open PR is watched in its own session until it is merged or closed (`autopilot.follow: tabs`, the
+default); the supervisor opens a watch tab for one with no live session. With `autopilot.follow: supervisor`
+it follows the PRs itself and opens a tab only when an agent has work. This session starts it, reports, and
+ends.
 
 ## Actions
 
@@ -45,9 +45,9 @@ back when it is done. This session starts it, reports, and ends.
 
 `CLI autopilot status --target MAIN`, then at most eight lines: running or not (and the agent), tickets
 in progress (`in_progress`, with `status`), what waits for the developer (`waiting_for_you`: name the
-tab, `workflow <ID>`), reviews running, the PRs being followed (`following`: number, ours or reviewed, and
-`action`, where `wait` means nothing to do yet; the supervisor follows them without a tab, so an empty
-`watch_tabs` never means no PR is watched) and any PR watch tabs, the next tickets (`next_work.tickets`; an `error`
+tab, `workflow <ID>`), reviews running, the PR watch tabs (`watch_tabs`; a PR whose ticket session is still
+open is watched there), the PRs the supervisor follows itself (`following`, only with `follow: supervisor`:
+number, ours or reviewed, and `action`, where `wait` means nothing to do yet), the next tickets (`next_work.tickets`; an `error`
 there in one line; `next_work.not_started`: each suggested ticket it did not start, with the reason), and `errors` or `tickets_paused` when present. The log is `log`.
 
 ### pause / resume / stop

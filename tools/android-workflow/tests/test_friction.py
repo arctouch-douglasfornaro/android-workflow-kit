@@ -150,7 +150,31 @@ class DigestTests(Base):
     def test_no_transcript_is_unavailable(self) -> None:
         self.assertEqual(friction.digest(self.app.root, "device")["status"], "unavailable")
         with self.assertRaises(ValueError):
-            friction.digest(self.app.root, "media")
+            friction.digest(self.app.root, "gate")
+
+    def test_the_gripe_rules_come_back_with_and_without_a_transcript(self) -> None:
+        self.transcript([(10, "use", self.use("a", "Bash", command="ls")), (11, "result", self.result("a"))])
+        found = friction.digest(self.app.root, "device")
+        self.assertEqual(found["status"], "ok")
+        for stage in ("device", "implementer", "media"):  # the last two have no transcript
+            rules = (found if stage == "device" else friction.digest(self.app.root, stage))["gripe_rules"]
+            self.assertIn(f"--target {self.app.root} --stage {stage} --cause", rules["command"])
+            for cause in retro.NOTE_CAUSES:
+                self.assertIn(cause, rules["command"])
+            self.assertIn("stale feature-map row", rules["keep_one_when"])
+            self.assertIn("at most 3", rules["keep_one_when"])
+            self.assertIn("never the app", rules["write_about"])
+            self.assertIn("more generically once", rules["write_about"])
+            self.assertIn("your own slip", rules["not_a_gripe"])
+            self.assertIn("Gripes: none", rules["report"])
+
+    def test_every_agent_points_to_the_rules_of_its_own_stage(self) -> None:
+        agents = Path(__file__).resolve().parents[3] / "skills/android-workflow/agents"
+        for path in agents.glob("aw-*.md"):
+            stage = path.stem[len("aw-"):].replace("-", "_")
+            text = path.read_text(encoding="utf-8")
+            self.assertIn(f"`CLI retro digest --target TARGET --stage {stage}", text, path.name)
+            self.assertIn("gripe_rules", friction.digest(self.app.root, stage), path.name)
 
     def test_codex_calls_skip_the_forked_history(self) -> None:
         path = self.home / "rollout.jsonl"

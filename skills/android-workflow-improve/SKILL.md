@@ -103,7 +103,7 @@ from the kit or any other folder without `--rules`, the step is skipped and the 
    - No case covers the behavior: add one first (`skills/eval-playbook/SKILL.md`, Add a case) that fails
      on the old instructions for the reason the records show, on a synthetic fixture.
    - Run the evals with the `eval-playbook` skill, as AGENTS.md says: an `aw-X.md` edit runs that
-     agent's cases, a `SKILL.md` edit runs all of them; compare with `EVAL report`. A drop of 1 point or
+     agent's cases, a workflow `SKILL.md` edit the end-to-end cases (`EVAL affected` lists them); compare with `EVAL report`. A drop of 1 point or
      more, or a failed check, is a regression: fix the instruction or revert the item, and say which.
    - `CLI retro guard [--kit KIT]` passes. A finding → rewrite those lines without the app's names.
    - A CLI check the developer approved: its unit tests pass, and `tools/android-workflow/README.md` says

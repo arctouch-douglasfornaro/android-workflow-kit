@@ -396,6 +396,9 @@ class DriverTest(unittest.TestCase):
         self.assertEqual(agents.names(), ["step"])
         self.assertIn('"something_new"', agents.launched[0]["prompt"])
         self.assertIn("AW_DRIVER=step", agents.launched[0]["prompt"])
+        for file, section in ((driver.EXECUTE, "## Execute"), (driver.ORCHESTRATOR, "## The CLI")):
+            self.assertIn(str(file), agents.launched[0]["prompt"])
+            self.assertIn(section, file.read_text(encoding="utf-8"))
 
     def test_questions_the_planner_recorded_are_not_recorded_again(self) -> None:
         run_dir = self.run_dir

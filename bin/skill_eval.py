@@ -159,8 +159,7 @@ def kit_commit() -> str:
 
 # Kit files whose text an agent follows (AGENTS.md, "What changes agent behavior"). A changed file here
 # that no case covers is reported as uncovered, never silently skipped.
-BEHAVIOR = ("skills/android-workflow/", "skills/android-review/", "skills/android-bug-triage/",
-            "skills/android-workflow-improve/", "skills/device-driving/", "skills/android/", ".claude/agents/")
+BEHAVIOR = ("skills/", ".claude/agents/")
 # The code every case runs through: a change here moves every case's input, so no score is reused.
 TOOLING = ("tools/android-workflow/android_workflow/", "bin/android-workflow", "bin/feature_setup.py", "bin/skill_eval.py",
            "review-rules/")  # the shared review rules the CLI hands the Reviewer, when there are any
@@ -698,7 +697,7 @@ def answer_prompt(workdir: Path, answers: str) -> str:
 
 def asks(reply: str, workdir: Path) -> bool:
     """The agent stopped on a business question: it says NEEDS_INPUT, or the run has one open (a session
-    relaying a conductor's `ASK` words the question its own way), or the run's driver waits on an answer."""
+    words the question its own way), or the run's driver waits on an answer."""
     if "NEEDS_INPUT" in reply[:200] or driver_question(workdir):
         return True
     return any(question.get("answer") is None

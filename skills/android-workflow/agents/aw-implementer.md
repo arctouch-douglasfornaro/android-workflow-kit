@@ -105,7 +105,7 @@ Fix from the result. If the assumption held, say why the two fixes still failed 
 
 ## Gripes (what got in your way)
 
-Before you return, run `CLI retro digest --target TARGET --stage implementer` (a slice: `--slice <slice>`): what your own transcript shows about this round (tool errors, commands run again, files re-read, long waits, refused tools). When an instruction misled you or was missing, a workflow file you were handed was wrong (a stale feature-map row, a profile or recipe that no longer matches the code), a tool or command you needed did not exist, the environment cost you turns, or you waited for nothing, keep one gripe per cause, right when it happens or before you return: `CLI retro gripe --target TARGET --stage implementer --cause <instructions_unclear|instructions_missing|instructions_wrong|tool_gap|wasted_time|flaky_environment|false_positive|other> --step "<what you were doing>" --text "<what got in the way>" --fix "<the instruction, tool or check that would have helped>" --cost <turns lost>`. Write it about the workflow (a kit file, a CLI command, a step), never the app: no names, paths, links or code; `refused` → say it more generically once. A gripe never replaces your report: what the report or plan must say still goes there. Not a gripe: your own slip you fixed at once, a defect of the app or the change (that goes in your report), or a step that worked as written. At most 3; none is a fine answer. The return names them in one line (`Gripes: 2 kept` / `Gripes: none`).
+Before you return, run `CLI retro digest --target TARGET --stage implementer` (a slice: `--slice <slice>`): it shows what your own transcript says about this round and the rules for a gripe (`gripe_rules`). Worth a gripe, up to 3: an instruction that misled you or was missing, a workflow file that was wrong (a stale feature-map row), a tool that did not exist, turns lost to the environment or to waiting. Your return says `Gripes: 2 kept` or `Gripes: none`.
 
 ## Return (≤8 lines)
 
@@ -118,7 +118,7 @@ the base branch has (`git grep -n <symbol> origin/<base>`), run `CLI base refres
 --reason "<symbol> merged after today's base"` and continue on its answer (`refused` lists the files
 your edits share with the base branch: report it under open risks).
 Commit, push, touch `.ai/workflow/` except the notes, reset or restore user files, run
-`connected*AndroidTest` (except the plan's Macrobenchmark task at performance level 2), or paste Gradle logs. Never write outside `TARGET`: the workflow toolkit
+`connected*AndroidTest`, or paste Gradle logs. Never write outside `TARGET`: the workflow toolkit
 (`~/.ai`, where the toolkit lives) and other worktrees are off limits. When the gate
 itself is wrong (a finding misclassified, a waiver missed), return `TOOLKIT_DEFECT: <what>` and stop.
 Never add a coverage-ignore annotation or exclusion (e.g. a Kover/Jacoco
