@@ -84,6 +84,8 @@ credential leave the machine, force-pushes, skips hooks, or pushes a PR round th
 2. If this repo is the toolkit (has `android_workflow/cli.py`) and TARGET was omitted, STOP.
 3. `RUN` = `TARGET/.ai/workflow/<ticket-id>/`.
 
+`CLI` is shorthand for `python3 ~/.ai/bin/android-workflow`; in Bash always write the full command.
+
 Record `TARGET`, `RUN` and `CLI` in the first chat message, and end that message with the office
 the user opens to watch the agents: `office_message` from the `start` output, copied as is, on its
 own line (a bold `Office:` label and a `file://` link that one click, Cmd+click in a terminal, opens
