@@ -50,7 +50,12 @@ flowchart TD
     style CHECKS fill:transparent,stroke:#f9a825,stroke-dasharray:4 3
 ```
 
-Every routing decision the run's files can answer (level rules, team or single, fix round or draft, device or skip, CI re-runs) is made by `android-workflow next` in code, not by the agent's reading of prose: see [`decide.py`](tools/android-workflow/android_workflow/decide.py). When an agent comes back, one call (`next --returned <Role>`) records its round and returns the next step, and `next --wait` waits inside the CLI for a base build or an emulator boot. Each orchestrator turn re-reads the whole session, so these save a turn every time. By default no LLM runs that loop at all: `android-workflow run` (the driver, [`driver.py`](tools/android-workflow/android_workflow/driver.py)) takes the ticket from the workspace to its PR's merge in code. It starts each agent headless (`claude -p --agent aw-…`, or `codex exec`), logs its return, runs the gate and the background builds, watches the PR (watcher, fix rounds, push, replies, sync, merge) and writes each question for you to `RUN/driver/question.json` with a notification; the session that started it only relays those questions, so it spends a turn only when you are needed. To see the run as it goes, at no token cost, run `android-workflow watch` in any terminal: each stage as it starts and ends and what its agent does meanwhile (the commands it runs, the files it reads and edits), with a spinner on the current step. In Claude Code, the aw-live mod ([`claude-mods/aw-live`](claude-mods/aw-live), loaded in every session by `link.sh`) draws the same view in a pane beside the chat and the current step in the status line, refreshed every second without a model. `orchestrator.progress` decides whether the session also writes progress into the chat: `silent` (default, zero tokens), `milestones` (each agent's verdict, a default taken, the PR, the merge) or `full` (every driver step), each wake one short model turn. The run belongs to that session: closing it cancels the run and its agents (`android-workflow run --target T` resumes it). Anything you tell the session about the ticket while it runs becomes a note (`run --tell`): the Planner or Implementer at work is resumed with it, a finished change gets one more Implementer round (pushed to the PR if it is open), and the Reviewer checks it. A step that needs judgment but not you (the AC of an express ticket, a Figma frame) is one short call of a cheaper model (`orchestrator.step_model`). `orchestrator.mode: llm` in `.ai/android-workflow.json` keeps the session looping on `next` as before; there, `orchestrator.model: sonnet` moves that loop into a Sonnet subagent (Claude Code), handing back every question and draft to show. The agents keep their own tiers either way.
+By default no model runs this loop: `android-workflow run` (the driver) takes the ticket from the workspace to its PR's merge
+in code, starts each agent headless, and brings you only the questions that are yours. To follow it at no token
+cost, run `android-workflow watch` in any terminal; in Claude Code a pane beside the chat shows the same view. Tell
+the session anything about the ticket while it runs and the agents get it as a note. Closing the session cancels the
+run (`android-workflow run --target T` resumes it). How it works, and the `orchestrator.*` options: the
+[CLI reference](tools/android-workflow/README.md).
 
 The workflow is described in one place: [`skills/android-workflow/SKILL.md`](skills/android-workflow/SKILL.md).
 The repository mirrors `~/.ai`, which is where every host reads it from.
@@ -73,10 +78,6 @@ The repository mirrors `~/.ai`, which is where every host reads it from.
 | `skills/android/` | Universal Android skills (Compose, Compose performance, performance, navigation, edge-to-edge, screenshots, Android CLI, ktlint) and `catalog.json`, the topics each one covers. The workflow picks them per ticket. |
 | `tools/android-workflow/` | The Python package behind the `android-workflow` CLI, with its tests. |
 | `bin/` | `android-workflow` launcher plus the helpers the CLI calls: `feature_setup.py` (project profile), `feature_workspace.py` (ticket branch/worktree) and `android_probe.py`. |
-
-Setup reuses the accepted project profile in each worktree. When the build changes, the CLI can check
-the recorded tasks and the exact variant's application ID with Gradle. Setup calls the agent for initial
-project learning and build facts that changed or need interpretation.
 | `skills/eval-playbook/`, `evals/`, `bin/skill_eval.py` | Evals for the agents' instructions: cases on a synthetic app, checks, a Codex judge and a score history. |
 | `skills/android-workflow-improve/` | Plans improvements to the three workflows from the local retro records of their runs (`CLI retro`), and makes the ones you approve, proved by the evals. |
 | `AGENTS.md` | Rules for coding agents changing this kit: which files change agent behavior, the evals and tests each change needs, the commit convention and keeping the kit generic. |
@@ -108,15 +109,9 @@ Everything points at one source of truth, so edits to the workflow apply at once
 
 ### Hosts
 
-Each agent has a tier (strong, standard, fast). On Claude Code that is opus, sonnet and haiku. Codex
-uses each role's `model` and `model_reasoning_effort` in `.codex/agents/aw-*.toml` when starting or
-resuming an agent. Planner and Reviewer use `gpt-6.2-sol` with high reasoning, Implementer
-uses `gpt-6.1-terra` with medium reasoning and Delivery uses `gpt-6-luna` with low reasoning.
-If a named Codex role is unavailable in a session, `CLI codex-agent` starts it with the same profile.
-Cursor and Gemini use the session model. With `review.second_engine: other`
-the panel's second Reviewer runs on the other provider (Codex `gpt-6.2-sol` under Claude Code, Opus
-under Codex), headless through `CLI review second`. Setup runs on the strong tier because
-it runs once per build configuration and every later run trusts what it records.
+Each agent has a tier. On Claude Code: strong is opus, standard is sonnet, fast is haiku. Codex uses the
+model and reasoning effort in `.codex/agents/aw-*.toml`. Cursor and Gemini use the session's model. More in the
+CLI reference → [Hosts and models](tools/android-workflow/README.md#hosts-and-models).
 
 ## Use
 
@@ -129,9 +124,8 @@ it runs once per build configuration and every later run trusts what it records.
 | PR Watcher | `gh`, logged in (GitHub only) |
 | Device check | A phone or emulator in `adb devices`, or just an emulator created once in Android Studio (Device Manager): the workflow opens it when nothing is connected. Maestro is installed automatically on first use |
 | Jira tickets | A Jira connector (MCP) in your coding tool, so the ticket text is fetched for you |
-| An app behind a login | Test accounts by kind in `device.accounts` (e.g. `free`, `pro`), their values in a local file outside the repo and the app's `.ai/flows/_login.yaml`: `android-workflow accounts init --target .` adds an empty entry per kind for you to fill. The CLI logs each flow's account in; agents never see the credentials |
-| A state no account reaches | The Device climbs: other data, data it creates on the test account, another account kind, then a forced scenario: a small patch at the seam the code decides that state (`## Scenario seams` in the profile), built into the APK by `CLI device scenario` and reverted at once, never in the PR, and disclosed per AC. An AC nothing reached but this change's unit tests prove opens the PR ready, saying so |
-| A condition hard to set by hand | device-driving §7 says how per condition (background and return, process death, rotation, a runtime theme or font change, a window size, split screen, offline, event payload fields). The Device writes an AC off only with what it tried (`tried:`), which `log` checks; an AC proved by unit tests, renders or a follow-up never counts as "not verified" in the PR or the review |
+| An app behind a login | Test accounts by kind (e.g. `free`, `pro`) and the app's login flow, `.ai/flows/_login.yaml`: `android-workflow accounts init --target .` adds an empty entry per kind for you to fill, in a local file outside the repo. Agents never see the credentials |
+| A state no account reaches | Nothing: the Device tries other data and accounts, then forces the state with a small patch that never enters the PR and that the PR discloses |
 
 **Claude Code in auto mode:** `link.sh` also allows the workflow's own commands in
 `~/.claude/settings.json` (`Bash(python3 ~/.ai/bin/android-workflow:*)` and
@@ -166,45 +160,34 @@ command only to change one of them:
 ### 3. What happens
 
 1. Branch: on the base branch it creates `<user>/<TICKET>-<slug>`; on any other branch it keeps working there.
-2. Setup, first run only: learns the project's patterns and quality tools and saves them in `.ai/project-profile.md`, plus a map of the app's screens with their deep links and selectors in `.ai/feature-map.md`. Later tickets reuse both. When the kit gains an option the project has not set (a team of reviewers, how reviews post), the next run asks once: set it now, later, or never.
+2. Setup, first run only: learns the project's patterns and quality tools and saves them in `.ai/project-profile.md`, plus a map of the app's screens with their deep links and selectors in `.ai/feature-map.md`. Later tickets reuse both; when the build changes, only what changed is learned again. When the kit gains an option the project has not set (a team of reviewers, how reviews post), the next run asks once: set it now, later, or never.
 3. Depth: `express`, `standard` or `full`, from the ticket (see the table above).
 4. Planner: reads the code and writes verifiable acceptance criteria. The unchanged app builds in the background in its own checkout, so the device can capture the before state.
 5. Implementer: writes the change and the unit tests that prove it, following the Android skills the ticket needs (your app's own first). When the plan has independent parts, a Tech Lead splits it and up to 3 Implementers build the slices at once.
 6. Quality gate: formatter, compile, unit tests, detekt and lint for the touched modules. Failures go back to the Implementer, up to 2 times.
-7. Code reviewer: an independent review of the diff (bugs, side effects, callers, duplication, project conventions), in parallel with the gate. A risky diff (persistence, DI, navigation, the build, flows and lifecycle, a large or cross-module change) gets two reviewers with different focuses that never see each other's work, and a lone reviewer that is unsure calls a second one; the CLI merges both into one review (`review.panel`: `auto`, `single`, `always`). `review.second_engine: other` runs the second one on the other provider (Codex under Claude Code), so the two reviews come from different models. Blocking findings go back once.
-8. Device check: installs the app, reaches the change with Maestro flows and captures the evidence, paired with the before. The Planner decides per criterion: a video for anything that happens over time (a tap and its result, navigation, typing, loading, an error and its retry), a screenshot only for the look of one state, the filtered logcat for an analytics event or a sound, and a system check read with adb for what the app leaves behind (a notification, an alarm, a WorkManager job, a database row); on doubt, a video. On an emulator the CLI records the clips itself (no length limit, and a flow that fails still leaves a video of the failure), with a clean status bar (12:00, full battery and signal, no notifications) and each tap drawn where it landed; the PR shows each clip as a player in its Before/After cell. Flows open a screen through its deep link from the feature map instead of tapping their way there, log in the test account each criterion needs, and run in one Maestro call (6 or more flows split across two emulators of the same AVD). A performance ticket repeats each flow and compares medians (frames, screen open, memory, cold start, Compose recompositions and stability) between the base and the change; a measured regression makes the check PARTIAL, never a block, and the PR gets the table. A check that left a criterion unverified, or saw something odd, is PARTIAL: the CLI decides by default (ready when something else proved every criterion, else a draft), and asks you when the change is critical or the project's `autonomy` says so.
-   Performance is measured by level, which the CLI decides per ticket and keeps in `ticket-spec.json` with its reason: none for a ticket with no Compose change and no performance signal (it costs nothing), 0 for an ordinary Compose change (cheap checks only: recomposition counts and stability), 1 when the ticket names jank, scrolling, slowness or frames or the diff or plan has frame-sensitive code such as a lazy list, a pager, scrolling, an animation or image loading (the replay measures each flow base against change on the emulator, plus the Compose stability diff), 2 for a ticket that asks for frame, startup or benchmark numbers (capped at 1 until a preflight exists). The Planner can raise or lower it with a reason; past its time budget (`perf.budget_minutes`) the level drops by one and the PR says why. It never asks you and never blocks.
+7. Code reviewer: an independent review of the diff (bugs, side effects, callers, duplication, project conventions), in parallel with the gate. A risky diff gets two reviewers that never see each other's work (`review.panel`), on two providers if you set `review.second_engine: other`. Blocking findings go back once.
+8. Device check: installs the app, reaches the change with Maestro flows and captures the evidence, paired with the before: a video for anything that happens over time, a screenshot for the look of one state, the filtered logcat for an analytics event or a sound, and a system check for what the app leaves behind (a notification, a database row). A check that left a criterion unverified is PARTIAL: the CLI decides whether the PR is ready or a draft, and asks you only when the change is critical or `autonomy` says so. Static UI can be proved by a [JVM render](tools/android-workflow/README.md#jvm-renders) in 1 to 3 minutes instead.
+   Performance is measured only when it matters: nothing for a ticket with no Compose change, cheap recomposition checks for an ordinary one, frames measured base against change when the ticket or the diff is about jank, scrolling or lists. A regression is reported in the PR and never blocks it. Details: [The device check and the reviewers](tools/android-workflow/README.md#the-device-check-and-the-reviewers).
 9. PR: commits only app code, pushes and opens the PR.
 10. PR Watcher: follows the PR until it is merged (below).
 
 The chat gets one line per stage, e.g. `Reviewer: approved, 0 blocking → review.json`.
 
-Two tickets at once work too: run each with `--worktree` in its own session. The CLI shares build
-slots (`execution.max_parallel_builds`, default 2) and gives each run its own emulator, up to
-`device.max_emulators`. A free build slot goes to the build closest to a PR first (the Device build, then a
-fix round's gate and the base build, then a ticket's first gate), and `next` and the office say when a run
-waits for a build slot. An AC that only shows on a tablet gets a tablet AVD (`update-spec --device-kind
-tablet`). Every new branch of the day starts from one pinned base commit, so the day's tickets share one
-base APK; the pin moves forward by itself when a ticket needs code merged after it (`CLI base`). By default (`device.dedicated: true`) runs only use emulators the workflow
-started, never the emulator you opened or your phone; `false` lets them. With 3 or more runs on one
-laptop, keep 2 build slots or fewer and close Android Studio. Details: [`docs/cli-decisions.md`](docs/cli-decisions.md).
+Two tickets at once work too: run each with `--worktree` in its own session. The CLI shares the build slots and gives
+each run its own emulator, never the one you opened or your phone (`device.dedicated: false` lets them). With 3 or more
+runs on one laptop, keep 2 build slots or fewer (`execution.max_parallel_builds`) and close Android Studio. Details:
+[Two runs at once](tools/android-workflow/README.md#two-runs-at-once).
 
 ### 4. What you get
 
-- A PR every time code was written: ready for review when every check passed, or a draft listing what
-  is still open. It follows the repo's PR template and carries no tool or AI attribution unless the
-  project sets `{"attribution": {"enabled": true}}` in `.ai/android-workflow.json` (the CLI then adds
-  the host's `Generated with` line, and a `Co-Authored-By` trailer on Claude Code).
-- Your team on it once it is ready for review: `{"pr": {"reviewers": ["login", "org/team"]}}` asks them
-  for a review and assigns you (`pr.assignees`, `pr.reviewers_count` to ask only N of them). A draft
-  gets nobody until it is ready, also when you mark it ready on GitHub while the PR is watched.
-- The PR template's checklist filled in: the Reviewer validates each item against the diff (a rule the
-  item links included) and `deliver` ticks only what it proved, plus a runtime item once the device check
-  or the performance measurement passed. Actions outside the repo stay for you, and a block the template
-  marks as optional (`only needed if …`, `<!-- If …, delete otherwise -->`) leaves the PR unless the
-  ticket asks for it.
+- A PR every time code was written: ready for review when every check passed, or a draft listing what is
+  still open. It follows the repo's PR template, with the checklist items the Reviewer proved ticked. It carries
+  no tool or AI attribution unless you set `{"attribution": {"enabled": true}}` in `.ai/android-workflow.json`.
+- Your team on it once it is ready for review: `{"pr": {"reviewers": ["login", "org/team"]}}`. A draft gets
+  nobody until it is ready.
 - Before/after evidence in `.ai/workflow/<TICKET>/media/`, with the PR template's Before/After table
-  filled in. Nothing is uploaded: drag the files into the PR.
+  filled in. `gh` 2.99 or later uploads them into the PR (`upload_media: false` keeps them off GitHub); with an
+  older one, drag the files in.
 - A log in `.ai/workflow/<TICKET>/stage-log.md`, with time and tokens per stage in `stage-metrics.json`, and what the run cost (US$ and tokens per stage, orchestrator included) under its `cost` once the run ends.
 - `android-workflow dashboard` draws every run of the period on one local page: runs and outcomes, US$
   per workflow, outcome, stage and model, the most expensive runs, tokens, time per stage, fix rounds and a weekly
@@ -214,22 +197,6 @@ laptop, keep 2 build slots or fewer and close Android Studio. Details: [`docs/cl
   ticket and app names.
 
 Everything under `.ai/workflow/` stays on your machine and is git-ignored.
-
-Static UI (layout, colors, texts, empty, error, dark or RTL states) can be proved by a JVM render in
-1 to 3 minutes instead of a device run: Robolectric draws the composable in the unit-test JVM. What
-happens within one screen (a tap expands a card, typing enables Save, a swipe reveals Delete) can be
-proved the same way with the `interaction` proof: the render runs taps, typing and swipes through the
-Compose test rule and captures a frame after each step. Navigation, permissions, rotation and the
-network stay on the device. Both stay off until Setup's `CLI render probe` passes in the module, and the
-CLI picks render, device or both per acceptance criterion. `CLI render prefer --mode device` turns it off.
-
-With the Android CLI installed, a state can also be an existing @Preview drawn by `android preview render`
-in layoutlib: a few seconds per run, one frame per multipreview variant, and the component tree's texts and
-test tags to check against the AC. Static states the Render analyst writes are drawn the same way, as a
-generated @Preview (a fraction of Robolectric's time); taps and typing, qualifiers and font weight
-stay on Robolectric, which draws a custom font's weight right where layoutlib may not. A @Preview that needs
-Hilt fails there. The same @Preview can be drawn on the base commit too, so the PR and the review show it
-before and after.
 
 ### 5. After the PR: the PR Watcher
 
@@ -244,7 +211,9 @@ Once the PR is open the workflow keeps following it:
 - CI: a failing check is classified as ours (fixed), flaky (re-run once) or unrelated.
 - Base branch: when the base moves or conflicts, it merges the base in, never a rebase or force-push.
 - Merge: once approved, nobody still asking for changes and the required checks green, it merges with
-  the repository's method, inside branch protection. A draft or a stacked PR never merges.
+  the repository's method, inside branch protection. A draft or a stacked PR never merges. With
+  `watch.auto_merge: false` you merge: the driver says the PR is ready and keeps watching it; a session that
+  watches without the driver (`--watch`, `orchestrator.mode: llm`) says so and stops.
 
 To watch a PR that is already open: `/android-workflow APP-123 --watch` (add `--pr 123` when the
 branch is not checked out). The `watch` keys in `.ai/android-workflow.json` (`auto_merge`,
@@ -265,15 +234,9 @@ the file the Implementer is editing and the run's activity as a chat. Click a de
 agent produced: the plan, the gate's checks, the review, the device report with before/after
 screenshots, the PR description. One page covers every app and run.
 
-When a run waits for you (a question from the Planner, or any step that asks you), the Orchestrator
-raises its hand, the tab title counts the runs waiting ("(1) …"), the tab icon gets a red mark and the
-page rings once; the bell button mutes it in that browser. On a Mac the CLI also posts one notification
-per new question. `office.alerts.sound` / `office.alerts.notify` turn either off for a project.
-
-The office dresses for the date: the season where you are (the hemisphere comes from the browser's time
-zone) and, in their week, Christmas, Halloween, Easter and Valentine's Day (12 June in Brazil), with hats
-for the agents. The Decor picker in the top bar forces one of them or turns it off; the choice stays in
-the browser. The art is drawn by the page itself, so nothing is downloaded.
+When a run waits for you, the Orchestrator raises its hand, the tab title counts the runs waiting and the page
+rings once; on a Mac you also get a notification. The office dresses for the season and the holidays. How to mute
+it or change the decor: [The office page](tools/android-workflow/README.md#the-office-page).
 
 ![The agent office: a team of three Implementers works, each with its clock and the file it is editing](docs/office.png)
 
@@ -322,11 +285,6 @@ uses it at once; nothing else to do.
 More: the full workflow rules are in [`skills/android-workflow/SKILL.md`](skills/android-workflow/SKILL.md)
 and the CLI reference in [`tools/android-workflow/README.md`](tools/android-workflow/README.md).
 
-The development driver can deliver directly from implementation notes, the review and the verification
-results. When the PR format requires interpretation, the Delivery agent writes the description.
-After opening the PR, the driver uses the same watch loop to triage comments and CI, send code
-changes through the Implementer and gate, and update the PR. It keeps watching when the merge is manual.
-
 ## Reviewing someone else's PR
 
 ```text
@@ -350,20 +308,10 @@ To try the review driver, run `python3 ~/.ai/bin/android-workflow review run --t
 from the app's checkout. The driver dispatches the checks and ends at a local draft or at a step that needs the
 session, such as fetching a missing ticket. Use `review run --target WT` to continue the prepared review worktree.
 
-After the post it keeps following the PR until it is merged or closed (`--no-watch` stops right
-after the post, or say stop at any time):
-
-- New commits: a delta review of only those commits, checking whether our earlier comments were
-  addressed. The device and the media check run again only when the commits change UI or the
-  attachments changed. When we already approved and nothing new comes up, no second review is posted;
-  it only offers to resolve our addressed threads.
-- A reply in a thread we took part in, or an @mention: it drafts the answers and posts them after your OK.
-- One of our threads settled: it proposes resolving it in the draft you approve.
-- A comment you write on the PR by hand is recorded as `missed` in `review-decisions.jsonl`, what the
-  review did not catch.
-
-It never resolves another reviewer's thread, never requests changes or posts a partly checked review without your OK, and never
-merges. Closing the session stops the watch.
+After the post it keeps following the PR until it is merged or closed (`--no-watch` stops right after the post,
+or say stop at any time): new commits get a review of only those commits, and replies or @mentions get drafted
+answers that wait for your OK. It never resolves another reviewer's thread and never merges. Details:
+[After a review is posted](tools/android-workflow/README.md#after-a-review-is-posted).
 
 ### Listening for review requests
 
@@ -402,18 +350,9 @@ With new commits it offers `/android-review 123` for a delta round. It posts and
 
 ### How precise is the review?
 
-When a PR is merged or closed (`review finish`, the end of `review wait`, `pr finish`), the CLI reads
-every inline comment a person wrote on it (no bots, replies, the PR's author or our own reviews) and
-checks whether one of our findings from an earlier round sat on the same file within 3 lines:
-`caught` (same head), `caught_other_head` (another head, or the Reviewer of `/android-workflow`, which
-reviews before any commit), or `missed`. A comment on a commit android-review never reviewed
-(`unreviewed_head`) or written before our first review (`before_review`) is counted apart and stays
-out of the recall. `android-workflow review stats [--repo owner/name] [--mode pr|workflow] [--since-days N]`
-prints, per repository and mode, the findings by severity, how many comments you dropped (dismiss
-rate), how often you changed the event, caught vs missed with the recall, and tokens per run.
-`review measure --pr N` measures a closed PR by hand, also from an archived run. The store
-(`~/.cache/android-workflow/review-precision/`) keeps the comment URL and the verdict only, never its
-text, author or file.
+When a PR closes, the CLI compares the comments people wrote on it with what the review found.
+`android-workflow review stats` prints, per repository, the findings by severity, how many you dropped, what was
+caught and missed, and tokens per run. How it is counted: [After a review is posted](tools/android-workflow/README.md#after-a-review-is-posted).
 
 Details: [`skills/android-review/SKILL.md`](skills/android-review/SKILL.md) and the decisions in
 [`docs/cli-decisions.md`](docs/cli-decisions.md) → android-review.
@@ -444,29 +383,10 @@ are redacted from the report and the draft; reproduce with test accounts only.
 /android-workflow-improve            # the last 30 days; --since N, --min N, --workflow W, --plan-only
 ```
 
-Each run of the three workflows leaves one record on your machine when it ends (`finish`, `deliver`, the
-PR merged or closed, a review posted, a triage posted or done): `~/.cache/android-workflow/retro/runs/`.
-A record holds counts and fixed categories only: the fix rounds, the device verdicts, the questions the
-workflow asked you, the changes human reviewers asked for after our Reviewer approved, the CI failures
-that were ours, the stages' attempts (each with why it ran: first, resumed after your answer, continued, rework after a failed or refused round, fix round, or repeat), time and tokens, what each stage and the orchestrator cost (US$ and tokens, read from the hosts' transcripts), and the kit commit. It never holds the ticket, a
-path, class or name of the app, a person, a log, a capture or code; the app is a salted hash. Agents and
-you can add short notes (`CLI retro note`), which are scrubbed of secrets, personal data, links, ticket
-keys, paths, code names and the app's own names before they are kept, and refused if anything is left.
-Records stay 180 days; `AW_RETRO=0` or `"retro": {"enabled": false}` turns them off.
-
-Each workflow agent also says what got in its own way, while it works. Before it returns, it reads
-`CLI retro digest --stage <role>`: what its own host transcript shows about the round (tool errors,
-commands run again, files read three times or more, waits over 2 minutes, refused tools). When an
-instruction misled it, a tool was missing or the environment cost it turns, it keeps a gripe with
-`CLI retro gripe --stage <role> --cause <cause> --step "<what it was doing>" --text "<what got in the
-way>" --fix "<what would have helped>" --cost <turns>`, scrubbed like a note (at most 3 per stage, 15 per
-run; the same gripe again is counted). The record keeps the gripes and, per stage, only the digest's
-counts (the CLI also takes them when a round is logged `completed`). They show up in `retro report` as
-`gripe.<stage>.<cause>` (with the turns lost) and `friction.<stage>.<count>`, and the improve skill
-plans from them like any other signal.
-
-Only rework counts as a retry (`stage.<name>.retried`); a record captured before attempts had reasons
-shows a stage that ran more than once as `stage.<name>.repeated`, its cause unknown.
+Each run of the three workflows leaves one record on your machine when it ends: counts and fixed categories (fix
+rounds, verdicts, CI failures, time, cost), plus what each agent says got in its way. It never holds the ticket, code,
+a path or a person. `AW_RETRO=0` or `"retro": {"enabled": false}` turns it off. Details:
+[What a retro record holds](tools/android-workflow/README.md#what-a-retro-record-holds).
 
 `/android-workflow-improve` reads them (`CLI retro report`), keeps the signals seen in 3 runs or more,
 explains each from the records, and writes a plan (`retro/plans/<day>.md`) with the kit file to change,
@@ -496,25 +416,18 @@ calls it with `--auto --json --running …` to get the same answer as JSON.
 /android-autopilot                   # start (default) | status | pause | resume | stop
 ```
 
-Run it once at the start of the day, from Claude Code or Codex, in the app's checkout. It starts a
-supervisor in the background (`CLI autopilot start`) and returns; the supervisor keeps going after the
-chat closes and, every two minutes:
+Run it once at the start of the day, from Claude Code or Codex, in the app's checkout. A supervisor in the
+background, which keeps going after the chat closes:
 
-- keeps every open PR of yours watched in its own session: the ticket session that opened it keeps
-  watching until it is merged or closed, and a PR with no live session gets a watch tab. The supervisor
-  only opens sessions (`autopilot.follow: supervisor` makes it follow PRs itself instead);
+- keeps every open PR of yours watched until it is merged or closed;
 - opens a review tab for each PR that asks for your review, at most `autopilot.max_reviews` (2) at once;
-- while fewer than `autopilot.max_in_progress` (3) tickets are being built, asks `/next-work` (headless)
-  which tickets can start beside them (again every `autopilot.next_work_minutes`, 15, while a slot is free)
-  and opens `/android-workflow <ID> "<title>" --worktree` for each.
-  A ticket stops counting when its PR opens, so PRs waiting for review never hold up the next ticket.
-  A ticket whose session ended with no PR (tab closed, run crashed) is offered to `/next-work` again an hour
-  later and continues where it stopped, up to `autopilot.max_launches_per_ticket` (3) launches in all.
+- while fewer than `autopilot.max_in_progress` (3) tickets are being built, asks `/next-work` which can start
+  beside them and opens `/android-workflow` for each. A ticket stops counting when its PR opens.
 
-Every tab runs the agent that started the autopilot: start it in Codex and the reviews, watches and
-tickets run in Codex. Only tickets assigned to you start by themselves; each tab still stops for the
-questions and approvals it would ask when you start it by hand. The limits and the brakes (8 new
-tickets a day, a pause after three failed launches) are in `.ai/android-workflow.json` → `autopilot`.
+Every tab runs the agent that started the autopilot. Only tickets assigned to you start by themselves, and each
+tab still stops for the questions and approvals it would ask when you start it by hand. The limits are in
+`.ai/android-workflow.json` → `autopilot`; how it works:
+[`skills/android-autopilot/SKILL.md`](skills/android-autopilot/SKILL.md).
 
 ## Tests
 

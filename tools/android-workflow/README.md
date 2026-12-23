@@ -273,6 +273,12 @@ the panel's second Reviewer runs on the other provider (Codex `gpt-6.2-sol` unde
 under Codex), headless through `CLI review second`. Setup runs on the strong tier because
 it runs once per build configuration and every later run trusts what it records.
 
+## Reusing the project profile
+
+Setup reuses the accepted project profile in each worktree. When the build changes, the CLI can check
+the recorded tasks and the exact variant's application ID with Gradle. Setup calls the agent for initial
+project learning and build facts that changed or need interpretation.
+
 ## Two runs at once
 
 Two tickets at once work too: run each with `--worktree` in its own session. The CLI shares build
