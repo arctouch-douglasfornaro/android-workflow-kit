@@ -38,7 +38,7 @@ from typing import Any, Callable
 
 KIT = Path(__file__).resolve().parents[3]
 AGENTS_DIR = KIT / "skills" / "android-workflow" / "agents"
-SKILL = KIT / "skills" / "android-workflow" / "SKILL.md"
+EXECUTE = KIT / "skills" / "android-workflow" / "execute.md"
 ORCHESTRATOR = KIT / "skills" / "android-workflow" / "orchestrator.md"
 FOLDER = "driver"
 STATE_FILE = "state.json"
@@ -991,7 +991,7 @@ class Driver:
             "AW_DRIVER=step", f"TARGET={self.target}", f"RUN={self.run}", "CLI=python3 ~/.ai/bin/android-workflow",
             "AW_STAGE=orchestrator",
             "You do ONE step of an android-workflow run for its driver (a script that runs the loop; nobody reads "
-            f"this chat). Read {ORCHESTRATOR} and the part of {SKILL} that matches this step.",
+            f"this chat). Read {ORCHESTRATOR} and the part of {EXECUTE} that matches this step.",
             "The step, as the CLI answered it:", json.dumps(answer, ensure_ascii=False, indent=1),
             f"The ticket as fetched: {ticket}" if ticket.is_file() else "",
             f"The developer said: {told}" if told else "",
@@ -1299,7 +1299,7 @@ class Driver:
         return False
 
     def on_return(self, proc: Proc, result: Result) -> dict[str, Any] | None:
-        """The first words the session acted on itself (SKILL.md, Execute 4)."""
+        """The first words the session acted on itself (execute.md, step 4)."""
         word = result.word
         if word == "NEEDS_DECISION":
             reply = self.ask(result.text, why=f"{proc.role} needs a decision")

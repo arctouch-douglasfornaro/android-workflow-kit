@@ -1210,7 +1210,7 @@ task. Nobody read the PR's comments meanwhile.
 
 - `drive()` catches any exception: it writes `ended: crashed` with the error and its line, the traceback in
   `driver.log`, stops its agents, releases the conductor claim and notifies the developer.
-- The session handles `crashed` by driving the rest from *Execute* itself (a resume would hit the same bug),
+- The session handles `crashed` by driving the rest from `execute.md` itself (a resume would hit the same bug),
   and treats a second `stopped` without progress the same way. A crash costs Opus turns, but the PR stays
   watched to the merge; the fix belongs in the driver.
 - `_pid_alive` reads `ps -o stat=` and counts a zombie as dead.

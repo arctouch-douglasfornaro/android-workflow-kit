@@ -57,7 +57,7 @@ the session anything about the ticket while it runs and the agents get it as a n
 run (`android-workflow run --target T` resumes it). How it works, and the `orchestrator.*` options: the
 [CLI reference](tools/android-workflow/README.md).
 
-The workflow is described in one place: [`skills/android-workflow/SKILL.md`](skills/android-workflow/SKILL.md).
+The workflow is described in one place: [`skills/android-workflow/`](skills/android-workflow/SKILL.md).
 The repository mirrors `~/.ai`, which is where every host reads it from.
 
 ## Layout
@@ -66,7 +66,7 @@ The repository mirrors `~/.ai`, which is where every host reads it from.
 | --- | --- |
 | `.claude/`, `.codex/`, `.cursor/`, `.gemini/`, `.agents/` | Ready-made folders for each tool. They hold only pointers: links to the skills and small agent files that say "read `~/.ai/skills/android-workflow/agents/aw-…md`". |
 | `link.sh` | One-time setup: links those folders into your home so every tool finds them. |
-| `skills/android-workflow/SKILL.md` | The workflow: stages, agents, levels, stops and delivery rules (single source of truth). |
+| `skills/android-workflow/` | The workflow (single source of truth): `SKILL.md` (starting a run, the driver, stops and delivery rules), `execute.md` (the loop step by step, for a run without the driver) and `orchestrator.md` (the rules and agents all three workflows share). |
 | `skills/android-workflow/performance.md` | The performance rules the Planner and Implementer read only when the ticket's performance level is 1 or more (the CLI decides it, see step 8). |
 | `skills/android-workflow/agents/` | The nine `aw-*` agents: setup, planner, tech lead, implementer, reviewer, device, media, delivery, PR watcher. |
 | `skills/device-driving/` | How the Device agent drives the phone or emulator (Maestro first, adb fallback). |

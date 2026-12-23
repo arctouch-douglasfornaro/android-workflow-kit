@@ -5,7 +5,7 @@ Part of the android-workflow skill (`SKILL.md` next to this file); the shared or
 `/android-workflow` or `/android-workflow --watch` with no ticket is a **listener** of the developer's
 own open PRs in this app's repository (`TARGET` = the main checkout): it never watches a PR itself.
 Each PR gets its own agent session in a new terminal tab running the ordinary
-`/android-workflow <ID> --watch --pr N` (step 5) in the checkout of the PR's branch (the main checkout
+`/android-workflow <ID> --watch --pr N` (`execute.md`, step 5) in the checkout of the PR's branch (the main checkout
 on that branch, its worktree, or a new `wt-<branch>` worktree the CLI creates), until it is merged.
 
 1. First chat line: the repository and that each PR is watched in its own tab. Then

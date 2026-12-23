@@ -18,7 +18,7 @@ Before you commit a change to a file in the list above:
 
 1. Run the evals it affects with the `eval-playbook` skill (`skills/eval-playbook/SKILL.md`):
    `python3 ~/.ai/bin/skill_eval.py affected` picks the cases whose agent reads a changed file (an `aw-X.md`
-   or `planner-*.md` edit → that agent's cases; a workflow `SKILL.md`, `orchestrator.md` or `review-rules.md`
+   or `planner-*.md` edit → that agent's cases; a workflow `SKILL.md`, `execute.md`, `orchestrator.md` or `review-rules.md`
    → the end-to-end cases; `device-driving` → the device cases; an Android skill → the cases that pick it)
    and reuses the score of a case whose input has not changed since its last run;
    `python3 ~/.ai/bin/skill_eval.py run --affected` runs them headless, off the chat.

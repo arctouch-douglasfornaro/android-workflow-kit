@@ -86,9 +86,9 @@ SIGNAL_TARGETS: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (
     ("ask.business_question", ("skills/android-workflow/agents/aw-planner.md",), ("aw-planner",)),
     ("spec.", ("skills/android-workflow/agents/aw-planner.md", "tools/android-workflow/"), ("aw-planner",)),
     ("ask.reproduction_needed", ("skills/android-workflow/agents/aw-planner.md",), ("aw-planner",)),
-    ("ask.gate_", ("tools/android-workflow/", "skills/android-workflow/SKILL.md"), ()),
+    ("ask.gate_", ("tools/android-workflow/", "skills/android-workflow/execute.md"), ()),
     ("ask.device_", ("skills/android-workflow/agents/aw-device.md", "skills/device-driving/SKILL.md"), ("aw-device",)),
-    ("ask.other", ("skills/android-workflow/SKILL.md",), ("android-workflow",)),
+    ("ask.other", ("skills/android-workflow/execute.md",), ("android-workflow",)),
     ("fix.gate_or_review", ("skills/android-workflow/agents/aw-implementer.md",), ("aw-implementer",)),
     ("fix.device", ("skills/android-workflow/agents/aw-implementer.md", "skills/android-workflow/agents/aw-device.md"),
      ("aw-implementer", "aw-device")),
@@ -117,7 +117,7 @@ SIGNAL_TARGETS: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (
     ("stage.device.", ("skills/android-workflow/agents/aw-device.md",), ("aw-device",)),
     ("stage.delivery.", ("skills/android-workflow/agents/aw-delivery.md",), ("aw-delivery",)),
     ("stage.pr_watcher.", ("skills/android-workflow/agents/aw-pr-watcher.md",), ("aw-pr-watcher",)),
-    ("outcome.", ("skills/android-workflow/SKILL.md",), ("android-workflow",)),
+    ("outcome.", ("skills/android-workflow/SKILL.md", "skills/android-workflow/execute.md"), ("android-workflow",)),
 )
 NOTE_TARGETS = {
     "setup": "aw-setup", "planner": "aw-planner", "tech_lead": "aw-tech-lead", "implementer": "aw-implementer",
@@ -125,7 +125,7 @@ NOTE_TARGETS = {
     "delivery": "aw-delivery", "pr_watcher": "aw-pr-watcher", "orchestrator": "android-workflow",
     "triage": "android-bug-triage", "review": "android-review",
 }
-SKILL_FILES = {"android-workflow": "skills/android-workflow/SKILL.md",
+SKILL_FILES = {"android-workflow": "skills/android-workflow/execute.md",
                "android-review": "skills/android-review/SKILL.md",
                "android-bug-triage": "skills/android-bug-triage/SKILL.md"}
 
@@ -1026,7 +1026,7 @@ def targets_for(signal: str) -> tuple[list[str], list[str]]:
     for prefix, files, agents in SIGNAL_TARGETS:
         if signal == prefix or signal.startswith(prefix):
             return list(files), list(agents)
-    return ["skills/android-workflow/SKILL.md"], []
+    return ["skills/android-workflow/SKILL.md", "skills/android-workflow/execute.md"], []
 
 
 def report(store: Path | None = None, since_days: int | None = 30, minimum: int = MIN_RUNS,

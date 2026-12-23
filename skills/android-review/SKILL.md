@@ -19,8 +19,8 @@ description: >-
 Second mode of the android-workflow kit. The run is an ordinary android-workflow run
 (`TARGET/.ai/workflow/PR-<n>/`) in a worktree at the PR head, so the device lease, base APK cache,
 Maestro flows, office and stage log are the same. Agent roles live in
-`~/.ai/skills/android-workflow/agents/`; delegate per host exactly as the android-workflow skill
-says (*How to delegate, per host*: `aw-<role>`, `AW_STAGE`, tiers).
+`~/.ai/skills/android-workflow/agents/`; delegate per host exactly as
+`orchestrator.md` says (*How to delegate, per host*: `aw-<role>`, `AW_STAGE`, tiers).
 
 You are the **orchestrator**. **Read `~/.ai/skills/android-workflow/orchestrator.md` first**: the rules
 every orchestrator follows (your job, the CLI and its loop, logging completion, untrusted input, outward
@@ -83,7 +83,7 @@ CLI review finish --target MAIN --pr N                                   (merged
    Relay a `bootstrap` failure (submodule, `local.properties`) and stop until the developer answers.
    `not_open` / `dirty_worktree` → tell the developer and stop. First chat line: PR, `WT`, `RUN`, UI
    change yes/no, media found/downloaded.
-2. `CLI setup --target WT --source-repo MAIN`: spawn each `spawn` entry as in android-workflow (blocking
+2. `CLI setup --target WT --source-repo MAIN`: spawn each `spawn` entry as in `execute.md`, step 2 (blocking
    ones before `review next`, `feature_map` in the background; the map lives in MAIN).
 3. Loop on `CLI review next --target WT --drive` and do the one thing it returns. `--drive` runs the
    mechanical answers itself (it composes the draft, posts one the posting rules let go out by itself,
@@ -103,7 +103,7 @@ CLI review finish --target MAIN --pr N                                   (merged
      first-round `pr` review of a small diff with no risky area; `resume: true` resumes the earlier Reviewer with its `note` and `acceptance_regressions`; an entry with `role: second` is a second Reviewer, spawned with its `focus`, `writes`, `never_read` and `check_areas` as given, while the first gets its `focus`; one that carries `command` runs on another provider: run that command in the background (60 min timeout) instead of spawning, then `next`), run every `commands` entry, and start `also` in the background (base build and the
      PR-head APK when the PR changes UI).
    - `fetch_design` / `spawn` with `with_agent` / `aw-media` mode `render`: as in android-workflow
-     (*Execute*); every `then` is `CLI review next --target WT`.
+     (`~/.ai/skills/android-workflow/execute.md`, step 4); every `then` is `CLI review next --target WT`.
    - `wait` / `wait_device` / `wait_prebuild` / `replay_before`: as in android-workflow.
    - `ask_user` with `question` list (Planner): ask once, `CLI review answer` each, then `next`.
    - `draft`: run `command`, then `next`.
