@@ -495,50 +495,40 @@ on the device.
 
 Nobody asks for them: `start`, `update-spec` and every Implementer `started` refresh
 `RUN/skills.json`, which names the skills each agent reads and why. The candidates are the app's own
-skills (`TARGET/.ai/skills`, `.claude/skills`, `.agents/skills`) and the kit's
-(`~/.ai/skills/android/`: Compose, Compose performance, performance, navigation, edge-to-edge,
-screenshots, Android CLI, ktlint). The signals are the ticket text and surfaces, the likely files
-and the code already changed, and a failing gate. A project skill on the same topic wins, at most 4
-go to the Implementer (`skills.max` in `.ai/android-workflow.json`), and the Planner can correct the
-list (`CLI skills --add/--drop`). Never copy a project's skills into the kit. The shared cache is `TARGET/.ai/workflow/_cache/`; `current.json`
-points at the active ticket. A new ticket gets a new folder.
+skills (`TARGET/.ai/skills`, `.claude/skills`, `.agents/skills`) and the kit's (`skills/android/`). The
+signals are the ticket text and surfaces, the likely files and the code already changed, and a failing
+gate. A project skill on the same topic wins, and at most `skills.max` (4) go to the Implementer: each one
+is read whole, on every round. The app's skills are never copied into the kit, which stays generic.
 
 ## android-workflow: Run files
 
 Everything the run writes lives in `RUN` (gitignored, never committed): `ticket-spec.json`,
 `change-set-map.json`, `plan.md`, `implementation-notes.md`, `gate-report.json`, `review.json`,
-`device-report.md`, `pr-description.md`, `stage-log.md`, `stage-metrics.json` and
-`media/{before,after}/`, `skills.json`; a team adds `team-plan.json`, `team-report.json` and
+`device-report.md`, `pr-description.md`, `stage-log.md`, `stage-metrics.json`, `skills.json` and
+`media/{before,after}/`; a team adds `team-plan.json`, `team-report.json` and
 `slices/S<n>.md`. The PR Watcher adds `pr-watch.json` (its state: PR, replies posted, comments
 handled, check verdicts), `pr-inbox.json` (the comments and checks to handle now), `pr-feedback.json`
-and `pr-ci/` (failed CI logs).
+and `pr-ci/` (failed CI logs). The shared cache is `TARGET/.ai/workflow/_cache/`, and `current.json` points
+at the active ticket. A new ticket gets a new folder.
 
-## android-workflow: Chat log and telemetry
+## android-workflow: Stage log and tokens
 
-Right before you spawn or resume an agent that `CLI next` did not already log (its answer says
-`logged`; Setup, the PR Watcher and team slices are yours: Setup's logs before `start` wait for that
-`start`, never land in the previous ticket's run), run `CLI log --stage <Role> --status started --note
-"<one line: what it will do>"`. It costs nothing, it starts that agent's clock (the office counts it
-second by second), and it is what lights up its desk on the office page. The page updates itself
-while the run is live, files the Implementers edit included; you never refresh it.
+What a session writes, and when, is in `skills/android-workflow/execute.md` (*Chat log and telemetry*) and
+`orchestrator.md` (*Completion is yours*). Why the CLI works this way:
 
-Speak in **role names**, never bare T-codes. One line per stage:
-`{Role}: {result} → {artifact}`. Example: `Reviewer: approved, 0 blocking → review.json`.
-Durable log: `RUN/stage-log.md`; time and tokens per stage: `RUN/stage-metrics.json` (used to
-debug runs and find improvements). A `log` for an agent stage passes `--tokens N` only when
-the host already reported that agent's total; never estimate, never wait for it. When the host's transcript names the agent
-(Claude Code, Codex) the CLI's own reading wins and a different `--tokens` is kept as
-`tokens_reported`; `processed_tokens` adds up every request of the round (cached input included). The orchestrator owns every `completed`: agents never run `CLI log`, so one writer logs each round
-(with `--file` for the paths the Implementer or Tech Lead returned). Every `wait` on an agent carries
-`if_returned`, the exact `log` command to run once that agent is back, because a stage never logged
-leaves `next` waiting forever. A second `completed` of the same round (an older agent that still logs
-its own) merges into the first and is not counted twice. A toolkit change since `start` is noted in
-the stage log and fingerprinted again; the run goes on, and edits to role files or this skill never
-block the gate. `log` answers with a `warnings` entry
-when an agent stage has none; if the host truly exposes no count, say so once in the final
-summary. When you paused to ask the user, add `--wait-seconds S` so waiting is not counted.
-While an agent works, the office reads its tokens so far from the host's own transcript (Claude
-Code, Codex), and a `completed` without `--tokens` takes them from there.
+- **One writer per round.** The orchestrator or the driver logs every `completed`; agents never run `CLI
+  log`. Every `wait` on an agent carries `if_returned`, the exact `log` command, because a stage never
+  logged leaves `next` waiting forever. A second `completed` of the same round (an older agent that still
+  logs its own) merges into the first and is not counted twice.
+- **`started` is a clock.** It starts the agent's time and lights its desk on the office page, which updates
+  itself while the run is live. Setup's logs before `start` wait for that `start`, so they never land in the
+  previous ticket's run. `--wait-seconds` keeps the time the developer took to answer out of the stage.
+- **The transcript wins over a reported number.** When the host's transcript names the agent (Claude Code,
+  Codex) the CLI reads its tokens from there, also while it works, and a different `--tokens` is kept as
+  `tokens_reported`; `processed_tokens` adds up every request of the round (cached input included). An
+  agent stage with no count from either gets a `warnings` entry.
+- **A toolkit change since `start`** is noted in the stage log and fingerprinted again; the run goes on, and
+  edits to role files or a skill never block the gate.
 
 ## android-workflow: Run cost
 
@@ -1279,7 +1269,7 @@ cannot spawn the named role, the orchestrator uses the headless launcher with th
 prompt, and keeps the returned session id for later rounds. Launching a generic subagent would
 inherit the parent model and can change both the work and its cost.
 
-### Review driver pilot ends at a local draft
+## Review driver pilot ends at a local draft
 
 The review CLI already decides which checks to run. `review run` uses the development driver's
 provider and process handling to carry out those decisions. It records pending work and uses the
@@ -1288,7 +1278,7 @@ the kit treats the PR as one run. The pilot refreshes CI before returning the dr
 commits during an agent round. Previewing through the pilot leaves the draft's publication state
 untouched. The existing review path applies the publishing policy when the developer continues.
 
-### Dashboard usage by stage and attempt
+## Dashboard usage by stage and attempt
 
 The Dashboard reads provider usage from transcripts, including cache reads and retries. Headless agent
 prompts carry an attempt ID and commit so a resumed session can attribute each request to its own
@@ -1299,7 +1289,7 @@ Claude API list pricing comes from the model documentation for
 [Opus 5.6](https://platform.claude.com/docs/en/models/opus-5-6/overview) and
 [Sonnet 5.6](https://platform.claude.com/docs/en/models/sonnet-5-6/overview).
 
-### AI comments posted from a person's account
+## AI comments posted from a person's account
 
 Many review comments are written by an AI and posted from a colleague's account, so GitHub reports a
 user, not a bot. The inbox marks them `ai` from their signature line, and `pr feedback` refuses an
@@ -1316,7 +1306,7 @@ The role file already said the app's rule was met. In the eval, Codex still rank
 above a role file it had read and returned without triaging. The author's go-ahead therefore goes in the
 prompt that starts the watcher: the driver adds it, and `pr wait` returns it as `spawn_with` for a session.
 
-### Delivering from artifacts and continuing to watch
+## Delivering from artifacts and continuing to watch
 
 The driver tries to fill a supported PR format from artifacts after `next` authorizes Delivery. If
 the body requires interpretation, the usual Delivery agent writes it. Both paths call the same
