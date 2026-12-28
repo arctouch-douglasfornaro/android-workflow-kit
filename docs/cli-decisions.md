@@ -1555,6 +1555,9 @@ Checked with a local stand-in for a GitHub Enterprise Server, never with a real 
 - **Every `gh` call names the host.** With one login only, `gh api` goes to that login's host, whatever the
   repository. `GH_HOST` keeps it on the repository's own, and the token goes in the variable `gh` reads there.
 - **`curl` asks, not Python.** A company certificate is often trusted by the system only, and Python has its own list.
+- **What is missing ends the run.** Not GitHub, no login, no answer or a refused PR: the change is committed and
+  pushed, `delivery.json` keeps `pr.missing`, and `next` answers `done` with that reason. It is not asked again on
+  its own, so nothing loops; `deliver` opens the PR later from the same commit.
 - **Captures are dragged in by hand.** `gh` refuses to attach files on GitHub Enterprise Server, so `deliver` says so
   and opens the folder. A `ghe.com` tenant takes them like github.com.
 - **The token goes on the first request of a download only.** The server answers an attachment link with a signed

@@ -152,8 +152,10 @@ def pull_request_disclosures(gate: dict[str, Any], state: dict[str, Any], body: 
 
 
 def remote_host(target: Path) -> tuple[str, str]:
+    """The forge of `origin` and its URL: GitHub by evidence (hosts.py), GitLab by name."""
     url = git(target, "remote", "get-url", "origin").stdout.strip()
-    if "github" in url:
+    host = hosts.web_host(url)
+    if host and hosts.forge(host)["kind"] == "github":
         return "github", url
     if "gitlab" in url:
         return "gitlab", url
@@ -170,11 +172,10 @@ def read_delivery(agent_dir: Path) -> dict[str, Any]:
 
 
 def compare_url(remote: str, branch: str, base: str) -> str | None:
-    match = re.match(r"(?:git@|https?://)([^:/]+)[:/](.+?)(?:\.git)?$", remote)
-    if not match:
+    parsed = hosts.parse(remote)
+    if not parsed:
         return None
-    host, repo = match.groups()
-    return f"https://{host}/{repo}/compare/{base}...{branch}?expand=1"
+    return f"https://{hosts.web_host(remote)}/{parsed[1]}/compare/{base}...{branch}?expand=1"
 
 
 def ended_pull_request(target: Path, agent_dir: Path, branch: str) -> dict[str, Any] | None:
@@ -250,6 +251,17 @@ def open_pull_request(
     its screenshot section rebuilt) still uploads a capture that is new or changed since its last upload and
     takes out the rows of captures that no longer show what ships."""
     cli = {"github": "gh", "gitlab": "glab"}.get(host)
+    server = hosts.web_host(remote)
+    server = server if server != hosts.GITHUB and host != "gitlab" else None
+
+    def by_hand(missing: str) -> dict[str, Any]:
+        """No PR can be opened: the pushed branch stays, and `missing` tells the developer what it takes."""
+        return {"status": "manual", "missing": missing, "reason": missing,
+                "compare_url": compare_url(remote, branch, base) if host == "github" else None}
+
+    lacks = hosts.missing(server) if server else None
+    if lacks:
+        return by_hand(lacks)
     if not cli or not shutil.which(cli):
         return {"status": "manual", "compare_url": compare_url(remote, branch, base),
                 "reason": f"no {cli or 'CLI'} for this remote; open it from the compare URL"}
@@ -259,8 +271,10 @@ def open_pull_request(
 
         try:
             env.update(github_env(target))  # the logged-in account that can see this repository
-        except ValueError:
-            pass  # `gh` reports the real problem below
+        except ValueError as error:
+            if server:
+                return by_hand(str(error))
+            # `gh` reports the real problem below
 
     def run(*args: str) -> subprocess.CompletedProcess[str]:
         try:
@@ -384,6 +398,8 @@ def open_pull_request(
             "--description", body_file.read_text(encoding="utf-8"), "--yes", *(["--draft"] if draft else []),
         )
     if created.returncode != 0:
+        if server:
+            return by_hand(f"{server} refused the PR: {tail(created.stderr or created.stdout, 8)}")
         raise ValueError(f"`{cli}` could not open the PR: {tail(created.stderr or created.stdout, 8)}")
     urls = re.findall(r"https?://\S+", created.stdout)
     from android_workflow.watch import POSTED_BODY_FILE
@@ -852,6 +868,8 @@ def deliver(
 
     ticket = spec.get("ticket") or {}
     earlier = read_delivery(agent_dir)
+    if (earlier.get("pr") or {}).get("missing"):
+        subject = subject or earlier.get("subject")  # the PR that could not be opened then keeps its title
     subject = strip_agent_attribution(subject or f"{ticket.get('id')}: {ticket.get('title')}").strip()
     if not subject:
         raise ValueError("no commit subject; pass --subject")
@@ -998,6 +1016,9 @@ def deliver(
         refresh_media=(lambda live: pr_media.apply(agent_dir, live, spec, upload=True)[0])
         if keep_body and upload and media else None,
     )
+    open_already = (earlier.get("pr") or {}).get("url")
+    if pr.get("missing") and open_already:  # the push updated it: its record stays, so the watch can go on
+        raise ValueError(f"the commit is pushed to {open_already}, but its description was not updated: {pr['missing']}")
     result["pr"] = pr
     if keep_body and pr.get("media_refreshed"):
         # New captures mean the screen changed: the prose kept as it is may still describe the old one.

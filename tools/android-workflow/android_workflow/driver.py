@@ -1048,7 +1048,7 @@ class Driver:
             if answer.get("next") == "watch":
                 self.watch()
                 raise Stop("watched")
-            raise Stop("done", "the run is delivered")
+            raise Stop("done", str(answer["why"]) if answer.get("pr") else "the run is delivered")
         except Stop as stop:
             self.save(ended=stop.status, why=stop.why)
             self.say(f"END {stop.status}: {stop.why}", kind="finish", text=f"{stop.status}: {stop.why}")

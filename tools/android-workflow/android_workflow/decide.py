@@ -605,6 +605,11 @@ def _decide(target: Path, agent_dir: Path, no_device: bool, no_watch: bool = Fal
             return _spawn("aw-delivery", "finish passed; the PR body and the PR are next", stage="Delivery",
                           note="writing the PR description")
         stop = ["CLI emulator --target TARGET --stop"] if "T7" in (spec.get("route") or []) else []
+        pr = delivery.get("pr") or {}
+        if pr.get("missing"):
+            return _answer("done", f"the change is committed and pushed, and the PR is not open: {pr['missing']}", pr=pr,
+                           then="tell the developer `why` as it is. Once that is fixed, `CLI deliver --target TARGET` "
+                                "opens the PR from the pushed branch, then CLI next --target TARGET", also=stop)
         if delivery.get("pr") and not no_watch and not _read(agent_dir / "pr-watch.json").get("ended"):
             return _answer("watch", "the PR is open", command="CLI pr wait --target TARGET", also=stop)
         return _answer("done", "the run is delivered", command="CLI status --target TARGET", also=stop)
