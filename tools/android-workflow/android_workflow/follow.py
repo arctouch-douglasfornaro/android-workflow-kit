@@ -309,7 +309,7 @@ def follow_own(main: Path, number: int, checkout: Path, agent: str, entry: dict[
     if action == "sync" and decision.get("reason") == "behind":
         synced, _ = watch.sync(checkout)
         mark(run)
-        if synced.get("status") == "conflict":
+        if synced.get("status") in {"conflict", "resolved"}:  # `resolved`: a merge left open before its gate
             return tab("conflict", files=synced.get("files"))
         return {"action": "sync", "result": synced.get("status")}
     if action in {"respond", "sync"}:

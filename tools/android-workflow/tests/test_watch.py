@@ -23,6 +23,7 @@ from pathlib import Path
 from unittest import mock
 
 from android_workflow import delivery, watch
+from android_workflow.cli import main
 from android_workflow.paths import run_dir
 from tests.test_delivery_prebuild import finished_run, git
 from tests.test_workflow import AndroidProject
@@ -611,6 +612,36 @@ class SyncTests(unittest.TestCase):
         git(other, "push", "-q", "origin", base)
         return remote
 
+    def gate(self, root: Path, status: str = "passed") -> None:
+        """The merge round's gate, as `CLI gate` records it for the code as it is now."""
+        from android_workflow.cli import source_fingerprint
+
+        path = run_dir(root) / "gate-report.json"
+        report = json.loads(path.read_text(encoding="utf-8"))
+        path.write_text(json.dumps({**report, "status": status, "fingerprint": source_fingerprint(root)}),
+                        encoding="utf-8")
+
+    def test_a_resolved_merge_is_never_pushed_on_a_red_or_outdated_gate(self) -> None:
+        with AndroidProject() as root:
+            remote = self.prepare(root, "package com.example\n\nfun ProfileScreen() = 42\n")
+            before = git(remote, "rev-parse", "user/D-1-change")
+            watch.sync(root)
+            path = root / "app/src/main/java/com/example/ProfileScreen.kt"
+            path.write_text("package com.example\n\nfun ProfileScreen() = 43\n", encoding="utf-8")
+            outdated, code = watch.sync(root, resume=True)
+            self.assertEqual((code, outdated["status"]), (1, "gate_red"))
+            self.assertIn("not run", outdated["reason"])
+            self.gate(root, "failed")
+            red, code = watch.sync(root, resume=True)
+            self.assertEqual((code, red["status"]), (1, "gate_red"))
+            self.assertEqual(git(remote, "rev-parse", "user/D-1-change"), before)
+            self.gate(root)
+            path.write_text("package com.example\n\nfun ProfileScreen() = 44\n", encoding="utf-8")
+            self.assertEqual(watch.sync(root, resume=True)[0]["status"], "gate_red")  # edited after the gate
+            self.gate(root)
+            self.assertEqual(watch.sync(root, resume=True)[0]["status"], "synced")
+            self.assertNotEqual(git(remote, "rev-parse", "user/D-1-change"), before)
+
     def test_the_base_comes_in_as_a_merge_and_is_pushed(self) -> None:
         with AndroidProject() as root:
             remote = self.prepare(root, "class Other\n", "app/src/main/java/com/example/Other.kt")
@@ -632,6 +663,7 @@ class SyncTests(unittest.TestCase):
             self.assertEqual((code, again["status"]), (1, "conflict"))  # markers still there
             path = root / "app/src/main/java/com/example/ProfileScreen.kt"
             path.write_text("package com.example\n\nfun ProfileScreen() = 42\n", encoding="utf-8")
+            self.assertEqual(main(["gate", "--target", str(root)]), 0)  # the real gate, with the merge open
             done, code = watch.sync(root, resume=True)
             pushed = git(remote, "log", "-1", "--format=%P", "user/D-1-change").split()
             message = git(remote, "log", "-1", "--format=%B", "user/D-1-change")
@@ -655,6 +687,7 @@ class SyncTests(unittest.TestCase):
             self.assertEqual((code, refused["status"]), (1, "untracked"), refused)
             self.assertIn("app/src/main/java/com/example/NewTest.kt", refused["files"])
             (root / "app/src/main/java/com/example/NewTest.kt").unlink()
+            self.gate(root)
             done, code = watch.sync(root, resume=True)
             shipped = git(remote, "show", f"user/D-1-change:{other}")
         self.assertEqual((code, done["status"]), (0, "synced"), done)
@@ -667,8 +700,7 @@ class SyncTests(unittest.TestCase):
             again, code = watch.sync(root)
             self.assertEqual((code, again["status"], again["files"]), (1, "conflict", first["files"]))
             git(root, "add", "-A", "app")
-            with self.assertRaisesRegex(ValueError, "--continue"):
-                watch.sync(root)
+            self.assertEqual(watch.sync(root)[0]["status"], "resolved")
 
     def test_uncommitted_work_is_never_merged_over(self) -> None:
         with AndroidProject() as root:

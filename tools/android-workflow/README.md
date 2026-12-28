@@ -582,6 +582,7 @@ pr status|wait|reply|rerequest|ci|sync|merge|release --target APP [--pr N] [--st
 
 - `status` and `wait` answer `sync` for a conflict before any open comment, or `respond` with
   `conflict: true` while the checkout has uncommitted work.
+- `sync --continue` answers `gate_red`, with nothing pushed, until the gate passed on the resolved code.
 - PR Watcher. With the autopilot following PRs (`autopilot.follow: supervisor`), `wait` reads once and answers
   `handoff` when there is nothing to do;
 - `release` hands the PR to the supervisor (a tab the autopilot or a listener launched closes, a session

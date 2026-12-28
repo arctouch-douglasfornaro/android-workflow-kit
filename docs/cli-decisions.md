@@ -757,6 +757,11 @@ checkout, which `sync` never merges over: `respond` with `conflict: true`. A PR 
 answers its comments first. A merge left open by a session that ended is returned as the same `conflict`,
 so the next session resolves it.
 
+A resolved merge is pushed only on a green gate. The driver used to ignore the gate's answer, so a merge that
+broke the build reached the PR. `pr sync --continue` checks it itself (the report's fingerprint is the code as
+it is now), since a session without the driver runs the same command. The driver gives the Implementer three
+fix rounds, then tells the developer once, leaves the merge open and tries again only when the code changes.
+
 ## The workflow never undoes what the developer changed in the PR description
 
 - `pr body --section` keeps an image a person added to the section it replaces, never a capture row the

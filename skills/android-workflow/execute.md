@@ -241,6 +241,9 @@ CLI cleanup --target T [--all] [--pr N] [--base] [--dry-run]
       the checkout has uncommitted work: deliver that round, then sync. `synced` → wait again.
       `conflict` → the Implementer resolves the listed files (keeping both intents), the gate runs,
       then `CLI pr sync --target TARGET --continue` (new files: `git add` them first, it says which).
+      A red gate → the Implementer fixes it and the gate runs again, at most 3 rounds; still red → push
+      nothing, leave the merge open and tell the developer. `--continue` answers `gate_red` until the gate
+      passed on the code as it is now; `resolved` → only the gate and `--continue` are left.
       Never rebase or force-push. A merged or closed PR is never pushed to again (`deliver` refuses).
     - `merge`: with `auto_merge` (the default) → `CLI pr merge --target TARGET` (it reads the PR again
       and merges only if still ready, never past branch protection); `not_ready` → wait again. Without

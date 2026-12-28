@@ -97,7 +97,8 @@ class Cli:
         if "--continue" in args:
             key += " --continue"
         value = self.others.get(key, {})
-        return 0, value.pop(0) if isinstance(value, list) else value
+        value = value.pop(0) if isinstance(value, list) else value
+        return (1 if (value.get("gate") or {}).get("status") == "failed" else 0), value
 
     def named(self, *words: str) -> list[list[str]]:
         return [call for call in self.calls if call[:len(words)] == list(words)]
@@ -630,6 +631,37 @@ class DriverTest(unittest.TestCase):
         self.assertIn('files: ["app/A.kt"]', agents.launched[0]["prompt"])
         order = [call[0] if call[0] != "pr" else " ".join(call[:2]) for call in cli.calls]
         self.assertLess(order.index("gate"), [i for i, name in enumerate(order) if name == "pr sync"][-1])
+
+    def merge_round(self, gates: list[str], first: str = "conflict", waits: int = 1) -> tuple[Cli, Agents]:
+        cli = Cli([{"next": "watch", "command": "CLI pr wait --target TARGET"}],
+                  pr_waits=[{"action": "sync", "reason": "conflict"}] * waits + [{"action": "closed"}],
+                  others={"pr sync": [{"status": first, "files": ["app/A.kt"]}] + [{"status": "resolved"}] * waits,
+                          "gate": [{"gate": {"status": status}} for status in gates],
+                          "pr sync --continue": {"status": "synced"}})
+        agents = Agents()
+        with mock.patch("android_workflow.cli.source_fingerprint", return_value="same"):
+            self.assertEqual(self.drive(cli, agents)["status"], "closed")
+        return cli, agents
+
+    def continued(self, cli: Cli) -> int:
+        return sum("--continue" in call for call in cli.calls)
+
+    def test_a_red_gate_on_the_merge_goes_back_to_the_implementer_before_the_push(self) -> None:
+        cli, agents = self.merge_round(["failed", "passed"])
+        self.assertEqual(agents.names(), ["aw-implementer", "aw-implementer"])
+        self.assertIn("gate failed on it", agents.launched[1]["prompt"])
+        self.assertEqual((len(cli.named("gate")), self.continued(cli)), (2, 1))
+        self.assertIn("--continue", [call for call in cli.calls if call[0] == "gate" or "--continue" in call][-1])
+
+    def test_a_merge_whose_gate_stays_red_is_never_pushed_and_told_once(self) -> None:
+        cli, agents = self.merge_round(["failed"] * 4, waits=3)
+        self.assertEqual((len(cli.named("gate")), self.continued(cli)), (4, 0))
+        self.assertEqual(len(agents.names()), 4)  # the conflict, then three fix rounds
+        self.assertEqual(sum("nothing was pushed" in line for line in self.notices), 1)
+
+    def test_a_merge_already_resolved_only_needs_its_gate_and_push(self) -> None:
+        cli, agents = self.merge_round(["passed"], first="resolved")
+        self.assertEqual((agents.names(), self.continued(cli)), ([], 1))
 
     def test_new_captures_on_the_pr_send_the_watcher_to_check_the_description(self) -> None:
         (self.run_dir / "pr-feedback.json").write_text(json.dumps(

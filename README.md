@@ -210,7 +210,7 @@ Once the PR is open the workflow keeps following it:
   Watcher decides those itself and answers on the thread.
 - CI: a failing check is classified as ours (fixed), flaky (re-run once) or unrelated.
 - Base branch: when the base moves or conflicts, it merges the base in, never a rebase or force-push. A
-  conflict is resolved at once, before any open comment.
+  conflict is resolved at once, before any open comment, and pushed only when the gate passes on it.
 - Description: when a round changes the UI, the old captures leave the PR and the text that described the
   old UI is rewritten; images and rows you added stay.
 - Merge: once approved, nobody still asking for changes and the required checks green, it merges with

@@ -469,6 +469,7 @@ class Driver:
                  ticket: str | None = None, no_commit: bool = False, no_push: bool = False,
                  no_pr: bool = False, owner: int | None = None) -> None:
         self.target = Path(target)
+        self.red_merge: str | None = None  # the source of a merge whose gate stayed red after every fix round
         self.host = host or host_for(self.target)
         self.no_device = no_device
         self.no_commit = no_commit
@@ -1643,6 +1644,9 @@ class Driver:
 
     def sync(self) -> None:
         code, synced = self.cli("pr", "sync", "--target", str(self.target), timeout=1800)
+        if synced.get("status") == "resolved":  # a merge round that stopped before its push
+            self.push_merge()
+            return
         if synced.get("status") != "conflict":
             self.say(f"sync: {synced.get('status') or synced.get('error')}")
             if code:  # refused (uncommitted work, a merge left open): the next `pr wait` answers the same at once
@@ -1652,9 +1656,35 @@ class Driver:
         self.finish_agent(self.launch("aw-implementer", {"stage": "Implementer", "mode": "conflict", "files": files,
                                                          "why": "the PR conflicts with its base"}, resume=True,
                                       extra="Resolve the listed files keeping both intents; never rebase or force-push."))
-        self.cli("gate", "--target", str(self.target), timeout=GATE_TIMEOUT)
+        self.push_merge()
+
+    def push_merge(self) -> None:
+        """The gate on the resolved merge, then its push. A red gate goes back to the Implementer; still red
+        after its rounds, nothing is pushed, the developer hears it once and the merge stays open for them."""
+        from android_workflow.cli import source_fingerprint
+
+        source = source_fingerprint(self.target)
+        if self.red_merge == source:  # nobody changed the code since it was given up
+            self.sleep(SAME_FEEDBACK_SECONDS)
+            return
+        for fixes in range(MAX_SAME_RESUME + 1):
+            code, _ = self.cli("gate", "--target", str(self.target), timeout=GATE_TIMEOUT)
+            if code == 0:
+                break
+            if fixes == MAX_SAME_RESUME:
+                self.red_merge = source_fingerprint(self.target)
+                self.notify(f"the gate is still red after {fixes} fix rounds on the merge with the base: nothing was "
+                            "pushed, the merge is open in the worktree")
+                return
+            self.say("the gate is red on the merge: back to the Implementer")
+            self.finish_agent(self.launch(
+                "aw-implementer", {"stage": "Implementer", "mode": "fix", "why": "the gate is red on the merge"},
+                resume=True, extra="The merge with the base is open and resolved, and the gate failed on it: fix what "
+                                   "RUN/gate-report.json shows, keeping both sides' intent. Never commit, abort the "
+                                   "merge, rebase or force-push."))
+        self.red_merge = None
         code, done = self.cli("pr", "sync", "--target", str(self.target), "--continue", timeout=1800)
-        if done.get("status") not in {"synced", "pushed", "ok"}:
+        if done.get("status") not in {"synced", "pushed", "ok", "up_to_date"}:
             self.step({"next": "sync_continue", **done})
 
     def finish_agent(self, proc: Proc) -> Result:

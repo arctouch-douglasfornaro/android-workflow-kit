@@ -1237,11 +1237,24 @@ def _union_strings(target: Path, path: str) -> bool:
     return True
 
 
+def _gate_problem(target: Path, agent_dir: Path) -> str | None:
+    """Why the merge round may not be pushed yet: its gate failed, or did not run on the code as it is now."""
+    from android_workflow.cli import source_fingerprint
+
+    report = _read(agent_dir / "gate-report.json")
+    if report.get("fingerprint") != source_fingerprint(target):
+        return "the gate has not run on the merged code as it is now"
+    if report.get("status") != "passed":
+        return "the gate is red on the merged code"
+    return None
+
+
 def sync(target: Path, resume: bool = False) -> tuple[dict[str, Any], int]:
     """Bring the PR's own new commits and then the base branch into the local branch, and push.
 
     Never rebases or force-pushes: the base comes in as a merge commit. A conflict leaves the merge open
-    with the files listed; after they are resolved (and the gate passed), `--continue` commits and pushes.
+    with the files listed; after they are resolved, `--continue` commits and pushes, only when the gate
+    passed on exactly that code (`gate_red` otherwise, with nothing committed or pushed).
     """
     agent_dir = run_dir(target)
     watch = load_watch(agent_dir)
@@ -1266,6 +1279,11 @@ def sync(target: Path, resume: bool = False) -> tuple[dict[str, Any], int]:
             return {"status": "untracked", "files": untracked[:20],
                     "reason": "new files the merge round created are not staged: `git add` the ones that belong "
                               "to the change (never workflow files), then `CLI pr sync --continue` again"}, 1
+        problem = _gate_problem(target, agent_dir)
+        if problem:
+            return {"status": "gate_red", "reason": problem + ": nothing was committed or pushed",
+                    "then": "run `CLI gate`; red → the Implementer fixes it and the gate runs again; passed → "
+                            "`CLI pr sync --continue`"}, 1
         if conflicted:
             _git(target, "add", "--", *conflicted)
         # The round may fix files that had no conflict (a test the merge broke): the gate ran on them, so
@@ -1281,8 +1299,9 @@ def sync(target: Path, resume: bool = False) -> tuple[dict[str, Any], int]:
             left = _git(target, "diff", "--name-only", "--diff-filter=U").stdout.split()
             if left:
                 return {"status": "conflict", "files": left, "base": pr["base"], "resumed": True}, 1
-            raise ValueError("a merge is already in progress with every file resolved: run the gate, then "
-                             "`CLI pr sync --continue`")
+            return {"status": "resolved", "base": pr["base"],
+                    "reason": "a merge is open with every file resolved",
+                    "then": "run `CLI gate`; passed → `CLI pr sync --continue`"}, 1
         dirty = [line for line in _git(target, "status", "--porcelain").stdout.splitlines() if not line[3:].startswith(".ai/")]
         if dirty:
             raise ValueError("uncommitted changes in the checkout; deliver or stash them before syncing")
