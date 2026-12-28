@@ -1248,7 +1248,8 @@ and `run` needed an id. So a model had to improvise, and the easy improvisation 
   the next free number.
 - **The text goes by file.** Inside double quotes a shell drops `$name` and runs what is between backticks, and the
   text also passes from `run` to the driver to `start`. The driver cut it at 4000 characters; it no longer does.
-- `LOCAL-` counts as no tracker's key, so nothing looks for it in Jira or Linear.
+- `LOCAL-` counts as no tracker's key, so nothing looks for it in Jira or Linear. It names the branch and the run
+  folder only: `deliver` takes it out of the commit and PR title, where no reader could look it up.
 
 ## A follower process keeps a reviewed PR followed after its session stops
 

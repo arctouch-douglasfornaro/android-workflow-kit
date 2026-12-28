@@ -24,7 +24,7 @@ from pathlib import Path
 from unittest import mock
 
 from android_workflow.cli import finish_run, main, read_json, run
-from android_workflow.delivery import add_paths, artifact_description, deliver, pull_request_disclosures, stage_plan
+from android_workflow.delivery import add_paths, artifact_description, commit_subject, deliver, pull_request_disclosures, stage_plan
 from android_workflow.paths import run_dir
 from android_workflow.prebuild import current_status, start_prebuild, wait_prebuild
 from tests.test_workflow import AndroidProject, approve_review, fake_gradle_project, implement
@@ -110,6 +110,31 @@ class DeliverTests(unittest.TestCase):
             body, reason = artifact_description(folder, {}, {}, {"status": "passed"}, None)
         self.assertFalse(reason)
         self.assertIn("Keeps rows ordered by most recent edit.", body)
+
+    def test_a_local_id_never_reaches_the_commit_or_the_pr(self) -> None:
+        pr_format = ("## Ticket\nAddresses [TICKET]\n\n## What changed\n\n"
+                     "## Checklist\n- [ ] Link to the Jira ticket\n")
+        with AndroidProject() as root:
+            finished_run(root, ticket="LOCAL-12281731", body="", pr_format=pr_format)
+            folder = run_dir(root)
+            (folder / "implementation-notes.md").write_text("## What changed\n- Shows an empty-state message.\n")
+            links = {"tickets": {"links": {"jira": "https://jira.example.com/browse/{key}"}}}
+            with mock.patch("android_workflow.review.tickets_config", return_value=links["tickets"]):
+                result = deliver(root, from_artifacts=True, no_push=True)
+            body = (folder / "pr-description.md").read_text()
+            log = git(root, "log", "-1", "--format=%B")
+        self.assertEqual((result["subject"], log), ("Change ProfileScreen", "Change ProfileScreen"))
+        self.assertNotIn("LOCAL-", body)
+        self.assertIn("No ticket number: the request came as text.", body)
+        self.assertIn("- [ ] Link to the Jira ticket", body)
+
+    def test_a_given_title_loses_only_a_local_id(self) -> None:
+        local = {"id": "LOCAL-12281731", "title": "Sort the archive"}
+        for given, wanted in ((None, "Sort the archive"), ("LOCAL-12281731: address review feedback", "address review feedback"),
+                              ("LOCAL-12281731", "Sort the archive"), ("Local cache is cleared", "Local cache is cleared")):
+            self.assertEqual(commit_subject(local, given), wanted)
+        self.assertEqual(commit_subject({"id": "D-1", "title": "T"}), "D-1: T")
+        self.assertEqual(commit_subject({"id": "D-1", "title": "T"}, "D-1: other"), "D-1: other")
 
     def test_unmapped_template_returns_to_the_agent_without_writing_or_pushing(self) -> None:
         with AndroidProject() as root:

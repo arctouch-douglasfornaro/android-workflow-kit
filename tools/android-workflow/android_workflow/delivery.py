@@ -493,12 +493,25 @@ TEST_HEADINGS = {"how to test", "test plan", "testing", "verification", "validat
 TRADEOFF_HEADINGS = {"trade offs", "tradeoffs", "what are trade offs or considered alternatives"}
 TICKET_SLOT = re.compile(r"(?im)^(addresses(?:[ \t]+|:[ \t]*))(?:\[TICKET\]|\[\]\(\)|\[\])[ \t]*$")
 HTML_COMMENT = re.compile(r"<!--.*?-->", re.S)
+NO_TICKET = "No ticket number: the request came as text."
+LOCAL_PREFIX = re.compile(r"(?i)^\[?local-[\w-]+\]?\s*:?\s*")
+
+
+def commit_subject(ticket: dict[str, Any], subject: str | None = None) -> str:
+    """The commit and PR title. A local id (`LOCAL-…`) means nothing to who reads them, so it never goes in."""
+    from android_workflow.paths import is_local_ticket
+
+    ticket_id, title = ticket.get("id"), str(ticket.get("title") or "")
+    if not is_local_ticket(ticket_id):
+        return subject or f"{ticket_id}: {title}"
+    return LOCAL_PREFIX.sub("", subject or title) or title
 
 
 def artifact_description(agent_dir: Path, spec: dict[str, Any], state: dict[str, Any], gate: dict[str, Any],
                          pr_format: str | None) -> tuple[str, str]:
     """Return a body and an empty reason, or the context that the Delivery agent must fill in."""
     from android_workflow.cli import device_report_status, is_stub_pr_body, markdown_section_value, read_json, text_if_exists
+    from android_workflow.paths import is_local_ticket
 
     if "analytics" in (spec.get("surfaces") or []) or (spec.get("perf") or {}).get("level", 0):
         return "", "the PR needs an event recipe or a performance explanation"
@@ -587,6 +600,10 @@ def artifact_description(agent_dir: Path, spec: dict[str, Any], state: dict[str,
             filled_tradeoffs = True
         elif name in {"out of scope", "follow up", "follow ups"} and empty:
             addition = "\n".join(f"- {item}" for item in out_of_scope(plan))
+        elif name in {"traceability", "ticket", "related issue"} and is_local_ticket(ticket):
+            chunk, replaced = TICKET_SLOT.subn(NO_TICKET, chunk)
+            if not replaced and empty:
+                addition = NO_TICKET
         elif name in {"traceability", "ticket", "related issue"} and re.fullmatch(r"[a-zA-Z0-9_-]+", ticket):
             chunk, replaced = TICKET_SLOT.subn(lambda match: f"{match[1]}{ticket}", chunk)
             if not replaced and empty:
@@ -808,6 +825,8 @@ def deliver(
         write_json,
     )
 
+    from android_workflow.paths import is_local_ticket
+
     started = time.monotonic()
     agent_dir = run_dir(target)
     state = load_state(target)
@@ -841,7 +860,7 @@ def deliver(
         body_source = "artifacts"
 
     ticket = spec.get("ticket") or {}
-    subject = strip_agent_attribution(subject or f"{ticket.get('id')}: {ticket.get('title')}").strip()
+    subject = strip_agent_attribution(commit_subject(ticket, subject)).strip()
     if not subject:
         raise ValueError("no commit subject; pass --subject")
     branch = git(target, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
@@ -894,7 +913,7 @@ def deliver(
         if media["unpaired"]:
             warnings.append("captures without a pair (use the same --name in before and after): "
                             + ", ".join(media["unpaired"]))
-    ticket_id = (spec.get("ticket") or {}).get("id")
+    ticket_id = None if is_local_ticket(ticket.get("id")) else ticket.get("id")
     if ticket_id:
         from android_workflow.review import ticket_url, tickets_config
 
@@ -907,7 +926,7 @@ def deliver(
         from android_workflow.decide import visual
 
         text, checklist = normalize_checklist(
-            text, template_text, (spec.get("ticket") or {}).get("id"),
+            text, template_text, ticket_id,
             visual(spec), source_changes(target), checklist_evidence(agent_dir, device))
         if checklist:
             result["checklist"] = checklist

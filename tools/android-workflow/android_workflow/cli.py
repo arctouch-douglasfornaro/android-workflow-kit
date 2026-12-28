@@ -5021,7 +5021,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "deliver", help="commit, push and open the PR for a finished run (no agent needed)",
     )
     deliver_parser.add_argument("--target", required=True, type=Path)
-    deliver_parser.add_argument("--subject", help="commit and PR title; default `<ticket id>: <ticket title>`")
+    deliver_parser.add_argument("--subject", help="commit and PR title; default `<ticket id>: <ticket title>`, "
+                                                      "the title alone for a LOCAL- id")
     deliver_parser.add_argument("--body", help="up to 3 lines of commit body")
     deliver_parser.add_argument("--base")
     deliver_parser.add_argument("--no-commit", action="store_true")
