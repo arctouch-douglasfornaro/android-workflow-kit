@@ -113,7 +113,7 @@ Everything points at one source of truth, so edits to the workflow apply at once
 `link.sh` again only when the kit adds or removes an agent or skill, or when you move its folder.
 
 **Moving the kit:** move the folder, then run `link.sh` from the new place. Until you do, no tool finds the
-workflow.
+workflow; everything else keeps working.
 
 **Two copies:** one is in use at a time, the last one whose `link.sh` you ran. A copy that is the `~/.ai` folder
 itself is never replaced: move it away first. Your own review rules (`~/.ai/review-rules/`) live inside the

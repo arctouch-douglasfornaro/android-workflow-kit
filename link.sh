@@ -128,16 +128,21 @@ if not isinstance(allow, list):
 missing = [rule for rule in rules if rule not in allow]
 # The guard refuses the Bash calls of the aw-* agents that never end (a background wait loop, pgrep -f):
 # the host holds an agent's report while one of its background jobs runs, so one such loop stalls the run.
-guard = "python3 ~/.ai/bin/aw_bash_guard.py"
+script = "~/.ai/bin/aw_bash_guard.py"
+# With the script gone (the kit was moved or deleted) python3 exits 2, which Claude Code reads as a refusal of
+# every Bash call in every project, so the hook passes when there is no script.
+guard = f"test ! -f {script} || python3 {script}"
+old_guard = f"python3 {script}"
 hooks = data.setdefault("hooks", {})
 pre = hooks.setdefault("PreToolUse", []) if isinstance(hooks, dict) else None
-has_guard = isinstance(pre, list) and any(
-    guard in str(hook.get("command")) for entry in pre if isinstance(entry, dict)
-    for hook in entry.get("hooks") or [] if isinstance(hook, dict))
+installed = [hook for entry in pre if isinstance(entry, dict) for hook in entry.get("hooks") or []
+             if isinstance(hook, dict) and script in str(hook.get("command"))] if isinstance(pre, list) else []
+outdated = [hook for hook in installed if hook.get("command") == old_guard]
+has_guard = bool(installed)
 if not isinstance(pre, list):
     print(f"claude: hooks.PreToolUse in {settings} is not a list; add the hook by hand: {guard}")
     has_guard = True
-if not missing and has_guard:
+if not missing and has_guard and not outdated:
     print("claude: workflow commands already allowed, Bash guard already installed")
     raise SystemExit(0)
 if settings.exists():
@@ -145,6 +150,8 @@ if settings.exists():
     backup.mkdir(parents=True, exist_ok=True)
     shutil.copy2(settings, backup / "settings.json")
 allow.extend(missing)
+for hook in outdated:
+    hook["command"] = guard
 if not has_guard:
     pre.append({"matcher": "Bash", "hooks": [{"type": "command", "command": guard, "timeout": 5}]})
 settings.parent.mkdir(parents=True, exist_ok=True)

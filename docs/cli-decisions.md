@@ -964,6 +964,10 @@ itself, in the foreground or in the background on its own, or `CLI next --wait`.
 frontmatter would scope it more tightly, but Claude Code 2.1 does not run those for subagents. Codex has
 no background jobs, so it needs no guard.
 
+The hook tests that the script exists before it runs it. `python3` exits 2 when its file is missing, and exit 2
+is how a hook refuses a call: with the kit moved or deleted, Claude Code refused every Bash call in every
+project. `link.sh` replaces the old command when it runs again.
+
 A tab the autopilot launched that has not started its run 30 minutes later no longer holds a ticket slot
 (`work_inbox.STARTING_GRACE_SECONDS`): one the developer takes over for another conversation would keep
 its slot for as long as it stays open. It is still never launched twice.

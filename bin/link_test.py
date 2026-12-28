@@ -147,5 +147,46 @@ class LinkTests(KitCopyTest):
         self.assert_refused(kit, "incomplete", ".claude/skills/android-workflow")
 
 
+class HookTests(KitCopyTest):
+    def setUp(self) -> None:
+        super().setUp()
+        self.settings = self.home / ".claude" / "settings.json"
+        self.kit = self.copy_kit("kit")
+
+    def link(self) -> list:
+        """The PreToolUse commands after link.sh."""
+        done = self.run_in_home("bash", self.kit / "link.sh")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        entries = json.loads(self.settings.read_text())["hooks"]["PreToolUse"]
+        return [hook["command"] for entry in entries for hook in entry["hooks"]]
+
+    def hook_exit(self, command: str, bash: str) -> int:
+        event = {"tool_name": "Bash", "agent_type": "aw-device", "tool_input": {"command": bash}}
+        return subprocess.run(["sh", "-c", command], input=json.dumps(event), text=True, capture_output=True,
+                              env={**os.environ, "HOME": str(self.home)}).returncode
+
+    def test_the_hook_refuses_only_while_the_kit_is_there(self) -> None:
+        [command] = self.link()
+        self.assertEqual(self.hook_exit(command, "pkill -f gradlew"), 2)
+        self.assertEqual(self.hook_exit(command, "ls"), 0)
+        self.kit.rename(self.home / "moved")
+        self.assertEqual(self.hook_exit(command, "ls"), 0)
+
+    def test_the_old_hook_is_replaced_once_and_the_rest_is_kept(self) -> None:
+        self.settings.parent.mkdir()
+        old = {"type": "command", "command": "python3 ~/.ai/bin/aw_bash_guard.py", "timeout": 5}
+        original = json.dumps({"permissions": {"allow": ["Bash(ls:*)"]}, "model": "opus", "hooks": {"PreToolUse": [
+            {"matcher": "Bash", "hooks": [{"type": "command", "command": "true"}, old]}]}})
+        self.settings.write_text(original)
+        mine, guard = self.link()
+        self.assertEqual(mine, "true")
+        self.assertNotEqual(guard, old["command"])
+        self.assertEqual(self.hook_exit(guard, "pkill -f gradlew"), 2)
+        self.assertEqual(self.link(), [mine, guard])
+        data = json.loads(self.settings.read_text())
+        self.assertEqual(data["model"], "opus")
+        self.assertIn("Bash(ls:*)", data["permissions"]["allow"])
+
+
 if __name__ == "__main__":
     unittest.main()
