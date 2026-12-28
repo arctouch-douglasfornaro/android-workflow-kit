@@ -1640,7 +1640,9 @@ class Driver:
     def sync(self) -> None:
         code, synced = self.cli("pr", "sync", "--target", str(self.target), timeout=1800)
         if synced.get("status") != "conflict":
-            self.say(f"sync: {synced.get('status')}")
+            self.say(f"sync: {synced.get('status') or synced.get('error')}")
+            if code:  # refused (uncommitted work, a merge left open): the next `pr wait` answers the same at once
+                self.sleep(60)
             return
         files = synced.get("files") or synced.get("conflicts") or []
         self.finish_agent(self.launch("aw-implementer", {"stage": "Implementer", "mode": "conflict", "files": files,

@@ -234,7 +234,9 @@ CLI cleanup --target T [--all] [--pr N] [--base] [--dry-run]
       developer's edits; when the round changes what the description says, the watcher updates that
       section with `CLI pr body`). A gate or review that stays
       red after its fix rounds: push nothing, tell the developer what is open, keep watching.
-    - `sync` (`behind` or `conflict`): `CLI pr sync --target TARGET`. `synced` → wait again.
+    - `sync` (`behind` or `conflict`): `CLI pr sync --target TARGET`, at once and without asking. A
+      conflict comes before open comments and pending questions; a `respond` with `conflict: true` means
+      the checkout has uncommitted work: deliver that round, then sync. `synced` → wait again.
       `conflict` → the Implementer resolves the listed files (keeping both intents), the gate runs,
       then `CLI pr sync --target TARGET --continue` (new files: `git add` them first, it says which).
       Never rebase or force-push. A merged or closed PR is never pushed to again (`deliver` refuses).

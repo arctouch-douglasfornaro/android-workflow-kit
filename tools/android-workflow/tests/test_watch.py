@@ -248,6 +248,19 @@ class AssessTests(unittest.TestCase):
         conflict = decide(pull_request(mergeable="CONFLICTING", mergeStateStatus="DIRTY"))
         self.assertEqual((conflict["action"], conflict["reason"]), ("sync", "conflict"))
 
+    def test_a_conflict_is_never_hidden_by_open_comments_or_failing_checks(self) -> None:
+        pr = pull_request(mergeable="CONFLICTING", mergeStateStatus="DIRTY",
+                          reviewThreads={"nodes": [thread(("C1", user("ana"), "Rename this"))]})
+        first = decide(pr)
+        self.assertEqual((first["action"], first["reason"]), ("sync", "conflict"))
+        # Work not committed yet goes out first: `sync` never merges over it. The answer still says it conflicts.
+        dirty = watch.assess(pr, ME, fresh_watch(), CONFIG, NOW, uncommitted=True)
+        self.assertEqual((dirty["action"], dirty["conflict"]), ("respond", True))
+        self.assertTrue(watch._compact(dirty)["conflict"])
+        self.assertIn("conflicts with its base", watch._summary(dirty))
+        behind = pull_request(mergeStateStatus="BEHIND", reviewThreads=pr["reviewThreads"])
+        self.assertEqual(decide(behind)["action"], "respond")  # only behind: the comments still go first
+
     def test_a_draft_never_merges(self) -> None:
         result = decide(pull_request(isDraft=True))
         self.assertEqual(result["action"], "wait")
@@ -646,6 +659,16 @@ class SyncTests(unittest.TestCase):
             shipped = git(remote, "show", f"user/D-1-change:{other}")
         self.assertEqual((code, done["status"]), (0, "synced"), done)
         self.assertIn("// fixed by the round", shipped)
+
+    def test_a_merge_an_ended_session_left_open_is_picked_up_again(self) -> None:
+        with AndroidProject() as root:
+            self.prepare(root, "package com.example\n\nfun ProfileScreen() = 42\n")
+            first, _ = watch.sync(root)
+            again, code = watch.sync(root)
+            self.assertEqual((code, again["status"], again["files"]), (1, "conflict", first["files"]))
+            git(root, "add", "-A", "app")
+            with self.assertRaisesRegex(ValueError, "--continue"):
+                watch.sync(root)
 
     def test_uncommitted_work_is_never_merged_over(self) -> None:
         with AndroidProject() as root:

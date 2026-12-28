@@ -316,8 +316,10 @@ def _check(node: dict[str, Any]) -> dict[str, Any]:
             "url": node.get("detailsUrl"), "required": bool(node.get("isRequired")), "completed": node.get("completedAt")}
 
 
-def assess(pr: dict[str, Any], viewer: str, watch: dict[str, Any], config: dict[str, Any], now: float) -> dict[str, Any]:
-    """The next action for this PR. Pure: the same PR and watch state always give the same answer."""
+def assess(pr: dict[str, Any], viewer: str, watch: dict[str, Any], config: dict[str, Any], now: float,
+           uncommitted: bool = False) -> dict[str, Any]:
+    """The next action for this PR. Pure: the same PR and watch state always give the same answer.
+    `uncommitted`: the checkout holds work that is not committed yet."""
     number = pr.get("number")
     if pr.get("state") == "MERGED":
         return {"action": "merged", "pr": number}
@@ -414,12 +416,16 @@ def assess(pr: dict[str, Any], viewer: str, watch: dict[str, Any], config: dict[
     if max_rounds and watch["rounds"] >= max_rounds and (items or ci_items):
         return {**decision, "action": "needs_user",
                 "reason": f"{watch['rounds']} fix rounds already; the PR keeps getting new findings"}
-    if items or ci_items:
-        return {**decision, "action": "respond", "items": items, "ci": ci_items}
-
     merge_state = str(pr.get("mergeStateStatus") or "UNKNOWN")
-    if pr.get("mergeable") == "CONFLICTING" or merge_state == "DIRTY":
+    conflict = pr.get("mergeable") == "CONFLICTING" or merge_state == "DIRTY"
+    # A conflict comes before the comments: one nobody can close would hide it for as long as it stays open.
+    # Only work not yet committed goes first, since `sync` never merges over it.
+    if conflict and not (uncommitted and (items or ci_items)):
         return {**decision, "action": "sync", "reason": "conflict"}
+    if items or ci_items:
+        return {**decision, "action": "respond", "items": items, "ci": ci_items,
+                **({"conflict": True} if conflict else {})}
+
     if merge_state == "BEHIND":
         return {**decision, "action": "sync", "reason": "behind"}
 
@@ -564,10 +570,12 @@ def status(target: Path, number: int | None = None, record: bool = True) -> dict
         ("squash", data["repository"].get("squashMergeAllowed")), ("merge", data["repository"].get("mergeCommitAllowed")),
         ("rebase", data["repository"].get("rebaseMergeAllowed"))) if allowed]
     config = watch_config(target)
-    decision = assess(pr, str((data.get("viewer") or {}).get("login") or ""), watch, config, now)
+    local = _local(target, pr.get("headRefOid"), pr.get("headRefName"))
+    decision = assess(pr, str((data.get("viewer") or {}).get("login") or ""), watch, config, now,
+                      uncommitted=bool(local["uncommitted"]))
     if decision["action"] in {"wait", "respond", "sync", "merge"} and over_max_hours(watch["started_at"], config, now):
         decision = {**decision, "action": "needs_user", "reason": f"watched for {config['max_hours']} hours"}
-    decision["local"] = _local(target, decision.get("head"), pr.get("headRefName"))
+    decision["local"] = local
     # Marked ready on GitHub by hand: the project's team joins then (delivery adds it when it readies the PR).
     if record and not pr.get("isDraft") and pr.get("state") == "OPEN" and not watch.get("team_added"):
         from android_workflow import pr_team
@@ -687,6 +695,8 @@ def _summary(decision: dict[str, Any]) -> str:
             parts.append(f"{len(decision['items'])} new comment(s)")
         if decision["ci"]:
             parts.append(f"{len(decision['ci'])} failing check(s)")
+        if decision.get("conflict"):
+            parts.append("and the PR conflicts with its base")
         return ", ".join(parts)
     if action == "wait":
         return "; ".join(decision.get("waiting_for") or [])[:300]
@@ -701,7 +711,7 @@ def _summary(decision: dict[str, Any]) -> str:
 def _compact(decision: dict[str, Any]) -> dict[str, Any]:
     """What the orchestrator reads: the action and its reason, never the comment bodies."""
     out = {key: decision[key] for key in ("action", "pr", "url", "reason", "waiting_for", "inbox", "auto_merge",
-                                          "draft", "reviewers", "team", "local") if key in decision}
+                                          "conflict", "draft", "reviewers", "team", "local") if key in decision}
     if decision["action"] == "respond":
         out["items"] = len(decision["items"])
         out["ci"] = [{"name": item["name"], "required": item["required"],
@@ -1261,7 +1271,12 @@ def sync(target: Path, resume: bool = False) -> tuple[dict[str, Any], int]:
             raise ValueError(f"git commit failed (hooks run here): {committed.stdout[-800:]}{committed.stderr[-800:]}")
     else:
         if merging:
-            raise ValueError("a merge is already in progress: resolve it, then `CLI pr sync --continue`")
+            # A session that ended halfway left the merge open: its unresolved files are the conflict to resolve.
+            left = _git(target, "diff", "--name-only", "--diff-filter=U").stdout.split()
+            if left:
+                return {"status": "conflict", "files": left, "base": pr["base"], "resumed": True}, 1
+            raise ValueError("a merge is already in progress with every file resolved: run the gate, then "
+                             "`CLI pr sync --continue`")
         dirty = [line for line in _git(target, "status", "--porcelain").stdout.splitlines() if not line[3:].startswith(".ai/")]
         if dirty:
             raise ValueError("uncommitted changes in the checkout; deliver or stash them before syncing")
@@ -1495,7 +1510,11 @@ def next_step(decision: dict[str, Any], target: Path) -> str:
     action = decision.get("action")
     if action == "respond":
         return (f"spawn aw-pr-watcher mode triage, then `{cli.format('feedback')}`; after the fix round and "
-                f"its replies: {again}")
+                f"its replies: " + (f"`{cli.format('sync')}` (the PR also conflicts with its base), then "
+                                    if decision.get("conflict") else "") + again)
+    if action == "sync" and decision.get("reason") == "conflict":
+        return (f"now, without asking and before any open comment: `{cli.format('sync')}`; `conflict` → the "
+                f"Implementer resolves its files, the gate, `{cli.format('sync')} --continue`; then {again}")
     if action == "sync":
         return f"`{cli.format('sync')}`, then {again}"
     if action == "merge":

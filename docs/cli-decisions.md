@@ -748,6 +748,15 @@ instead of blaming a stage. Nothing stops or retries because of a sleep: the run
   table, `pr_media.fill` leaves it out. A new or re-recorded capture for that row brings it back, since
   that is new evidence.
 - `pr body --section` uses only the section's own text: the file is cut at the next heading of the
+## A conflict with the base comes before open comments
+
+`assess` used to answer `respond` first, so a comment nobody could close (our own reply after the watch
+state was lost, a review summary) hid the conflict for hours, and CI does not run on a conflicted PR
+anyway. Now `sync`/`conflict` goes first and needs nobody's OK. The exception is uncommitted work in the
+checkout, which `sync` never merges over: `respond` with `conflict: true`. A PR that is only behind still
+answers its comments first. A merge left open by a session that ended is returned as the same `conflict`,
+so the next session resolves it.
+
   section's level or above. An agent that copied the rest of the body after the section would otherwise
   paste every later section a second time. Cutting beats refusing: the section is still updated, and the
   rest of the PR keeps the text that is there now.
