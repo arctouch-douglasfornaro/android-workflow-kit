@@ -1512,6 +1512,12 @@ a permission rule; files generated at install time are copies, so an edit to the
 Experimental. All of it was exercised with a scripted model, in VS Code and in Copilot CLI: that shows the
 mechanics, not that a real model follows the instructions. Android Studio was never tried.
 
+- **No driver.** The driver starts `claude -p` or `codex exec`, which a Copilot user may not have, so
+  `orchestrator.mode: auto` (the default) is `llm` in a Copilot chat. A mode that is set, `--host` and
+  `ANDROID_WORKFLOW_DRIVER_HOST` win.
+- **Detection order.** VS Code runs Claude, Codex and Copilot sessions, and `AI_AGENT` can name Copilot in all
+  of them. What Claude and Codex set in their own shells is read first, then Copilot's variables, then any
+  other `CODEX_*`, which can be the developer's own API key.
 - **Agents are copies, skills are links.** Copilot's Android Studio plugin has an open bug with linked agent
   files. A copy only points at `~/.ai`, so it goes out of date only when its model or description changes. VS Code also reads
   `~/.claude/agents` and offers those nine agents a second time under generated names: they point at the same files.

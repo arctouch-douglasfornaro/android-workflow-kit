@@ -109,7 +109,8 @@ Pass the developer's flags as given (`--host codex` on Codex). When the develope
 (it is in no tracker, or they pasted it), pass it whole as `--description`; otherwise the driver reads the
 tracker itself. Its answer:
 
-- `status: llm` (the project set `orchestrator.mode: llm`): skip this section and follow `execute.md`.
+- `status: llm` (a GitHub Copilot chat, or the project set `orchestrator.mode: llm`): skip this section and
+  follow `execute.md`.
 - Otherwise the driver (a script, `driver.py`) runs everything in `execute.md` by itself, from the workspace
   to the merge: the agents run headless, the CLI decides every step, and no turn of yours is spent on the
   loop. Run the command in the background (Claude Code: `run_in_background`) and end your turn with one line.

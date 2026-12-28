@@ -146,8 +146,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # The office's sound and the macOS notification when a run waits for the developer.
     "office": {"alerts": {"sound": True, "notify": True}},
     # Who runs a ticket's loop: `driver` (`CLI run`, driver.py: code, headless agents, a cheap model only for
-    # judgment steps) or `llm` (the session loops on `next`).
-    "orchestrator": {"mode": "driver", "step_model": "sonnet", "permission_mode": "auto",
+    # judgment steps), `llm` (the session loops on `next`) or `auto` (llm in a GitHub Copilot chat, else driver).
+    "orchestrator": {"mode": "auto", "step_model": "sonnet", "permission_mode": "auto",
                      "host": "claude", "progress": "silent"},
     # `autopilot start`: how much runs at once and how often it looks (autopilot.py, DEFAULTS).
     "autopilot": dict(AUTOPILOT_DEFAULTS),
@@ -2789,7 +2789,10 @@ HOST_ATTRIBUTION = {
     "codex": ("🤖 Generated with Codex", ""),
     "cursor": ("🤖 Generated with Cursor", ""),
     "gemini": ("🤖 Generated with Gemini CLI", ""),
+    "copilot": ("🤖 Generated with GitHub Copilot", ""),
 }
+# What Codex sets in every shell it opens; the other CODEX_* variables can be the developer's own (an API key).
+CODEX_SHELL_ENV = ("CODEX_THREAD_ID", "CODEX_SESSION_ID", "CODEX_CI", "CODEX_SANDBOX")
 HOST_ENV = "ANDROID_WORKFLOW_HOST"
 
 
@@ -2801,7 +2804,12 @@ def agent_host() -> str | None:
     agent = os.environ.get("AI_AGENT", "").lower()
     if os.environ.get("CLAUDECODE") or agent.startswith("claude"):
         return "claude"
-    if agent.startswith("codex") or any(key.startswith("CODEX_") and key != "CODEX_HOME" for key in os.environ):
+    # VS Code runs Claude, Codex and Copilot, and names Copilot in AI_AGENT for all three: the two others first.
+    if agent.startswith("codex") or any(os.environ.get(key) for key in CODEX_SHELL_ENV):
+        return "codex"
+    if agent.startswith("github_copilot") or os.environ.get("COPILOT_CLI") or os.environ.get("COPILOT_AGENT_SESSION_ID"):
+        return "copilot"
+    if any(key.startswith("CODEX_") and key != "CODEX_HOME" for key in os.environ):
         return "codex"
     if agent.startswith("cursor") or os.environ.get("CURSOR_AGENT") or os.environ.get("CURSOR_TRACE_ID"):
         return "cursor"
@@ -5906,13 +5914,15 @@ def run_command(args: Any) -> dict[str, Any]:
                                                              since=args.since)}
     if args.await_event:
         return driver.await_event(target, seen=args.seen, limit=args.limit, since=args.since)
-    if not args.serve and driver.mode(target) == "llm":
-        return {"status": "llm", "why": "orchestrator.mode is llm in this project: the session loops on `next` itself"}
+    if not args.serve and driver.mode(target, args.host) == "llm":
+        return {"status": "llm", "why": "this session loops on `next` itself (orchestrator.mode, or a GitHub Copilot chat)"}
     if args.id and not args.serve:
         has_run = (workflow_root(target) / ticket_slug(args.id) / "run-state.json").is_file()
     else:
         has_run = True
     if args.serve:
+        if agent_host() == "copilot":  # a driver asked for in a Copilot chat: its steps are its own host's, not the chat's
+            os.environ[HOST_ENV] = driver.host_for(target, args.host).name
         if args.id and not (workflow_root(target) / ticket_slug(args.id) / "run-state.json").is_file():
             pointer = workflow_root(target) / f"driver-{ticket_slug(args.id)}.json"
             try:

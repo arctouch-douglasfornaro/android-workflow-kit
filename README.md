@@ -152,8 +152,23 @@ CLI reference → [Hosts and models](tools/android-workflow/README.md#hosts-and-
 **What was tested:** only the mechanics, with a scripted model in VS Code and in Copilot CLI. It was never run
 with a real model, nor in Android Studio. Expect to help it along, and look at what it did before you merge.
 
+- **Start** in the agent mode of a Copilot chat: `/android-workflow <ID> <title>`. No configuration is needed:
+  the chat itself runs the ticket, one agent at a time. An `orchestrator.mode` you set still wins.
 - **Models:** each agent names two Claude models in `~/.copilot/agents/aw-*.md`, and VS Code uses the first one
   your plan has. With neither, the agent runs on the chat's model.
+- **Approvals in VS Code:** to stop it asking about every command of the kit, add this to your user settings. It
+  covers only the kit's commands; Gradle, git and file edits keep asking as you configured.
+
+```json
+"chat.tools.terminal.autoApprove": {
+  "/^python3 ~\\/\\.ai\\/bin\\/(android-workflow|feature_workspace\\.py)\\b/": true
+}
+```
+
+- **Android Studio:** if the chat answers that a driver was started, the kit did not recognize Copilot there. Set
+  `"orchestrator": {"mode": "llm"}` in the project's `.ai/android-workflow.json` and
+  `ANDROID_WORKFLOW_HOST=copilot` in the environment that opens Android Studio.
+- **Not adapted yet:** `/android-review`, `/android-bug-triage`, the autopilot and the cost of a run.
 
 ## Use
 
@@ -297,6 +312,7 @@ python3 ~/.ai/bin/android-workflow office --prune [--days 30]   # forget removed
 ```
 
 It is a local file; nothing leaves your machine.
+
 
 ### 7. When it stops to ask you
 

@@ -102,11 +102,17 @@ def config(target: Path) -> dict[str, Any]:
     return {}
 
 
-def mode(target: Path) -> str:
-    """`driver` (this file runs the loop) or `llm` (the session loops on `next`, as before)."""
-    chosen = str(os.environ.get("ANDROID_WORKFLOW_ORCHESTRATOR_MODE") or config(target).get("mode") or "driver").lower()
+def mode(target: Path, host: str | None = None) -> str:
+    """`driver` (this file runs the loop) or `llm` (the session loops on `next`). `auto`, the default, is `llm`
+    in a GitHub Copilot chat, for which there is no driver, unless a driver host was named (`--host`)."""
+    from android_workflow import copilot
+
+    chosen = str(os.environ.get("ANDROID_WORKFLOW_ORCHESTRATOR_MODE") or config(target).get("mode") or "auto").lower()
+    if chosen == "auto":
+        named = host or os.environ.get("ANDROID_WORKFLOW_DRIVER_HOST")
+        return "llm" if copilot.active() and not named else "driver"
     if chosen not in {"driver", "llm"}:
-        raise ValueError(f"orchestrator.mode {chosen!r}: use driver or llm")
+        raise ValueError(f"orchestrator.mode {chosen!r}: use auto, driver or llm")
     return chosen
 
 
