@@ -40,6 +40,7 @@ ALIVE = "alive"
 POLL_SECONDS = 0.2
 BEAT_SECONDS = 2.0
 STALE_SECONDS = 20.0
+CLOSE_SECONDS = 10.0  # how long `close` waits for the serving thread
 MAX_REQUEST_BYTES = 64_000
 MAX_RUNNING = 4
 
@@ -164,6 +165,7 @@ class Bridge:
         self.stop = threading.Event()
         self.running: dict[str, subprocess.Popen[str]] = {}
         self.workers: list[threading.Thread] = []
+        self.server: threading.Thread | None = None
         self.closing = threading.Lock()
         self.closed = False
         self.beat()
@@ -195,6 +197,7 @@ class Bridge:
     def serve(self, agent: Any) -> threading.Thread:
         thread = threading.Thread(target=self._loop, args=(agent,), name="aw-host-bridge", daemon=True)
         thread.start()
+        self.server = thread
         return thread
 
     def _loop(self, agent: Any) -> None:
@@ -261,6 +264,10 @@ class Bridge:
     def close(self) -> None:
         """The agent ended: what it left running ends too, and the folder goes."""
         self.stop.set()
+        # A heartbeat written while the folder is being deleted keeps it on disk, so the serving thread ends first.
+        # It may be the one closing, and one stuck in a slow disk never holds the driver's exit.
+        if self.server is not None and self.server is not threading.current_thread():
+            self.server.join(timeout=CLOSE_SECONDS)
         with self.closing:
             if self.closed:
                 return

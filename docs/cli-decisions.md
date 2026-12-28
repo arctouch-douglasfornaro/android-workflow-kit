@@ -1490,6 +1490,8 @@ answer. Project code still runs outside the sandbox when Gradle builds it, as th
 
 The agent can write the request folder, so the server opens files through the folder's descriptor and follows
 no link. A driver that dies leaves its agent without a server: the command then runs in the sandbox as before.
+Closing waits for the serving thread before it deletes the folder, because a heartbeat written meanwhile kept the
+folder on disk. The wait has a limit, so a stuck thread never holds the driver's exit.
 
 ## `~/.ai` is the kit's name, not its place
 
