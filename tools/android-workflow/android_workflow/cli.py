@@ -189,7 +189,7 @@ def text_if_exists(path: Path) -> str:
 
 TOOLKIT_SOURCES = (
     (Path(__file__).resolve().parent, "*.py"),
-    (Path.home() / ".ai" / "skills" / "android-workflow", "*.json"),
+    (SKILL_DIR, "*.json"),
 )
 # Only the code that decides a gate, a verdict or the next step: the office page, token counting,
 # emulators, caches and the scripts around the CLI never change a run's result.
@@ -697,7 +697,7 @@ def bootstrap(target: Path, override_path: Path | None = None) -> tuple[dict[str
     return env, repo_map
 
 
-SETUP_HELPER = Path.home() / ".ai" / "bin" / "feature_setup.py"
+SETUP_HELPER = KIT_ROOT / "bin" / "feature_setup.py"
 KIT_BIN = SETUP_HELPER.parent
 PROFILE_FILE = Path(".ai") / "project-profile.md"
 PROFILE_REQUIRED_SECTIONS = ("Build commands", "Lint engine", "Tests", "Code patterns")

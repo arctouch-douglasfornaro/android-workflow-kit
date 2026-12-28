@@ -7,7 +7,7 @@ Settings: {"statusLine": {"type": "command", "command": "python3 ~/.ai/bin/aw-st
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path.home() / ".ai" / "tools" / "android-workflow"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "android-workflow"))
 try:
     from android_workflow.live_feed import statusline_main
 except Exception:  # noqa: BLE001 - a status bar never shows a traceback
