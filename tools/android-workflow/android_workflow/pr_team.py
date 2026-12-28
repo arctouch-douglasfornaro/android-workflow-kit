@@ -87,12 +87,15 @@ def apply(target: Path, ref: str | int, gh: Callable[[list[str]], Any] | None = 
     if not (config["reviewers"] or config["assignees"]):
         return None
     if gh is None:
-        from android_workflow.watch import _gh, github_env
+        from android_workflow import hosts
+        from android_workflow.watch import _gh, _remote, github_env
 
+        env = None
         try:
+            env = hosts.host_env(_remote(target)[0])  # `gh api user` below never asks another host
             env = github_env(target)
         except ValueError:
-            env = None
+            pass
         gh = lambda args: _gh(args, env=env, cwd=target)  # noqa: E731
     try:
         viewed = gh(["pr", "view", str(ref), "--json",

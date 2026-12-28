@@ -600,7 +600,8 @@ pr status|wait|reply|rerequest|ci|sync|merge|release --target APP [--pr N] [--st
 - `ci --check NAME --as ours|unrelated|rerun` records a failing check's verdict (`rerun`: GitHub Actions,
   once). `sync [--continue]` merges the PR branch and then the base in and pushes, never rebasing or
   force-pushing.
-- `merge` merges only when a fresh read is ready, at the checked head, never with `--admin`. GitHub only; with
+- `merge` merges only when a fresh read is ready, at the checked head, never with `--admin`. GitHub only, on
+  github.com or a company's own GitHub host (found by the `gh` login or the host's API, never by its name); with
   several `gh` accounts the one that sees the repository is used.
 
 ### review

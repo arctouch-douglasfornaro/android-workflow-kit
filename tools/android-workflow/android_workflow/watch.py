@@ -30,6 +30,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
+from android_workflow import hosts
 from android_workflow.paths import cache_dir, run_dir
 
 WATCH_FILE = "pr-watch.json"
@@ -109,13 +110,14 @@ def _remote(target: Path) -> tuple[str, str]:
     ).stdout.strip() or subprocess.run(
         ["git", "-C", str(target), "remote", "get-url", "origin"], text=True, capture_output=True, check=False,
     ).stdout.strip()
-    match = re.match(r"(?:git@|ssh://git@|https?://)([^:/]+)[:/](.+?)(?:\.git)?/?$", url)
-    if not match:
+    parsed, host = hosts.parse(url), hosts.web_host(url)
+    if not parsed or not host:
         raise ValueError(f"cannot read the repository from the `origin` remote ({url or 'none'})")
-    host, repo = match.groups()
-    if "github" not in host:
-        raise ValueError(f"the PR Watcher supports GitHub only; `origin` is {host}")
-    return host, repo
+    found = hosts.forge(host)
+    if found["kind"] != "github":
+        raise ValueError("the PR Watcher supports GitHub only: "
+                         + (found["evidence"] if found["kind"] == "other" else str(hosts.missing(host))))
+    return host, parsed[1]
 
 
 def _gh(args: list[str], env: dict[str, str] | None = None, stdin: str | None = None, timeout: int = 120,
@@ -158,15 +160,18 @@ def github_env(target: Path, prefer: str | None = None) -> dict[str, str]:
     switch by hand before every PR. The account that worked is remembered per repository. `prefer`
     (the PR's author) wins when it is logged in: the watcher speaks as the person who opened the PR.
     """
-    if os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN"):
-        return {}
     host, repo = _remote(target)
+    names, at_host = hosts.token_names(host), hosts.host_env(host)
+    if any(os.environ.get(name) for name in names):
+        return at_host
     cache = cache_dir(target) / "github-account.json"
     try:
         remembered = json.loads(cache.read_text(encoding="utf-8")).get(repo)
     except (OSError, ValueError):
         remembered = None
     accounts = _accounts(host)
+    if not accounts:
+        at_host = {"GH_HOST": host}  # `gh` logged in to one other host only would send the call there
     candidates = [None, *accounts]
     if remembered:
         candidates.insert(0, remembered)
@@ -175,12 +180,12 @@ def github_env(target: Path, prefer: str | None = None) -> dict[str, str]:
     for login in dict.fromkeys(candidates):
         if login is None and prefer and prefer in accounts:
             continue  # the active account is someone else: never speak as them on this PR
-        env: dict[str, str] = {}
+        env = dict(at_host)
         if login:
             token = _gh(["auth", "token", "--hostname", host, "--user", login])
             if token.returncode != 0 or not token.stdout.strip():
                 continue
-            env = {"GH_TOKEN": token.stdout.strip()}
+            env[names[0]] = token.stdout.strip()
         probe = _gh(["api", f"repos/{repo}", "--jq", ".full_name"], env=env)
         if probe.returncode == 0:
             if login and login != remembered:
@@ -190,7 +195,8 @@ def github_env(target: Path, prefer: str | None = None) -> dict[str, str]:
         if NETWORK_ERROR.search(probe.stderr or probe.stdout or ""):
             raise GitHubUnreachable(f"GitHub is unreachable (network, not a login problem): "
                                     f"{(probe.stderr or probe.stdout).strip()[-200:]}")
-    raise ValueError(f"no logged-in `gh` account can see {repo}; run `gh auth login`")
+    raise ValueError(f"no logged-in `gh` account can see {repo}; run `gh auth login"
+                     + ("`" if host == hosts.GITHUB else f" --hostname {host}`"))
 
 
 def _graphql(env: dict[str, str], query: str, **variables: Any) -> dict[str, Any]:
@@ -997,7 +1003,7 @@ POSTED_BODY_FILE = "pr-body-posted.md"  # the description the workflow last publ
 HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
 FENCE = re.compile(r"^\s*(```|~~~)")
 COMMENT = re.compile(r"<!--.*?-->", re.S)
-IMAGE = re.compile(r"!\[[^\]]*\]\([^)]+\)|<img\s|<video\s|github\.com/user-attachments/", re.I)
+IMAGE = re.compile(r"!\[[^\]]*\]\([^)]+\)|<img\s|<video\s|https://[\w.-]+/user-attachments/", re.I)
 
 
 def _headings(lines: list[str]) -> list[tuple[int, int, str]]:

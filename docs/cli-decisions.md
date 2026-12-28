@@ -63,6 +63,7 @@ tune the CLI. The code wins where the two differ.
 - [A finished PR ends its session, launched or started by hand](#a-finished-pr-ends-its-session-launched-or-started-by-hand)
 - [AI comments posted from a person's account](#ai-comments-posted-from-a-persons-account)
 - [PR listeners can run without a task board](#pr-listeners-can-run-without-a-task-board)
+- [A company's GitHub is found by evidence, and a PR that cannot open is named](#a-companys-github-is-found-by-evidence-and-a-pr-that-cannot-open-is-named)
 
 **Android review**
 
@@ -1541,3 +1542,16 @@ mechanics, not that a real model follows the instructions. Android Studio was ne
 - **An interrupted fix round is not a fix round.** Without a mark (`round_restarted_at`), the round of the dead
   session would count as one that ended with no change, and the run would end in a draft.
 - **The watch ends the turn.** An endless loop of 90-second waits would spend the developer's credits.
+
+## A company's GitHub is found by evidence, and a PR that cannot open is named
+
+Checked with a local stand-in for a GitHub Enterprise Server, never with a real one.
+
+- **Evidence, not the name.** A GitHub Enterprise Server can be on any host name, and a name with "github" in it
+  can be something else. `hosts.py` takes a `gh` login kept for that host, else a `X-GitHub-*` header on
+  `https://HOST/api/v3/meta`, which the server sends without a login too. github.com is never asked.
+- **A token variable is no evidence.** `gh` answers `GH_ENTERPRISE_TOKEN` for any host that is not github.com, so
+  trusting it would send a company's token to whatever host `origin` is on.
+- **Every `gh` call names the host.** With one login only, `gh api` goes to that login's host, whatever the
+  repository. `GH_HOST` keeps it on the repository's own, and the token goes in the variable `gh` reads there.
+- **`curl` asks, not Python.** A company certificate is often trusted by the system only, and Python has its own list.
