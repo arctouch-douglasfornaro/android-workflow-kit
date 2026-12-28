@@ -1555,3 +1555,5 @@ Checked with a local stand-in for a GitHub Enterprise Server, never with a real 
 - **Every `gh` call names the host.** With one login only, `gh api` goes to that login's host, whatever the
   repository. `GH_HOST` keeps it on the repository's own, and the token goes in the variable `gh` reads there.
 - **`curl` asks, not Python.** A company certificate is often trusted by the system only, and Python has its own list.
+- **The token goes on the first request of a download only.** The server answers an attachment link with a signed
+  link on the same host, and answers 404 to that one when the token comes along.

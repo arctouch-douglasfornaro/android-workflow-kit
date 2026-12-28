@@ -615,7 +615,7 @@ review start|next|ci|draft|edit|post|answer|device|wait|release|status --target 
 - `wait`/`release` hand a reviewed PR to the autopilot like `pr wait`/`pr release`;
 - `start --pr N` checks the open PR out in a worktree at its head (`wt-review-PR-<n>`) and writes
   `RUN/pr-context.json` (PR text, files, checks, earlier threads, the template's checklist, the UI-change rule)
-  plus the PR's media in `RUN/media/pr/` (GitHub attachment hosts only, the token never sent elsewhere);
+  plus the PR's media in `RUN/media/pr/` (attachments of the repository's own GitHub host only, the token never sent elsewhere);
 - `next` returns the one thing to do; `ci [--wait]` trusts CI when every required check passed on the head;
 - `draft` writes `RUN/review-draft.md` with the verdict by code and at most `review.max_inline_comments` (10,
   max 15) inline comments;
