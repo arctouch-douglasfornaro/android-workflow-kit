@@ -354,6 +354,12 @@ Overlaps that cannot race on the working tree are safe: Planner and Implementer 
 TARGET) and the emulator boot, the Implementer with the `before` capture, the gate with the Reviewer,
 Implementers of a team with each other (one owner per file).
 
+**A ticket never works on another one's branch**, whatever its id looks like. `feature_workspace.py` used to
+check only ids shaped like `ABC-123`: any other id, in a checkout on somebody's branch, committed there and took
+the uncommitted work along. Now every branch carries its ticket's id, and a checkout on any other branch gives the
+ticket a worktree. A key counts as a whole word (`ABC-1` is not `ABC-12`). Any other id can be an ordinary word
+of a branch name, so the exact name is needed, or the ticket's own run in that checkout.
+
 **Two runs at once** (two tickets, two worktrees) share the machine, and the CLI keeps them apart:
 - heavy builds (gate, base build, Device build) take one of `execution.max_parallel_builds` slots
   (default 2; `ANDROID_WORKFLOW_BUILD_SLOTS`) and wait for a free one, logged in the stage log. The
