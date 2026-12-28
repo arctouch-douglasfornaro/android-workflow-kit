@@ -655,7 +655,7 @@ filterRuns();
     return "".join(content)
 
 
-def page(data: dict[str, Any]) -> str:
+def page(data: dict[str, Any], *, top_links: bool = False) -> str:
     cost, quality, period = data["cost"], data["quality"], data["period"]
     flows = [flow for flow in SERIES if any(flow in item["usd_by_workflow"] for item in data["weekly"])]
     tiles = [
@@ -731,7 +731,8 @@ def page(data: dict[str, Any]) -> str:
     ]
     return ("<!DOCTYPE html><html lang=en><head><meta charset=utf-8>"
             "<meta name=viewport content='width=device-width,initial-scale=1'>"
-            f"<title>Android workflow dashboard</title><style>{STYLE}</style></head><body><main>"
+            + ('<base target="_top">' if top_links else "")
+            + f"<title>Android workflow dashboard</title><style>{STYLE}</style></head><body><main>"
             + "".join(sections) + "</main></body></html>\n")
 
 
@@ -763,16 +764,24 @@ def render(data: dict[str, Any], fmt: str) -> str:
     return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
 
 
+def query(args: Any) -> dict[str, Any]:
+    rate = getattr(args, "codex_usd_per_credit", None)
+    if rate is not None and (not math.isfinite(rate) or rate <= 0):
+        raise ValueError("--codex-usd-per-credit must be a positive finite number")
+    return {"store": getattr(args, "store", None), "since_days": getattr(args, "since", 30) or None,
+            "workflow": getattr(args, "workflow", None), "app": getattr(args, "app", None),
+            "share": bool(getattr(args, "share", False)), "codex_usd_per_credit": rate}
+
+
 def run(args: Any) -> tuple[dict[str, Any], int]:
     fmt = getattr(args, "format", None) or "html"
     if fmt not in FORMATS:
         raise ValueError(f"--format must be one of {', '.join(FORMATS)}")
-    since = getattr(args, "since", 30)
-    rate = getattr(args, "codex_usd_per_credit", None)
-    if rate is not None and (not math.isfinite(rate) or rate <= 0):
-        return {"status": "error", "why": "--codex-usd-per-credit must be a positive finite number"}, 2
-    data = build(getattr(args, "store", None), since or None, getattr(args, "workflow", None),
-                 getattr(args, "app", None), bool(getattr(args, "share", False)), codex_usd_per_credit=rate)
+    try:
+        options = query(args)
+    except ValueError as error:
+        return {"status": "error", "why": str(error)}, 2
+    data = build(**options)
     path = Path(args.out).expanduser() if getattr(args, "out", None) else \
         out_dir() / f"dashboard{'-share' if data['mode'] == 'share' else ''}.{fmt}"
     path.parent.mkdir(parents=True, exist_ok=True)

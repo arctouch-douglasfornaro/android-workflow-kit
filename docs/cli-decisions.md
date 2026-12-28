@@ -695,6 +695,9 @@ What a session writes, and when, is in `skills/android-workflow/execute.md` (*Ch
   Retro stores each start separately, and a salted ticket key joins them in the dashboard. A legacy snapshot
   with the same ticket and start timestamp is superseded when the run is captured again. Names still come
   from the local office index.
+- **Live browser refresh is opt-in.** The exported dashboard is a portable snapshot. The live HTML
+  uses a loopback server for the lifetime of the CLI command. A small page shows progress while each
+  reload reads the latest saved captures and renders the report.
 
 ## android-workflow: Retro guard
 

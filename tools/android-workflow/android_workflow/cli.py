@@ -5265,6 +5265,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     dashboard_parser.add_argument("--format", choices=("html", "md", "json"), default="html")
     dashboard_parser.add_argument("--out", type=Path, help="where to write it (default the state folder: ~/.cache/android-workflow/dashboard/)")
     dashboard_parser.add_argument("--no-open", action="store_true", help="html: do not open it in the browser")
+    dashboard_parser.add_argument("--live", action="store_true",
+                                  help="serve HTML locally and rebuild it on each browser refresh")
     dashboard_parser.add_argument("--codex-usd-per-credit", type=float,
                                   help="replace the Codex USD benchmark with a supplied USD-per-credit rate")
     dashboard_parser.add_argument("--share", action="store_true",
@@ -6124,6 +6126,10 @@ def main(argv: list[str] | None = None) -> int:
         return served
     toolenv.prepare(args.target.resolve() if getattr(args, "target", None) else None)
     try:
+        if args.command == "dashboard" and args.live:
+            from android_workflow.dashboard_live import serve
+
+            return serve(args)
         result, code = _dispatch(args)
         if args.target and args.command != "codex-agent":
             refresh_office(args.target.resolve())

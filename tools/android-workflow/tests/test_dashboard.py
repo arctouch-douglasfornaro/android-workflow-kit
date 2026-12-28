@@ -15,13 +15,16 @@ import contextlib
 import io
 import json
 import subprocess
+import threading
 import time
 import unittest
 from datetime import datetime
 from pathlib import Path
 from unittest import mock
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 
-from android_workflow import dashboard, provider_dashboard, retro
+from android_workflow import dashboard, dashboard_live, provider_dashboard, retro
 from android_workflow.cli import main
 
 DAY = 86400
@@ -65,6 +68,40 @@ class DashboardTests(unittest.TestCase):
     def put(self, *records: dict) -> None:
         for item in records:
             (self.store / "runs" / f"{item['key']}.json").write_text(json.dumps(item), encoding="utf-8")
+
+    def test_live_refresh_reads_new_captures_and_preserves_the_loading_and_error_pages(self) -> None:
+        now = int(self.now)
+        self.put(record("first", "development", "merged", now, 2))
+        server, url = dashboard_live.create_server({"store": self.store})
+        self.assertEqual("127.0.0.1", server.server_address[0])
+        worker = threading.Thread(target=server.serve_forever)
+        with server:
+            worker.start()
+            try:
+                with urlopen(url, timeout=3) as response:
+                    self.assertEqual("no-store", response.headers["Cache-Control"])
+                    self.assertIn('role="status"', response.read().decode())
+                with urlopen(url + "report", timeout=3) as response:
+                    self.assertIn("1 runs in", response.read().decode())
+                self.put(record("second", "development", "merged", now, 3))
+                with urlopen(url + "report", timeout=3) as response:
+                    self.assertEqual("no-store", response.headers["Cache-Control"])
+                    body = response.read().decode()
+                    self.assertIn("2 runs in", body)
+                    self.assertIn('<base target="_top">', body)
+                with self.assertRaises(HTTPError) as wrong_host:
+                    urlopen(Request(url, headers={"Host": "other.example"}), timeout=3)
+                self.assertEqual(404, wrong_host.exception.code)
+                wrong_host.exception.close()
+                with mock.patch.object(dashboard, "build", side_effect=OSError("offline")):
+                    with self.assertRaises(HTTPError) as failed:
+                        urlopen(url + "report", timeout=3)
+                with failed.exception as response:
+                    self.assertEqual(500, response.code)
+                    self.assertIn("Try again", response.read().decode())
+            finally:
+                server.shutdown()
+                worker.join(timeout=3)
 
     def test_aggregates_runs_cost_and_coverage(self) -> None:
         now = int(self.now)
