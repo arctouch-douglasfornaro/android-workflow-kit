@@ -8,7 +8,7 @@
 # adds or removes an agent or skill, or after you move its folder. Safe to run again.
 set -euo pipefail
 
-HERE="$(cd "$(dirname "$0")" && pwd -P)"
+HERE="$(CDPATH="" cd "$(dirname "$0")" && pwd -P)"  # with CDPATH set, cd prints a folder too, or enters another
 # The instructions, permission rules and hook all name the kit ~/.ai, so that name stays and only its target changes.
 KIT="$HOME/.ai"
 
@@ -129,15 +129,16 @@ missing = [rule for rule in rules if rule not in allow]
 # The guard refuses the Bash calls of the aw-* agents that never end (a background wait loop, pgrep -f):
 # the host holds an agent's report while one of its background jobs runs, so one such loop stalls the run.
 script = "~/.ai/bin/aw_bash_guard.py"
-# With the script gone (the kit was moved or deleted) python3 exits 2, which Claude Code reads as a refusal of
-# every Bash call in every project, so the hook passes when there is no script.
-guard = f"test ! -f {script} || python3 {script}"
-old_guard = f"python3 {script}"
+# When python3 cannot open the script it exits 2, which Claude Code reads as a refusal of every Bash call in every
+# project. So the hook reads it first and passes when it cannot: the kit was moved or deleted, or macOS denies the
+# app its folder (there `test -f` and `test -r` still say yes).
+guard = f"! head -c1 {script} >/dev/null 2>&1 || python3 {script}"
+old_guards = (f"python3 {script}", f"test ! -f {script} || python3 {script}")
 hooks = data.setdefault("hooks", {})
 pre = hooks.setdefault("PreToolUse", []) if isinstance(hooks, dict) else None
 installed = [hook for entry in pre if isinstance(entry, dict) for hook in entry.get("hooks") or []
              if isinstance(hook, dict) and script in str(hook.get("command"))] if isinstance(pre, list) else []
-outdated = [hook for hook in installed if hook.get("command") == old_guard]
+outdated = [hook for hook in installed if hook.get("command") in old_guards]
 has_guard = bool(installed)
 if not isinstance(pre, list):
     print(f"claude: hooks.PreToolUse in {settings} is not a list; add the hook by hand: {guard}")
@@ -182,8 +183,8 @@ dirs = [item for item in str(env.get("CLAUDE_CODE_PLUGIN_DIRS") or "").split(":"
 if mod in dirs:
     print("claude: aw-live mod already loaded")
     raise SystemExit(0)
-if settings.exists():
-    backup = Path(sys.argv[1]) / ".claude"
+backup = Path(sys.argv[1]) / ".claude"
+if settings.exists() and not (backup / "settings.json").exists():  # the step above may have saved the original
     backup.mkdir(parents=True, exist_ok=True)
     shutil.copy2(settings, backup / "settings.json")
 env["CLAUDE_CODE_PLUGIN_DIRS"] = ":".join([*dirs, mod])

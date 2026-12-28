@@ -33,7 +33,7 @@ class DailyBaseCase(unittest.TestCase):
                                                 daily_base.ENV: ""})
         self.env.start()
         self.origin, self.work, self.other = root / "origin.git", root / "work", root / "other"
-        git(root, "init", "-q", "--bare", str(self.origin))
+        git(root, "init", "-q", "--bare", "-b", "main", str(self.origin))
         git(root, "init", "-q", "-b", "main", str(self.work))
         for key, value in (("user.email", "me@example.com"), ("user.name", "Me")):
             git(self.work, "config", key, value)
