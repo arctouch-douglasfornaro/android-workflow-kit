@@ -183,8 +183,8 @@ dirs = [item for item in str(env.get("CLAUDE_CODE_PLUGIN_DIRS") or "").split(":"
 if mod in dirs:
     print("claude: aw-live mod already loaded")
     raise SystemExit(0)
-if settings.exists():
-    backup = Path(sys.argv[1]) / ".claude"
+backup = Path(sys.argv[1]) / ".claude"
+if settings.exists() and not (backup / "settings.json").exists():  # the step above may have saved the original
     backup.mkdir(parents=True, exist_ok=True)
     shutil.copy2(settings, backup / "settings.json")
 env["CLAUDE_CODE_PLUGIN_DIRS"] = ":".join([*dirs, mod])

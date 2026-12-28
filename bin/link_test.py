@@ -98,6 +98,18 @@ class LinkTests(KitCopyTest):
             self.assertEqual(self.link(script_folder).returncode, 0)
             self.assertEqual(self.snapshot(), before)
 
+    def test_the_first_install_backs_up_every_original(self) -> None:
+        originals = {".claude/settings.json": '{"model": "opus"}', ".codex/config.toml": 'model = "mine"\n',
+                     ".claude/skills/android-workflow/SKILL.md": "an older copy"}
+        for name, text in originals.items():
+            (self.home / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.home / name).write_text(text)
+        kit = self.copy_kit("kit")
+        for _ in range(2):
+            self.assertEqual(self.link(kit).returncode, 0)
+            [backup] = (self.home / ".ai-backup").iterdir()
+            self.assertEqual({name: (backup / name).read_text() for name in originals}, originals)
+
     def test_a_kit_cloned_to_ai_stays_a_folder(self) -> None:
         kit = self.copy_kit(".ai")
         self.assertEqual(self.link(kit).returncode, 0)
