@@ -116,7 +116,10 @@ CLI review finish --target MAIN --pr N                                   (merged
      ask again. Only on an explicit OK → `CLI review post --draft-id <id>` with the id of the draft they
      saw. `post` refuses an id never returned with `show` (`refused: not_shown`; `CLI review shown` marks
      one printed some other way), so an edit is never posted unseen. `refused: head_moved` →
-     `CLI review start` again (delta round). Never post on silence, on a standing preference, or with
+     `CLI review start` again (delta round). `refused: new_comments` or
+     `changes_requested` (someone wrote on the PR, or asked for changes, since the review) → `CLI review
+     next`: it resumes the Reviewer or composes the draft again, and returns `post` by itself when the
+     draft the developer approved came out the same. Never post on silence, on a standing preference, or with
      another draft id.
    - Your own correction, nobody asked for it (a check or the device disproved a comment, a line
      points at the wrong place): `CLI review edit … --by agent` (never `--event`), then `CLI review

@@ -1088,6 +1088,98 @@ class DeviceTests(unittest.TestCase):
 
 
 
+class OthersMeanwhileTests(unittest.TestCase):
+    """What other people wrote or decided between the review and the post."""
+
+    CLEAN = {"schema_version": 1, "status": "approved", "blocking": [], "acceptance": [{"id": "AC1", "status": "met"}]}
+    drafted = lambda self, *args, **kwargs: AutoPostTests.drafted(self, *args, **kwargs)  # noqa: E731
+
+    @staticmethod
+    def note(cid: str, login: str, body: str = "Does logout clear this?", kind: str = "User") -> dict:
+        return {"id": cid, "author": {"__typename": kind, "login": login}, "body": body, "url": f"u/{cid}"}
+
+    @staticmethod
+    def blocked_by(login: str) -> dict:
+        return {"nodes": [{"author": {"__typename": "User", "login": login}, "state": "CHANGES_REQUESTED"}]}
+
+    def test_only_people_count_and_an_approval_text_does_not(self) -> None:
+        pr = {"comments": {"nodes": [self.note("c1", "carol"), self.note("c2", "bob"), self.note("c3", "ci", kind="Bot"),
+                                     self.note("c4", "dave", body=" ")]},
+              "reviews": {"nodes": [{**self.note("r1", "erin", "LGTM"), "state": "APPROVED"},
+                                    {**self.note("r2", "erin", "One bug"), "state": "COMMENTED"}]},
+              "latestOpinionatedReviews": {"nodes": [
+                  {"author": {"login": "carol"}, "state": "CHANGES_REQUESTED"}, {"author": {"login": "erin"}, "state": "APPROVED"},
+                  {"author": {"login": "bob"}, "state": "CHANGES_REQUESTED"}]}}
+        self.assertEqual([item["id"] for item in review.people_comments(pr, "bob")], ["c1", "r2"])
+        self.assertEqual(review.changes_requested_by(pr, "bob"), ["carol"])
+
+    def test_a_new_comment_sends_the_reviewer_back_and_an_unchanged_review_then_posts(self) -> None:
+        with Project(FlowTests.CHANGE) as project:
+            found = self.drafted(project, self.CLEAN, config={"post_mode": "full"})
+            worktree, draft_id = found["worktree"], found["draft"]["id"]
+            agent_dir = review.agent_dir_for(worktree)
+            pr = fake_pr(project.head, comments={"nodes": [self.note("c1", "carol")]})
+            with mock.patch.object(review, "fetch_pr", return_value=pr), \
+                    mock.patch("android_workflow.watch._gh") as gh, mock.patch.object(review, "_start_follow"):
+                answer = review.drive(worktree, found["next"])
+                gh.assert_not_called()
+                self.assertEqual(answer["drove"][-1]["status"], "refused")
+                self.assertEqual(answer["next"], "checks")
+                (run,) = answer["run"]
+                self.assertEqual((run["agent"], run["resume"]), ("aw-reviewer", True))
+                self.assertEqual([c["id"] for c in read_json(agent_dir / review.CONTEXT_FILE)["new_comments"]], ["c1"])
+                self.assertEqual(review.next_action(worktree)["next"], "wait")
+                (agent_dir / "review.json").write_text(json.dumps(self.CLEAN))
+                log_stage(worktree, "Reviewer", "completed", "nothing new", "host")
+                gh.return_value = subprocess.CompletedProcess([], 0, json.dumps({"id": 9, "html_url": "u"}), "")
+                answer = review.drive(worktree, review.next_action(worktree))
+            self.assertEqual((answer["next"], answer["drove"][0]["draft_id"], answer["drove"][0]["status"]),
+                             ("done", draft_id, "posted"))
+
+    def test_the_developers_ok_stands_when_the_comments_change_nothing(self) -> None:
+        with Project(FlowTests.CHANGE) as project:
+            found = self.drafted(project, self.CLEAN, config={"post_mode": "manual"})
+            worktree, draft_id = found["worktree"], found["draft"]["id"]
+            agent_dir = review.agent_dir_for(worktree)
+            self.assertEqual(found["next"]["next"], "ask_user")
+            pr = fake_pr(project.head, comments={"nodes": [self.note("c1", "carol")]})
+            with mock.patch.object(review, "fetch_pr", return_value=pr), mock.patch("android_workflow.watch._gh") as gh:
+                self.assertEqual(review.post(worktree, draft_id)["reason"], "new_comments")
+                gh.assert_not_called()
+            self.assertEqual(review.next_action(worktree)["next"], "checks")
+            (agent_dir / "review.json").write_text(json.dumps(self.CLEAN))
+            log_stage(worktree, "Reviewer", "completed", "nothing new", "host")
+            answer = review.next_action(worktree)
+            self.assertEqual((answer["next"], answer["draft_id"]), ("post", draft_id))
+
+    def test_a_busy_pr_holds_the_post_only_twice(self) -> None:
+        with Project(FlowTests.CHANGE) as project:
+            found = self.drafted(project, self.CLEAN, config={"post_mode": "full"})
+            worktree = found["worktree"]
+            agent_dir = review.agent_dir_for(worktree)
+            state, value = read_json(agent_dir / review.STATE_FILE), read_json(agent_dir / review.DRAFT_FILE)
+            held = []
+            for index in range(3):
+                pr = fake_pr(project.head, comments={"nodes": [self.note(f"c{n}", "carol") for n in range(index + 1)]})
+                held.append(bool(review._moved_on(agent_dir, value, pr, state)))
+            self.assertEqual(held, [True, True, False])
+
+    def test_someone_elses_change_request_turns_the_approval_into_a_comment(self) -> None:
+        with Project(FlowTests.CHANGE) as project:
+            found = self.drafted(project, self.CLEAN, config={"post_mode": "full"})
+            worktree = found["worktree"]
+            self.assertEqual(found["draft"]["event"], "APPROVE")
+            pr = fake_pr(project.head, latestOpinionatedReviews=self.blocked_by("carol"))
+            with mock.patch.object(review, "fetch_pr", return_value=pr), \
+                    mock.patch("android_workflow.watch._gh") as gh, mock.patch.object(review, "_start_follow"):
+                gh.return_value = subprocess.CompletedProcess([], 0, json.dumps({"id": 9, "html_url": "u"}), "")
+                answer = review.drive(worktree, found["next"])
+                payload = json.loads(gh.call_args.kwargs["stdin"])
+            self.assertEqual([step["step"] for step in answer["drove"]][:3], ["post", "draft", "post"])
+            self.assertEqual(payload["event"], "COMMENT")
+            self.assertIn("changes requested by carol still open", payload["body"])
+
+
 class AutoPostTests(unittest.TestCase):
     """APPROVE or COMMENT with every check done posts without asking; anything else waits for the OK."""
 

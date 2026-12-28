@@ -264,6 +264,13 @@ device APK build never build in the same checkout at once.
   refused when the draft changed since the OK, was never shown (`next` returning it with `show`, or
   `review shown`; every `edit` or redraft resets it), a check changed after the draft (`inputs_changed`)
   or the PR head moved. The PR is never merged from this mode.
+- **Others, read again at the post**: the review reads the PR once at the start and the post can come an hour
+  later, so `post` reads it again. A new comment from a person (`seen_comments` in `pr-context.json`; bots, our
+  own comments and an approval's text do not count) refuses the post and resumes the Reviewer on `new_comments`,
+  at most twice per head so a busy PR still gets its review. A review that comes out the same keeps its draft id,
+  and an OK already given for that id stands (`approved_draft`). Another person's open change request
+  (`latestOpinionatedReviews`) turns our APPROVE into a `COMMENT` that names them: an approval next to it reads as
+  overruling a colleague. It never adds a REQUEST_CHANGES, and an `edit --event APPROVE` after it is posted.
 - **Others' comments**: `pr-context.json` carries `other_threads` (inline threads others opened, open
   first, max 40) and `discussion` (PR comments and review bodies, max 30). A finding may repeat a point
   from one of them with more detail (`thread` → the comment links it); `replies` (agree, disagree,
