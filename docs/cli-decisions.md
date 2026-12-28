@@ -987,6 +987,10 @@ itself, in the foreground or in the background on its own, or `CLI next --wait`.
 frontmatter would scope it more tightly, but Claude Code 2.1 does not run those for subagents. Codex has
 no background jobs, so it needs no guard.
 
+The hook tests that the script exists before it runs it. `python3` exits 2 when its file is missing, and exit 2
+is how a hook refuses a call: with the kit moved or deleted, Claude Code refused every Bash call in every
+project. `link.sh` replaces the old command when it runs again.
+
 A tab the autopilot launched that has not started its run 30 minutes later no longer holds a ticket slot
 (`work_inbox.STARTING_GRACE_SECONDS`): one the developer takes over for another conversation would keep
 its slot for as long as it stays open. It is still never launched twice.
@@ -1484,3 +1488,20 @@ answer. Project code still runs outside the sandbox when Gradle builds it, as th
 
 The agent can write the request folder, so the server opens files through the folder's descriptor and follows
 no link. A driver that dies leaves its agent without a server: the command then runs in the sandbox as before.
+
+## `~/.ai` is the kit's name, not its place
+
+`link.sh` used to refuse a kit outside `~/.ai`, and a developer who had copied it elsewhere got no setup at all.
+The kit can now live in any folder, and `link.sh` makes `~/.ai` a link to it.
+
+The name stays because the skills, the agent pointers, the eval prompts and the permission rules all say `~/.ai`, and
+Claude Code compares a `Bash(…)` rule with the text of the command: `python3 ~/.ai/bin/android-workflow` is allowed
+through the link, and the same script by its real path is not. Rejected: a neutral name (`~/.android-workflow-kit`)
+rewrites about 120 files and makes everyone run `link.sh` again after a pull; an environment variable does not match
+a permission rule; files generated at install time are copies, so an edit to the kit no longer applies at once.
+
+- A `~/.ai` that is something else stops the setup before anything is written. `link.sh` replaces only a link that is
+  broken or points to another copy of the kit, and prints where it pointed.
+- An incomplete copy is refused: without the hidden folders, `link.sh` skipped them and still said `done`.
+- The Python code never goes through `~/.ai` to find the kit: each copy runs its own code (`KIT_ROOT`).
+  Only the developer's shared review rules are read from `~/.ai/review-rules/`, in the copy in use.

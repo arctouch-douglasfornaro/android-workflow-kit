@@ -58,14 +58,14 @@ run (`android-workflow run --target T` resumes it). How it works, and the `orche
 [CLI reference](tools/android-workflow/README.md).
 
 The workflow is described in one place: [`skills/android-workflow/`](skills/android-workflow/SKILL.md).
-The repository mirrors `~/.ai`, which is where every host reads it from.
+Every host reads the kit as `~/.ai`: the folder you cloned, or a link to it when the kit lives somewhere else.
 
 ## Layout
 
 | Path | What it is |
 | --- | --- |
 | `.claude/`, `.codex/`, `.cursor/`, `.gemini/`, `.agents/` | Ready-made folders for each tool. They hold only pointers: links to the skills and small agent files that say "read `~/.ai/skills/android-workflow/agents/aw-…md`". |
-| `link.sh` | One-time setup: links those folders into your home so every tool finds them. |
+| `link.sh` | One-time setup: links those folders into your home so every tool finds them, and makes `~/.ai` a link to the kit when it lives in another folder. |
 | `skills/android-workflow/` | The workflow (single source of truth): `SKILL.md` (starting a run, the driver, stops and delivery rules), `execute.md` (the loop step by step, for a run without the driver) and `orchestrator.md` (the rules and agents all three workflows share). |
 | `skills/android-workflow/performance.md` | The performance rules the Planner and Implementer read only when the ticket's performance level is 1 or more (the CLI decides it, see step 8). |
 | `skills/android-workflow/agents/` | The nine `aw-*` agents: setup, planner, tech lead, implementer, reviewer, device, media, delivery, PR watcher. |
@@ -96,7 +96,12 @@ Then, once:
 ~/.ai/link.sh
 ```
 
-It links `~/.claude`, `~/.codex`, `~/.cursor`, `~/.gemini` and `~/.agents` to the matching folder in
+`~/.ai` is a suggestion. Clone the kit to any folder and run the `link.sh` in it: it makes `~/.ai` a link to
+that folder, because the instructions and permission rules call the kit `~/.ai`. The commands below work
+the same either way. If you already have a `~/.ai` that is not this kit, `link.sh` changes nothing and says
+how to free the name.
+
+`link.sh` links `~/.claude`, `~/.codex`, `~/.cursor`, `~/.gemini` and `~/.agents` to the matching folder in
 this kit, enables `multi_agent_v2` in `~/.codex/config.toml` (Codex needs it to spawn agents) and
 allows the workflow's commands in `~/.claude/settings.json`, where it also installs a Bash guard
 (`bin/aw_bash_guard.py`, a PreToolUse hook) that refuses the `aw-*` agents a background wait loop or
@@ -105,7 +110,32 @@ background jobs runs.
 Anything already there with the same name is moved to `~/.ai-backup/`, never deleted.
 
 Everything points at one source of truth, so edits to the workflow apply at once in every tool. Run
-`link.sh` again only when the kit adds or removes an agent or skill.
+`link.sh` again only when the kit adds or removes an agent or skill, or when you move its folder.
+
+**Moving the kit:** move the folder, then run `link.sh` from the new place. Until you do, no tool finds the
+workflow; everything else keeps working.
+
+**Two copies:** one is in use at a time, the last one whose `link.sh` you ran. A copy that is the `~/.ai` folder
+itself is never replaced: move it away first. Your own review rules (`~/.ai/review-rules/`) live inside the
+copy, so take that folder along when you switch.
+
+**Claude Code read rules:** if you wrote a rule such as `Read(~/.ai/**)` yourself and the kit lives in another
+folder, add the same rule for that folder. Claude Code checks both the link and the folder it points to.
+
+**Uninstalling:** first delete, in `~/.claude/settings.json`, the two `Bash(python3 ~/.ai/bin/…)` rules, the
+`aw_bash_guard.py` hook and the `aw-live` folder in `env.CLAUDE_CODE_PLUGIN_DIRS`. Then remove the links with the
+commands below, and last the kit's folder.
+
+```bash
+for tool in .claude .codex .cursor .gemini .agents; do
+  find "$HOME/$tool/skills" "$HOME/$tool/agents" -type l 2>/dev/null | while read -r link; do
+    case "$(readlink "$link")" in "$HOME/.ai/"*) rm "$link" ;; esac
+  done
+done
+if [ -L "$HOME/.ai" ]; then rm "$HOME/.ai"; fi
+```
+
+`multi_agent_v2` stays on in `~/.codex/config.toml`, and what `link.sh` moved or changed is in `~/.ai-backup/`.
 
 ### Hosts
 
@@ -282,8 +312,8 @@ The project profile (`.ai/project-profile.md`) is kept, so the next run does not
 
 ### 9. Updating the kit
 
-If you installed with `git clone`, run `git -C ~/.ai pull` to get the newest version. Every tool
-uses it at once; nothing else to do.
+If you installed with `git clone`, run `git -C ~/.ai pull` to get the newest version (it works
+through the link too). Every tool uses it at once; nothing else to do.
 
 More: the full workflow rules are in [`skills/android-workflow/SKILL.md`](skills/android-workflow/SKILL.md)
 and the CLI reference in [`tools/android-workflow/README.md`](tools/android-workflow/README.md).
