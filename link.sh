@@ -129,15 +129,16 @@ missing = [rule for rule in rules if rule not in allow]
 # The guard refuses the Bash calls of the aw-* agents that never end (a background wait loop, pgrep -f):
 # the host holds an agent's report while one of its background jobs runs, so one such loop stalls the run.
 script = "~/.ai/bin/aw_bash_guard.py"
-# With the script gone (the kit was moved or deleted) python3 exits 2, which Claude Code reads as a refusal of
-# every Bash call in every project, so the hook passes when there is no script.
-guard = f"test ! -f {script} || python3 {script}"
-old_guard = f"python3 {script}"
+# When python3 cannot open the script it exits 2, which Claude Code reads as a refusal of every Bash call in every
+# project. So the hook reads it first and passes when it cannot: the kit was moved or deleted, or macOS denies the
+# app its folder (there `test -f` and `test -r` still say yes).
+guard = f"! head -c1 {script} >/dev/null 2>&1 || python3 {script}"
+old_guards = (f"python3 {script}", f"test ! -f {script} || python3 {script}")
 hooks = data.setdefault("hooks", {})
 pre = hooks.setdefault("PreToolUse", []) if isinstance(hooks, dict) else None
 installed = [hook for entry in pre if isinstance(entry, dict) for hook in entry.get("hooks") or []
              if isinstance(hook, dict) and script in str(hook.get("command"))] if isinstance(pre, list) else []
-outdated = [hook for hook in installed if hook.get("command") == old_guard]
+outdated = [hook for hook in installed if hook.get("command") in old_guards]
 has_guard = bool(installed)
 if not isinstance(pre, list):
     print(f"claude: hooks.PreToolUse in {settings} is not a list; add the hook by hand: {guard}")

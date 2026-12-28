@@ -987,9 +987,11 @@ itself, in the foreground or in the background on its own, or `CLI next --wait`.
 frontmatter would scope it more tightly, but Claude Code 2.1 does not run those for subagents. Codex has
 no background jobs, so it needs no guard.
 
-The hook tests that the script exists before it runs it. `python3` exits 2 when its file is missing, and exit 2
-is how a hook refuses a call: with the kit moved or deleted, Claude Code refused every Bash call in every
-project. `link.sh` replaces the old command when it runs again.
+The hook reads the script's first byte before it runs it. `python3` exits 2 when it cannot open its file, and exit 2
+is how a hook refuses a call: with the kit moved, deleted or in a folder macOS denies the app (Documents, Desktop,
+Downloads), Claude Code refused every Bash call in every project. `test -f` and `test -r` are not enough: macOS
+answers yes to both and then denies the read. `link.sh` replaces its two earlier commands when it runs again, and only
+those exact texts, so a hook the developer wrote or changed stays.
 
 A tab the autopilot launched that has not started its run 30 minutes later no longer holds a ticket slot
 (`work_inbox.STARTING_GRACE_SECONDS`): one the developer takes over for another conversation would keep

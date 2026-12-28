@@ -172,20 +172,36 @@ class HookTests(KitCopyTest):
         self.kit.rename(self.home / "moved")
         self.assertEqual(self.hook_exit(command, "ls"), 0)
 
-    def test_the_old_hook_is_replaced_once_and_the_rest_is_kept(self) -> None:
+    @unittest.skipIf(os.geteuid() == 0, "root reads every file")
+    def test_the_hook_passes_when_the_kit_cannot_be_read(self) -> None:
+        [command] = self.link()
+        script = self.kit / "bin" / "aw_bash_guard.py"
+        script.chmod(0)  # as macOS does to an app without access to the folder: the file is there, reading it fails
+        self.assertEqual(self.hook_exit(command, "ls"), 0)
+        script.chmod(0o755)
+        self.assertEqual(self.hook_exit(command, "pkill -f gradlew"), 2)
+
+    def test_each_earlier_hook_is_replaced_once_and_the_rest_is_kept(self) -> None:
+        [current] = self.link()
+        script = "~/.ai/bin/aw_bash_guard.py"
+        for old in (f"python3 {script}", f"test ! -f {script} || python3 {script}"):
+            self.assertNotEqual(current, old)
+            self.settings.write_text(json.dumps({
+                "permissions": {"allow": ["Bash(ls:*)"]}, "model": "opus", "hooks": {"PreToolUse": [
+                    {"matcher": "Bash", "hooks": [{"type": "command", "command": "true"},
+                                                  {"type": "command", "command": old, "timeout": 5}]}]}}))
+            self.assertEqual(self.link(), ["true", current], old)
+            self.assertEqual(self.link(), ["true", current], old)
+            data = json.loads(self.settings.read_text())
+            self.assertEqual(data["model"], "opus")
+            self.assertIn("Bash(ls:*)", data["permissions"]["allow"])
+
+    def test_a_guard_hook_the_developer_changed_is_left_alone(self) -> None:
         self.settings.parent.mkdir()
-        old = {"type": "command", "command": "python3 ~/.ai/bin/aw_bash_guard.py", "timeout": 5}
-        original = json.dumps({"permissions": {"allow": ["Bash(ls:*)"]}, "model": "opus", "hooks": {"PreToolUse": [
-            {"matcher": "Bash", "hooks": [{"type": "command", "command": "true"}, old]}]}})
-        self.settings.write_text(original)
-        mine, guard = self.link()
-        self.assertEqual(mine, "true")
-        self.assertNotEqual(guard, old["command"])
-        self.assertEqual(self.hook_exit(guard, "pkill -f gradlew"), 2)
-        self.assertEqual(self.link(), [mine, guard])
-        data = json.loads(self.settings.read_text())
-        self.assertEqual(data["model"], "opus")
-        self.assertIn("Bash(ls:*)", data["permissions"]["allow"])
+        mine = "python3 ~/.ai/bin/aw_bash_guard.py 2>>~/guard.log"
+        self.settings.write_text(json.dumps({"hooks": {"PreToolUse": [
+            {"matcher": "Bash", "hooks": [{"type": "command", "command": mine}]}]}}))
+        self.assertEqual(self.link(), [mine])
 
 
 if __name__ == "__main__":
