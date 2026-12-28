@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
+from android_workflow import hosts
 from android_workflow.paths import run_dir
 
 EXCLUDED_PREFIXES = (".ai/",)
@@ -157,6 +158,15 @@ def remote_host(target: Path) -> tuple[str, str]:
     if "gitlab" in url:
         return "gitlab", url
     return "other", url
+
+
+def read_delivery(agent_dir: Path) -> dict[str, Any]:
+    """What the last delivery of this run recorded; empty before the first."""
+    try:
+        value = json.loads((agent_dir / "delivery.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
 
 
 def compare_url(remote: str, branch: str, base: str) -> str | None:
@@ -841,6 +851,7 @@ def deliver(
         body_source = "artifacts"
 
     ticket = spec.get("ticket") or {}
+    earlier = read_delivery(agent_dir)
     subject = strip_agent_attribution(subject or f"{ticket.get('id')}: {ticket.get('title')}").strip()
     if not subject:
         raise ValueError("no commit subject; pass --subject")
@@ -877,7 +888,9 @@ def deliver(
     # Captures go up with `gh --attach` only when this delivery opens or edits the PR body on GitHub.
     # `--keep-body` keeps the prose, yet a capture that is new or changed since its upload still goes up.
     upload = (not no_commit and not no_push and not no_pr and host == "github" and shutil.which("gh") is not None
-              and upload_media_enabled(target) and gh_can_attach())
+              and upload_media_enabled(target))
+    by_hand = upload and hosts.is_server(hosts.web_host(remote) or hosts.GITHUB)
+    upload = upload and not by_hand and gh_can_attach()
     text, media = pr_media.apply(agent_dir, strip_agent_attribution(text), spec, upload=upload)
     from android_workflow import perf
 
@@ -1001,6 +1014,11 @@ def deliver(
             media["video_players"] = shown
     if pr.get("attach_warning"):
         warnings.append(pr["attach_warning"])
+    if media and by_hand and pr.get("status") in {"created", "updated"}:
+        media["shown"] = pr_media.fingerprint(agent_dir)
+        if media["shown"] != (earlier.get("media") or {}).get("shown"):
+            warnings.append("captures were not uploaded (`gh` cannot attach files on GitHub Enterprise Server); "
+                            "drag them into the PR")
     uploaded_all = media and media.get("upload") and not pr.get("attach_warning")
     if media and not uploaded_all and pr.get("status") in {"created", "updated"} and body_sent:
         media["opened"] = pr_media.reveal(media["folder"])  # one drag away for the Before/After cells

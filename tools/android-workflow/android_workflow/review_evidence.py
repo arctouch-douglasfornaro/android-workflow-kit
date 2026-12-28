@@ -16,12 +16,12 @@ import time
 from pathlib import Path
 from typing import Any
 
-from android_workflow import pr_media
+from android_workflow import hosts, pr_media
 
 MAX_PER_PROBLEM = 3  # captures (each with its before) one problem shows
 MAX_ITEMS = 6  # problems of one review that show media
 CAPTURE_REF = re.compile(r"\b(?:before|after)/([\w .-]+?)\.(?:png|jpe?g|webp|mp4|webm)\b", re.I)
-ASSET = re.compile(r"https://github\.com/user-attachments/assets/[\w-]+")
+ASSET = re.compile(r"https://[\w.-]+/user-attachments/assets/[\w-]+")
 COMMENT_ID = re.compile(r"#issuecomment-(\d+)")
 BODY_FILE = "review-evidence.md"
 READ_TRIES, READ_WAIT = 5, 1.5  # GitHub may not serve a comment yet right after it was posted
@@ -197,7 +197,10 @@ def upload(agent_dir: Path, items: list[dict[str, Any]], env: dict[str, str], re
     result: dict[str, Any] = {"urls": urls, "uploaded": 0}
     if not todo:
         return result
+    host = env.get("GH_HOST") or hosts.GITHUB
     try:
+        if hosts.is_server(host):
+            return {**result, "failed": "`gh` cannot attach files on GitHub Enterprise Server"}
         if not gh_can_attach():
             return {**result, "failed": "this `gh` has no --attach (2.99 or later has it)"}
         # One line per file, so each URL is read back from its own line whatever form `gh` gives the link.
@@ -214,7 +217,7 @@ def upload(agent_dir: Path, items: list[dict[str, Any]], env: dict[str, str], re
             return {**result, "failed": said or "gh posted no comment"}
         # `gh` posts the comment even when one of its files failed: what is there is what went up.
         api = f"repos/{repo}/issues/comments/{comment.group(1)}"
-        result["comment"] = f"https://github.com/{repo}/pull/{number}#issuecomment-{comment.group(1)}"
+        result["comment"] = f"https://{host}/{repo}/pull/{number}#issuecomment-{comment.group(1)}"
         found: dict[str, str] = {}
         for attempt in range(READ_TRIES):
             if attempt:

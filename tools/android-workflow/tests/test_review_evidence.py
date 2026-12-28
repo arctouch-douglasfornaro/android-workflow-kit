@@ -147,6 +147,16 @@ class EvidenceTests(unittest.TestCase):
             self.assertEqual((posted["status"], posted["evidence_failed"]), ("posted", "HTTP 422"))
             self.assertEqual(gh.review["comments"][0]["body"], "**Blocking:** The toast is never shown")
 
+    def test_a_company_server_takes_no_attachment_and_gh_is_not_asked(self) -> None:
+        with Project(UI) as project:
+            worktree, _, _ = self.drafted(project, self.FINDING)
+            gh = FakeGh()
+            with mock.patch("android_workflow.watch.github_env", return_value={"GH_HOST": "scm.example.test"}):
+                posted = self.post(project, worktree, gh)
+            self.assertEqual(posted["status"], "posted")
+            self.assertIn("Enterprise Server", posted["evidence_failed"])
+            self.assertFalse(any("--attach" in call for call in getattr(gh, "calls", [])))
+
     def test_a_comment_github_serves_late_is_read_again(self) -> None:
         with Project(UI) as project, mock.patch.object(review_evidence, "READ_WAIT", 0):
             worktree, _, _ = self.drafted(project)
