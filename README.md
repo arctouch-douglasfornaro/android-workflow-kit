@@ -101,6 +101,9 @@ that folder, because the instructions and permission rules call the kit `~/.ai`.
 the same either way. If you already have a `~/.ai` that is not this kit, `link.sh` changes nothing and says
 how to free the name.
 
+**On macOS**, keep the kit outside Documents, Desktop and Downloads (`~/dev`, for example). macOS lets an app read
+those folders only with your permission, and without it the app that runs your agents finds no workflow there.
+
 `link.sh` links `~/.claude`, `~/.codex`, `~/.cursor`, `~/.gemini` and `~/.agents` to the matching folder in
 this kit, enables `multi_agent_v2` in `~/.codex/config.toml` (Codex needs it to spawn agents) and
 allows the workflow's commands in `~/.claude/settings.json`, where it also installs a Bash guard

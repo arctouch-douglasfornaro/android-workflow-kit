@@ -15,6 +15,7 @@ import json
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -100,6 +101,51 @@ class BridgeTests(unittest.TestCase):
         done = subprocess.run([sys.executable, "-c", script, str(self.target)], text=True, capture_output=True,
                               cwd=Path(__file__).resolve().parents[1], timeout=20, check=True)
         self.assertFalse(Path(done.stdout.strip()).exists())
+
+    def test_the_folder_is_deleted_only_after_the_last_heartbeat(self) -> None:
+        bridge = host_bridge.Bridge(self.target)
+        write, delete, beating, during = bridge._write, host_bridge.shutil.rmtree, threading.Event(), []
+
+        def slow_write(name: str, text: str) -> None:
+            beating.set()
+            time.sleep(0.5)
+            try:
+                write(name, text)
+            finally:
+                beating.clear()
+
+        def spy(folder: Path, **kwargs: object) -> None:
+            during.append(beating.is_set())
+            delete(folder, **kwargs)
+
+        with mock.patch.object(bridge, "_write", slow_write), mock.patch.object(host_bridge.shutil, "rmtree", spy):
+            thread = bridge.serve(self.agent)
+            self.assertTrue(beating.wait(10))
+            bridge.close()
+            thread.join(15)
+        self.assertEqual(during, [False])
+        self.assertFalse(bridge.folder.exists())
+
+    def test_a_stuck_server_does_not_hold_the_close(self) -> None:
+        bridge = host_bridge.Bridge(self.target)
+        polled, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+
+        def poll() -> None:
+            polled.set()
+            release.wait(60)
+
+        with mock.patch.object(self.agent, "poll", poll), mock.patch.object(host_bridge, "CLOSE_SECONDS", 0.2):
+            thread = bridge.serve(self.agent)
+            self.assertTrue(polled.wait(10))
+            started = time.monotonic()
+            bridge.close()
+            self.assertLess(time.monotonic() - started, 10)
+            self.assertTrue(thread.is_alive())
+            self.assertFalse(bridge.folder.exists())
+            release.set()
+            thread.join(15)
+        self.assertFalse(thread.is_alive())
 
     def test_a_link_is_never_read_or_written_through(self) -> None:
         secret = self.target.parent / "secret"
