@@ -3672,6 +3672,7 @@ def _log_stage(
     state.setdefault("stages", {}).setdefault(stage, {})
     previous = str(state["stages"][stage].get("status") or "")
     state["stages"][stage]["status"] = status
+    copilot.stamp(state["stages"][stage], status)
     refused = bool(state["stages"][stage].pop("missing_artifact", None))
     if stage == "T6" and status == "started":
         try:
@@ -3975,6 +3976,7 @@ def _log_slice(
     slices_state = stage_state.setdefault("slices", {})
     item = slices_state.setdefault(slice_id, {})
     item["status"] = status
+    copilot.stamp(item, status)
     if note:
         item["note"] = note
     stage = metrics.setdefault("stages", {}).setdefault("T4", {})
@@ -4625,7 +4627,7 @@ def run(target: Path, ticket: dict[str, Any], take_over: bool = False,
     set_current(target, ticket_id)
     mark_moved_copies(target, ticket_id)
     if review_files is None and resumable(agent_dir):
-        resumed = resume_run(target, agent_dir, ticket, no_device=no_device, autonomy=autonomy)
+        resumed = resume_run(target, agent_dir, ticket, no_device=no_device, autonomy=autonomy, take_over=take_over)
         return {**resumed, "restored_from_archive": True} if restored else resumed
     spec = keep_planner_decisions(agent_dir, spec, ticket)
     if review_files is not None:
@@ -4709,7 +4711,7 @@ def _ac_key(text: str) -> str:
 
 
 def resume_run(target: Path, agent_dir: Path, ticket: dict[str, Any], no_device: bool = False,
-               autonomy: str | None = None) -> dict[str, Any]:
+               autonomy: str | None = None, take_over: bool = False) -> dict[str, Any]:
     """`start` on a run that is still going (a host re-running it after a toolkit change or a lost
     session): nothing it has is dropped. The acceptance criteria are kept and a new one is only appended,
     the stages, verdicts and metrics stay, and only what the new start states explicitly (type, risk,
@@ -4762,6 +4764,9 @@ def resume_run(target: Path, agent_dir: Path, ticket: dict[str, Any], no_device:
         if autonomy and state.get("autonomy") != autonomy:
             state["autonomy"] = autonomy
             notes.append("--autonomy " + autonomy)
+        released = copilot.release(state, agent_dir, take_over) if copilot.active() else []
+        if released:
+            notes.append(f"{', '.join(released)} stopped with its session: handed out again")
         save_state(target, state)
         refresh_toolkit_fingerprint(agent_dir, "T1")
         append_stage_log(agent_dir, "T1", "resumed", "cli",
@@ -4897,7 +4902,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                               help="the developer passed --no-device: recorded, so `finish --no-device` may skip the device")
     start_parser.add_argument("--take-over", action="store_true", dest="take_over",
                               help="start here although another ticket's agent is still logged as working in this "
-                                   "checkout (its session is gone)")
+                                   "checkout (its session is gone); in a Copilot chat, also hand out again what this "
+                                   "ticket's other session was working on")
     resume_parser = subparsers.add_parser("resume")
     resume_parser.add_argument("--target", required=True, type=Path)
     resume_parser.add_argument("--question-id", required=True)

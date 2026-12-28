@@ -110,7 +110,7 @@ Pass the developer's flags as given (`--host codex` on Codex). When the develope
 tracker itself. Its answer:
 
 - `status: llm` (a GitHub Copilot chat, or the project set `orchestrator.mode: llm`): skip this section and
-  follow `execute.md`.
+  follow `execute.md`. On Copilot, "continue" in a new or reopened chat also starts there.
 - Otherwise the driver (a script, `driver.py`) runs everything in `execute.md` by itself, from the workspace
   to the merge: the agents run headless, the CLI decides every step, and no turn of yours is spent on the
   loop. Run the command in the background (Claude Code: `run_in_background`) and end your turn with one line.

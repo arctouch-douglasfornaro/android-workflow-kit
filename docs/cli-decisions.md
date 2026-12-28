@@ -1528,4 +1528,12 @@ mechanics, not that a real model follows the instructions. Android Studio was ne
   The gate runs in a process of its own (`gate --detach`) and `next --wait --timeout 90` is repeated.
 - **One agent at a time**, no team split, the second Reviewer after the first, and a new agent for a fix round:
   resuming an agent and running several at once are not the same in every Copilot editor.
+- **A session that died.** When a stage starts, the run keeps the chat's `COPILOT_AGENT_SESSION_ID` and the
+  Copilot process above the command. `start` hands the stage out again only when it is this same chat (its
+  agents run in the foreground, so a new command means none is running) or that process is gone. Anything else
+  (another chat of an open editor, a stage started on another host, an editor that was not recognized) may
+  still be alive: `next` asks, and only `start --take-over` releases it. Other hosts never release a stage
+  this way.
+- **An interrupted fix round is not a fix round.** Without a mark (`round_restarted_at`), the round of the dead
+  session would count as one that ended with no change, and the run would end in a draft.
 - **The watch ends the turn.** An endless loop of 90-second waits would spend the developer's credits.

@@ -154,6 +154,9 @@ with a real model, nor in Android Studio. Expect to help it along, and look at w
 
 - **Start** in the agent mode of a Copilot chat: `/android-workflow <ID> <title>`. No configuration is needed:
   the chat itself runs the ticket, one agent at a time. An `orchestrator.mode` you set still wins.
+- **The chat or the editor closed halfway?** Open the project again and send "continue" with the ticket's ID.
+  A stage that was in the middle of its work is done again. If another chat may still be working on the ticket,
+  it asks you first: never let two chats work on one ticket.
 - **After the PR opens** the chat reads the PR once and stops. Send `/android-workflow <ID> --watch` to have it
   read new comments and checks.
 - **Models:** each agent names two Claude models in `~/.copilot/agents/aw-*.md`, and VS Code uses the first one
