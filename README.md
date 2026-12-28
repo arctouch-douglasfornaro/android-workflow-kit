@@ -155,7 +155,8 @@ CLI reference → [Hosts and models](tools/android-workflow/README.md#hosts-and-
 **What was tested:** only the mechanics, with a scripted model in VS Code and in Copilot CLI. It was never run
 with a real model, nor in Android Studio. Expect to help it along, and look at what it did before you merge.
 
-- **Start** in the agent mode of a Copilot chat: `/android-workflow <ID> <title>`. No configuration is needed:
+- **Start** in the agent mode of a Copilot chat: `/android-workflow <ID> <title>`, or `/android-workflow` and the
+  ticket's text pasted after it. No configuration is needed:
   the chat itself runs the ticket, one agent at a time. An `orchestrator.mode` you set still wins.
 - **The chat or the editor closed halfway?** Open the project again and send "continue" with the ticket's ID.
   A stage that was in the middle of its work is done again. If another chat may still be working on the ticket,
@@ -206,7 +207,8 @@ Open the **Android app's folder** in your coding tool and type:
 ```
 
 On Codex use `$android-workflow`. The first argument is the ticket id (a Jira key works); the rest
-is the task. That's all: the workflow creates the branch, writes the code and tests, checks
+is the task. No ticket number, or no access to the tracker? Paste the whole description after the command: it asks
+for the number once and goes on without one. That's all: the workflow creates the branch, writes the code and tests, checks
 everything and opens the PR.
 
 **Without any flag**, this is what the workflow decides for you. Add a flag at the end of the
@@ -287,7 +289,7 @@ To watch a PR that is already open: `/android-workflow APP-123 --watch` (add `--
 branch is not checked out). The `watch` keys in `.ai/android-workflow.json` (`auto_merge`,
 `require_review`, `merge_method`, `max_hours`, `bots`) are in the [CLI reference](tools/android-workflow/README.md).
 
-To watch **all** your open PRs, run `/android-workflow` (or `/android-workflow --watch`) with no ticket in
+To watch **all** your open PRs, run `/android-workflow` (or `/android-workflow --watch`) with nothing else in
 the app's main checkout. It is a listener: each of your open PRs in this repository gets its own tab
 running `/android-workflow <ID> --watch --pr N`, in the checkout of the PR's branch (a new `wt-<branch>`
 worktree when none has it), until the PR is merged. A PR another session already watches is left

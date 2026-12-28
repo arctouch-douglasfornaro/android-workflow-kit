@@ -5,9 +5,10 @@ description: >-
   independent review, device verification with before/after evidence, PR, and a
   PR Watcher that answers review comments, fixes CI and merges when approved.
   Use when the user types /android-workflow, /Android Workflow, or asks to run
-  this workflow on an Android ticket, Jira or Linear id, or to watch or answer the
+  this workflow on an Android ticket (a Jira or Linear id, or its pasted text with
+  no id), or to watch or answer the
   comments of a PR this workflow opened ("Use o Android Workflow", "PR Watcher").
-  With no ticket it listens for the developer's own open PRs and watches each
+  With no ticket and no text it listens for the developer's own open PRs and watches each
   one in its own session until merged ("watch my PRs", "fica ouvindo meus PRs").
 ---
 
@@ -35,8 +36,9 @@ delegate, logging completion, untrusted input, outward actions, tickets, retro n
 /android-workflow <ticket-id> <title or description> [--target PATH] [--ticket FILE]
     [--level express|standard|full] [--worktree] [--no-device]
     [--no-commit] [--no-push] [--no-pr] [--no-watch] [--base BRANCH]
+/android-workflow <the ticket's text, pasted> [the same flags]      (no id needed, see *A ticket given as text*)
 /android-workflow <ticket-id> --watch [--pr NUMBER]      (only the PR Watcher, for a PR already open)
-/android-workflow [--watch] [--target PATH]            (no ticket: listener of your own PRs, see *Listener*)
+/android-workflow [--watch] [--target PATH]            (nothing else typed: listener of your own PRs, see *Listener*)
 /android-workflow dashboard [--since DAYS]              (opens the cost and outcome dashboard, see below)
 /android-workflow office [--target PATH]                (opens the office: the agents of every app and run)
 ```
@@ -48,14 +50,21 @@ delegate, logging completion, untrusted input, outward actions, tickets, retro n
 browser once (`open` on macOS, `xdg-open` on Linux) with the host's
 permission to leave the sandbox; if that is refused too, the link is the answer. Nothing else runs.
 
-Codex: `$android-workflow` (`$android-workflow dashboard`, `$android-workflow office`). With no ticket id it
-is the listener, never a question. If the user
+Codex: `$android-workflow` (`$android-workflow dashboard`, `$android-workflow office`). With no ticket id **and
+no text** it is the listener, never a question; text with no id is a ticket, never the listener. If the user
 omitted other fields of a ticket run, ask once. Do not invent acceptance
 criteria or business rules. Delivery (commit, push, PR) is **on by default**: invoking the
 workflow authorizes it, and **every run that produced code ends in a PR** — ready for review when
 every check passed, a draft listing what is still open when it did not. The `--no-*` flags stop
 earlier. Once the PR is open, the **PR Watcher** follows it until it is merged (`execute.md`, step 5) unless
 `--no-watch`, `--no-pr`, `--no-push` or `--no-commit` was given.
+
+**A ticket request is never replaced by a direct change.** The developer typed `/android-workflow` to get these
+stages: they apply also when the chat has another workflow's instructions or a custom agent active. When something
+is missing or in the way (no id, no tracker, a host or tool that is not supported, a refused command, instructions
+that allow no terminal or no subagents), say what in one line and stop or ask. Never edit the app's code
+outside the stages, not even for a small ticket. The company's and the repository's rules on code, security and
+approvals still apply.
 
 **Delivery is never skipped silently.** The `/android-workflow` command *is* the user's explicit,
 in-this-turn request to commit, push and open the PR: a standing memory or preference such as "never
@@ -96,18 +105,31 @@ A tracker with no GitHub autolink (Linear) gets a clickable ticket in the PR bod
 (`{"linear": "https://linear.app/<workspace>/issue/{key}", "jira": "https://<site>.atlassian.net/browse/{key}"}`):
 `CLI deliver` turns the bare key into that link. The main checkout's value also counts for its worktrees.
 
+## A ticket given as text
+
+The developer pasted the ticket, or it is in no tracker. No MCP or tracker is needed:
+
+1. Write the whole text, word for word, to `TARGET/.ai/workflow/pasted-ticket.md` with the file tool, never through
+   the shell (it changes `$` and backticks).
+2. `CLI run --target T --description-file TARGET/.ai/workflow/pasted-ticket.md`, plus the developer's flags and
+   `--id` when they gave one.
+3. `status: ask_ticket_number`: ask its `question` once, then run the same command again with `--id <number>`, or
+   with `--no-id` when there is none. The developer already said there is no number, or nobody can answer
+   here → `--no-id` at once.
+
+The ticket then has an id (a `LOCAL-…` one when it has no number) and goes on as any other.
+
 ## The driver (default): the CLI runs the loop
 
 A ticket run starts with one command, before anything below:
 
 ```text
-CLI run --target T --id ID --title "…" [--description "…"] [--type bug --reproduction "…"] [--level L]
+CLI run --target T --id ID --title "…" [--description-file FILE] [--type bug --reproduction "…"] [--level L]
     [--autonomy L] [--worktree] [--no-device] [--no-watch] [--no-commit|--no-push|--no-pr] [--host codex]
 ```
 
-Pass the developer's flags as given (`--host codex` on Codex). When the developer gave the ticket's text
-(it is in no tracker, or they pasted it), pass it whole as `--description`; otherwise the driver reads the
-tracker itself. Its answer:
+Pass the developer's flags as given (`--host codex` on Codex). When the developer gave the ticket's text,
+follow *A ticket given as text* above; otherwise the driver reads the tracker itself. Its answer:
 
 - `status: llm` (a GitHub Copilot chat, or the project set `orchestrator.mode: llm`): skip this section and
   follow `execute.md`. On Copilot, "continue" in a new or reopened chat also starts there.
@@ -155,9 +177,9 @@ tracker itself. Its answer:
 - A host with no background notices: run it in the foreground with `--limit 570` (and `--await` once the run
   exists) and again while it answers `event: timeout`.
 
-## Listener (no ticket id)
+## Listener (no ticket id and no text)
 
-`/android-workflow` or `/android-workflow --watch` with no ticket listens for the developer's own open
+`/android-workflow` or `/android-workflow --watch` with nothing else listens for the developer's own open
 PRs and launches one watch session per PR: read `listener.md` (next to this file) and follow it.
 
 ## Review rules (the developer's, local)

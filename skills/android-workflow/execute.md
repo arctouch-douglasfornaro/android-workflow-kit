@@ -40,14 +40,14 @@ and every command is in `tools/android-workflow/README.md`.
 ```text
 python3 ~/.ai/bin/feature_workspace.py --repo-root T --ticket ID --title "…" [--worktree]
 CLI setup    --target T [--source-repo MAIN]
-CLI start    --target T --id ID --title "…" [--type bug --reproduction "…"] [--level L] [--autonomy L] [--take-over]
+CLI start    --target T --id ID --title "…" [--description-file FILE] [--type bug --reproduction "…"] [--level L] [--autonomy L] [--take-over]
 CLI gate     --target T [--detach]
 CLI next     --target T [--no-device] [--no-watch] [--level express|standard] [--dry-run] [--returned <Role> --note "…" [--file P]… [--tokens N]] [--wait]
 CLI resume   --target T --question-id Q --answer "…"
 CLI update-spec --target T [--surfaces ui] [--acceptance "a|b"] [--question "q1|q2"]
 CLI log      --target T --stage <Role> --status started|completed --note "…" [--slice S2] [--file P]… [--tokens N] [--wait-seconds S] [--no-code "why"]
 CLI finish   --target T [--skip-device "r"] [--no-device [--developer-said "quote"]] [--draft "r"] [--accept-partial "what"] [--keep-device "why"]
-CLI deliver  --target T [--subject "ID: …"] [--keep-body] [--no-push|--no-pr]
+CLI deliver  --target T [--subject "ID: …" (a LOCAL- id: the title alone)] [--keep-body] [--no-push|--no-pr]
 CLI pr wait|status|feedback|merge|sync|launch|finish|release --target T [--pr N] [--timeout S] [--continue] [--stay]
 CLI pr reply --target T --item ID (--body "…" | --skip "why" | --approved) [--edit]
 CLI pr body  --target T --section "<heading>" --file F.md       CLI pr ci --target T --check NAME --as ours|unrelated|rerun --reason "…"

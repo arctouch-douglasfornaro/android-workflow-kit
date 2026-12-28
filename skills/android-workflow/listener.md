@@ -1,8 +1,9 @@
-# Listener: watch every open PR of the developer (no ticket id)
+# Listener: watch every open PR of the developer (no ticket id and no text)
 
 Part of the android-workflow skill (`SKILL.md` next to this file); the shared orchestrator rules are in `orchestrator.md`.
 
-`/android-workflow` or `/android-workflow --watch` with no ticket is a **listener** of the developer's
+`/android-workflow` or `/android-workflow --watch` with nothing else (text with no id is a ticket: `SKILL.md`)
+is a **listener** of the developer's
 own open PRs in this app's repository (`TARGET` = the main checkout): it never watches a PR itself.
 Each PR gets its own agent session in a new terminal tab running the ordinary
 `/android-workflow <ID> --watch --pr N` (`execute.md`, step 5) in the checkout of the PR's branch (the main checkout

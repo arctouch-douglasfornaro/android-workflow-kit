@@ -112,7 +112,8 @@ Delivery and PR Watcher (invoking the workflow is the request), and android-revi
 
 ## Tickets
 
-`start` returns `ticket_source` (the key and its tracker). A key whose prefix is in
+`start` returns `ticket_source` (the key and its tracker). `tracker: null` → the developer gave the text: it is
+the ticket, in `RUN/ticket-source.md`; read no tracker. A key whose prefix is in
 `tickets.linear_prefixes` (`.ai/android-workflow.json`, default none: every key goes to Jira) or a
 linear.app link → the Linear tool (`get_issue`, then `list_comments`); any other key → the Jira tool
 (`getJiraIssue`). A Jira ticket that says it moved to Linear → read the Linear issue too. A 404 in one

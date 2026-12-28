@@ -1248,6 +1248,9 @@ and `run` needed an id. So a model had to improvise, and the easy improvisation 
   the next free number.
 - **The text goes by file.** Inside double quotes a shell drops `$name` and runs what is between backticks, and the
   text also passes from `run` to the driver to `start`. The driver cut it at 4000 characters; it no longer does.
+- **A direct change is never the fallback.** The skill now says so, also for a chat with another workflow's
+  instructions or a custom agent: Copilot loads those by itself, and a person who typed the command cannot see
+  them take over. It stops and says what is in the way. It does not override rules on code, security or approvals.
 - `LOCAL-` counts as no tracker's key, so nothing looks for it in Jira or Linear. It names the branch and the run
   folder only: `deliver` takes it out of the commit and PR title, where no reader could look it up.
 
