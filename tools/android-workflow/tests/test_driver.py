@@ -927,7 +927,7 @@ class HelpersTest(unittest.TestCase):
                 driver.prestart(Path(tmp), "AB-1", "Title", cli=cli, host=driver.Host(Path(tmp)), say=lambda _: None)
             self.assertEqual(stopped.exception.status, "blocked")
             self.assertIn("connector unauthorized", stopped.exception.why)
-            self.assertIn("--description", stopped.exception.why)
+            self.assertIn("--description-file", stopped.exception.why)
             self.assertFalse(any(args[0] == "start" for args in calls))
 
             def wrote(target, ticket, folder, host, say):

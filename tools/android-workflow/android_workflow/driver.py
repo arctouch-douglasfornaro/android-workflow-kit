@@ -1795,14 +1795,15 @@ def run_codex_agent(target: Path, role: str, prompt: str, resume: str | None) ->
 
 def prestart(target: Path, ticket: str, title: str, *, worktree: bool = False, level: str | None = None,
              no_device: bool = False, autonomy: str | None = None, kind: str | None = None,
-             reproduction: str | None = None, description: str = "", host: Host | None = None,
+             reproduction: str | None = None, description_file: Path | None = None, host: Host | None = None,
              cli: Callable[..., tuple[int, dict[str, Any]]] | None = None, fetch: bool = True,
              say: Callable[[str], None] = lambda line: print(line, file=sys.stderr, flush=True),
              owner: int | None = None) -> Path:
     """Workspace, Setup, the ticket's text and `start`: what the session did before the loop. Returns the
     final TARGET (a worktree when one was made). Raises `Stop` when the developer must act first."""
     from android_workflow.live_feed import Feed
-    from android_workflow.paths import ticket_slug, workflow_root
+    from android_workflow import pasted_ticket
+    from android_workflow.paths import is_local_ticket, ticket_slug, workflow_root
 
     feed = Feed(ticket_slug(ticket), target, main=main_of(target), owner=owner)
     feed.reset()  # a new run of this ticket: its terminal view starts over
@@ -1858,20 +1859,23 @@ def prestart(target: Path, ticket: str, title: str, *, worktree: bool = False, l
     run_folder = workflow_root(target) / ticket_slug(ticket)
     run_folder.mkdir(parents=True, exist_ok=True)
     found: dict[str, Any] = {}
-    if description and not (run_folder / "ticket-source.md").is_file():
+    if description_file:
         # The developer gave the ticket's text: that is the source, no tracker to read.
-        (run_folder / "ticket-source.md").write_text(f"# {ticket} {title}\n\n{description}\n", encoding="utf-8")
+        pasted_ticket.record(run_folder, ticket, title, pasted_ticket.read(description_file))
+    elif is_local_ticket(ticket) and not (run_folder / "ticket-source.md").is_file():
+        raise Stop("blocked", f"{ticket} is in no tracker: start again with --description-file and the ticket's text")
     elif fetch and not (run_folder / "ticket-source.md").is_file():
         found = fetch_ticket(target, ticket, run_folder, host or host_for(target), say)
         if not (run_folder / "ticket-source.md").is_file():
             # Planning from the title alone built a test-only PR: an autonomous run answered the Planner's
             # "what does the ticket ask?" with its own default. Stop before anything runs instead.
             raise Stop("blocked", f"could not read {ticket} from the tracker: {str(found.get('error') or 'no answer')[:300]}"
-                       " · fix the tracker access, or start again with --description and the ticket's text")
+                       " · fix the tracker access, or start again with --description-file and the ticket's text")
     start = ["start", "--target", str(target), "--id", ticket, "--title", title or str(found.get("title") or ticket)]
-    text = description or str(found.get("summary") or "")
-    if text:
-        start += ["--description", text[:4000]]
+    if description_file:
+        start += ["--description-file", str(description_file)]
+    elif found.get("summary"):
+        start += ["--description", str(found["summary"])[:4000]]
     if (kind or found.get("type")) == "bug":
         start += ["--type", "bug"]
         if reproduction or found.get("reproduction"):

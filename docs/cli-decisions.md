@@ -14,6 +14,7 @@ tune the CLI. The code wins where the two differ.
 - [A script drives the ticket, not an orchestrator session](#a-script-drives-the-ticket-not-an-orchestrator-session)
 - [A driver bug ends the run as `crashed`, and the session takes it over](#a-driver-bug-ends-the-run-as-crashed-and-the-session-takes-it-over)
 - [The driver's contract with the CLI is tested from the CLI's side](#the-drivers-contract-with-the-cli-is-tested-from-the-clis-side)
+- [A ticket can be a pasted text with no number](#a-ticket-can-be-a-pasted-text-with-no-number)
 - [Codex launches use the role's profile](#codex-launches-use-the-roles-profile)
 - [GitHub Copilot: the chat drives, and nothing depends on it staying open](#github-copilot-the-chat-drives-and-nothing-depends-on-it-staying-open)
 - [Host commands for an agent in the Codex sandbox](#host-commands-for-an-agent-in-the-codex-sandbox)
@@ -1233,6 +1234,21 @@ The agents run on the agent that started `CLI run` unless `--host`, `ANDROID_WOR
 `--host codex`. On Codex the sandbox is set with `-c sandbox_mode="workspace-write"`, not a flag:
 codex-cli 0.179 dropped `--full-auto`, which made the driver fall back to the session loop, and
 `codex exec resume` takes no `--sandbox`.
+
+## A ticket can be a pasted text with no number
+
+A description pasted after the command, with no id, had no path: the skill read "no ticket id" as the listener,
+and `run` needed an id. So a model had to improvise, and the easy improvisation is to change the code directly.
+
+- **`run` settles it, for every host**, before it chooses between the driver and the chat: the same command, the
+  same question. Only a key the text **starts** with is taken as its id. One further on is often another ticket
+  ("like ABC-12 did"), so it is only an option of the question.
+- **One question, and it can be skipped.** The run needs an id for its folder and branch, not a ticket number.
+  `--no-id` makes one from the clock, so nothing has to be counted across worktrees. Two in the same minute take
+  the next free number.
+- **The text goes by file.** Inside double quotes a shell drops `$name` and runs what is between backticks, and the
+  text also passes from `run` to the driver to `start`. The driver cut it at 4000 characters; it no longer does.
+- `LOCAL-` counts as no tracker's key, so nothing looks for it in Jira or Linear.
 
 ## A follower process keeps a reviewed PR followed after its session stops
 
