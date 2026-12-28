@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Collection
 
+from android_workflow import copilot
 from android_workflow.autonomy import LEVELS as AUTONOMY_LEVELS
 from android_workflow.paths import (
     KIT_ROOT,
@@ -3807,6 +3808,9 @@ def _log_stage(
     return {**state, "warnings": warnings} if warnings else state
 
 
+GATE_START_SECONDS = 15.0  # how long `gate --detach` waits to see its gate recorded as running
+
+
 def mark_gate_started(target: Path) -> None:
     """The gate can take minutes: show it working (and its clock running) while it does.
 
@@ -3824,6 +3828,35 @@ def mark_gate_started(target: Path) -> None:
         append_stage_log(agent_dir, "T5", "started", "cli", "running the checks")
         save_state(target, state, metrics)
     refresh_office(target)
+
+
+def detach_gate(target: Path) -> dict[str, Any]:
+    """The gate in a process of its own, for a host whose commands end with the turn or the editor: the call
+    answers once the gate is recorded as running, and `next --wait` follows it."""
+    from android_workflow.decide import _process_alive
+
+    def recorded() -> dict[str, Any]:
+        return (load_state(target).get("stages") or {}).get("T5") or {}
+
+    then = "CLI next --target TARGET --wait"
+    stage = recorded()
+    if stage.get("status") == "running" and _process_alive(stage.get("pid")):
+        return {"status": "running", "pid": stage.get("pid"), "why": "a gate of this run is already running", "then": then}
+    launcher = Path(__file__).resolve().parents[3] / "bin" / "android-workflow"
+    log, report = run_dir(target) / "gate-detached.log", run_dir(target) / "gate-report.json"
+    before = report.stat().st_mtime_ns if report.is_file() else 0
+    with log.open("w", encoding="utf-8") as output:
+        child = subprocess.Popen([sys.executable, str(launcher), "gate", "--target", str(target)], cwd=str(target),
+                                 stdout=output, stderr=output, stdin=subprocess.DEVNULL, start_new_session=True)
+    deadline = time.monotonic() + GATE_START_SECONDS
+    while child.poll() is None and recorded().get("pid") != child.pid:
+        if time.monotonic() > deadline:
+            break
+        time.sleep(0.1)
+    ended_red = report.is_file() and report.stat().st_mtime_ns != before
+    if child.returncode and not ended_red:
+        raise ValueError(f"the gate did not start: {log.read_text(encoding='utf-8').strip()[-300:]}")
+    return {"status": "started", "pid": child.pid, "log": str(log), "then": then}
 
 
 def mark_gate_interrupted(target: Path) -> None:
@@ -4902,6 +4935,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     rules_parser.add_argument("--rule-id", help="decide: the rule that covers an accepted candidate")
     gate_parser = subparsers.add_parser("gate")
     gate_parser.add_argument("--target", required=True, type=Path)
+    gate_parser.add_argument("--detach", action="store_true",
+                             help="run the gate in a process of its own and answer at once; `next --wait` follows it")
     log_parser = subparsers.add_parser("log")
     log_parser.add_argument("--target", required=True, type=Path)
     log_parser.add_argument(
@@ -5473,6 +5508,8 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
 
             refresh_skills(target)  # an Implementer starts (or a fix round): the code it changed so far counts too
         return result, 0
+    if args.command == "gate" and args.detach:
+        return detach_gate(target), 0
     if args.command == "gate":
         mark_gate_started(target)
         import signal
@@ -5760,11 +5797,11 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
         if args.dry_run and (args.returned or args.wait):
             raise ValueError("--returned and --wait record; leave out --dry-run")
         if args.dry_run:
-            return next_action(target, no_device=args.no_device, record=False, no_watch=args.no_watch,
-                               level=args.level), 0
-        return answer_after(target, lambda record: next_action(
+            return copilot.foreground(target, next_action(target, no_device=args.no_device, record=False,
+                                                          no_watch=args.no_watch, level=args.level)), 0
+        return copilot.foreground(target, answer_after(target, lambda record: next_action(
             target, no_device=args.no_device, record=record, no_watch=args.no_watch, level=args.level,
-        ), returned=returned_of(args), wait=args.timeout if args.wait else None, conductor=args.conductor), 0
+        ), returned=returned_of(args), wait=args.timeout if args.wait else None, conductor=args.conductor)), 0
     if args.command == "delta":
         return review_delta(target), 0
     if args.command == "skills":

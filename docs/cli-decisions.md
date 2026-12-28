@@ -1524,3 +1524,8 @@ mechanics, not that a real model follows the instructions. Android Studio was ne
 - **Two models per agent.** An editor takes the first one the plan has. Opus 5.6 is left out: GitHub's page
   of supported models says that Anthropic keeps prompts and outputs with it, unless the company has an
   agreement for zero data retention.
+- **Waits of 90 seconds.** A Copilot command has a time limit that differs by editor, and its end wakes nobody.
+  The gate runs in a process of its own (`gate --detach`) and `next --wait --timeout 90` is repeated.
+- **One agent at a time**, no team split, the second Reviewer after the first, and a new agent for a fix round:
+  resuming an agent and running several at once are not the same in every Copilot editor.
+- **The watch ends the turn.** An endless loop of 90-second waits would spend the developer's credits.

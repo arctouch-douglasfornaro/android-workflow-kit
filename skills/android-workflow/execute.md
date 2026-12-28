@@ -10,6 +10,22 @@ addition:
 - Figma → only `fetch_design` (frames saved as data, as its `how` says); judging a design is the
   Planner's and `aw-media`'s.
 
+## On GitHub Copilot (any editor)
+
+Nothing may depend on a background notice or a resumed agent:
+- One agent at a time, in the foreground (`sync`), also when an answer names several (`one_at_a_time`); when it
+  returns, `CLI next --returned <Role> --note "…"`.
+- Every `aw-setup` entry that `CLI setup` lists runs in the foreground before `start`, also `feature_map`: once per project.
+- `checks`: run its `command` (`CLI gate --detach`: the gate runs in a process of its own and the call answers
+  at once), then spawn the Reviewer, then `CLI next --returned Reviewer`. Never run the gate without `--detach`.
+- `wait`: run its `command` in the foreground with a terminal limit of 120 s or more; still `wait` → the same
+  command again, as many times as it takes, with no comment to the developer each time.
+- `new_agent` (a fix round, a file still to write): a new subagent with the answer's fields.
+- `also_optional`: skip an entry of `also` that would have to stay running in the background.
+- `watch`: run its `command` once and do what it returns. With nothing to do, end the turn and say that
+  `/android-workflow <ID> --watch` reads the PR again.
+- Otherwise end the turn only when `next` answers `ask_user` or `done`.
+
 ## Commands (exact syntax; do not probe with `--help`)
 
 The commands you type yourself; the rest come whole in `next`'s answers (`command`, `how`, `then`),
@@ -19,6 +35,7 @@ and every command is in `tools/android-workflow/README.md`.
 python3 ~/.ai/bin/feature_workspace.py --repo-root T --ticket ID --title "…" [--worktree]
 CLI setup    --target T [--source-repo MAIN]
 CLI start    --target T --id ID --title "…" [--type bug --reproduction "…"] [--level L] [--autonomy L]
+CLI gate     --target T [--detach]
 CLI next     --target T [--no-device] [--no-watch] [--level express|standard] [--dry-run] [--returned <Role> --note "…" [--file P]… [--tokens N]] [--wait]
 CLI resume   --target T --question-id Q --answer "…"
 CLI update-spec --target T [--surfaces ui] [--acceptance "a|b"] [--question "q1|q2"]

@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from android_workflow import autonomy
+from android_workflow import autonomy, copilot
 from android_workflow.paths import run_dir
 
 LEVELS = ("express", "standard", "full")
@@ -427,15 +427,20 @@ def log_returned(target: Path, stage: str, note: str = "", tokens: int | None = 
     return logged
 
 
+GATE_RUNNING = "the gate is running"
+
+
 def watchable(answer: dict[str, Any]) -> bool:
-    """A wait the CLI can see end by itself: a base build already running, or an emulator already booting
-    for this run. An agent at work ends with the host's own notice, and a build or device that still has to
+    """A wait the CLI can see end by itself: a gate or a base build already running, or an emulator already
+    booting for this run. An agent at work ends with the host's own notice, and a build or device that still has to
     be started needs the answer's `command` (or its `also`): `--wait` returns those at once."""
     why = str(answer.get("why") or "")
     if answer.get("also"):
         return False  # commands to start now (an emulator): the host runs them first
     if answer.get("next") == "wait_prebuild":
         return "still running" in why
+    if answer.get("next") == "wait" and why == GATE_RUNNING:
+        return True
     return answer.get("next") == "wait_device" and why.startswith(BOOTING)
 
 
@@ -673,7 +678,7 @@ def _decide(target: Path, agent_dir: Path, no_device: bool, no_watch: bool = Fal
     errors = implementation_errors(target)
     if errors and implementer.get("status") != "completed":
         parts, files = parallel_plan(spec, (agent_dir / "plan.md").read_text(encoding="utf-8") if (agent_dir / "plan.md").is_file() else "")
-        if level != "express" and parts >= TEAM_MIN_PARTS and files >= TEAM_MIN_FILES and not team:
+        if level != "express" and not copilot.active() and parts >= TEAM_MIN_PARTS and files >= TEAM_MIN_FILES and not team:
             return _spawn("aw-tech-lead", f"{parts} independent parts, {files} files: split for parallel Implementers",
                           stage="Tech Lead", mode="split", note="split the plan into slices", then="CLI team --target TARGET")
         if team and len(team.get("slices") or []) >= 2 and not implementer.get("slices"):
@@ -716,6 +721,8 @@ def _decide(target: Path, agent_dir: Path, no_device: bool, no_watch: bool = Fal
             todo.append("gate")
         if not review_now and not reviewer_running:
             todo.append("reviewer")
+        if not todo and not reviewer_running and copilot.active():  # no driver or background notice ends this wait
+            return _answer("wait", GATE_RUNNING, command="CLI next --target TARGET --wait")
         if not todo:
             return _answer("wait", "the gate and the Reviewer are running",
                            if_returned=_returned("Reviewer", "<status>, N blocking") if reviewer_running else None)
