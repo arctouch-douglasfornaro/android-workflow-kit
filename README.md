@@ -260,7 +260,7 @@ runs on one laptop, keep 2 build slots or fewer (`execution.max_parallel_builds`
   per workflow, outcome, stage and model, the most expensive runs, tokens, time per stage, fix rounds and a weekly
   trend. Compare estimated dollars for Claude and Codex, and Codex Standard credits, by workflow, stage and run.
   The attempt view shows the model, commit, requests and token breakdown when the driver recorded them.
-  Open with `dashboard --live` to reload the latest captures from the browser.
+  Open with `dashboard --live` to reload the latest captures from a local HTML file in the browser.
   Filter the run table by provider, workflow or ticket. Use `--format md` for a report or `--share` to omit
   ticket and app names.
 

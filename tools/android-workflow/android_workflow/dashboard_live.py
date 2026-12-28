@@ -1,14 +1,15 @@
-"""Serve a fresh HTML dashboard to the local browser on each reload."""
+"""A file-backed dashboard updated by the same commands that save captures."""
 from __future__ import annotations
 
 import json
-import secrets
+import fcntl
+import hashlib
+import os
 import webbrowser
-from http import HTTPStatus
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any
 
-from android_workflow import dashboard
+from android_workflow import dashboard, retro
 
 SHELL_HEAD = """<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -27,77 +28,86 @@ iframe { position: fixed; inset: 0; border: 0; width: 100%; height: 100%; }
 
 LOADING = SHELL_HEAD + """<body>
 <main id="loading"><p role="status" aria-live="polite">Loading the latest dashboard…</p>
-<noscript><a href="report">Open the latest dashboard</a></noscript></main>
+<p id="retry" hidden><a href="./index.html">Try again</a></p>
+<noscript>Enable JavaScript to load the latest dashboard.</noscript></main>
 <script>
-const report = document.createElement("iframe");
-report.title = "Android workflow dashboard";
-report.hidden = true;
-report.addEventListener("load", () => {
-  report.hidden = false;
-  document.getElementById("loading").remove();
+const source = document.createElement("script");
+function showError() {
+  const status = document.querySelector("[role=status]");
+  status.textContent = "The dashboard could not load.";
+  status.setAttribute("role", "alert");
+  document.getElementById("retry").hidden = false;
+}
+source.addEventListener("load", () => {
+  if (typeof window.dashboardHtml !== "string") {
+    showError();
+    return;
+  }
+  const report = document.createElement("iframe");
+  report.title = "Android workflow dashboard";
+  report.hidden = true;
+  report.addEventListener("load", () => {
+    report.hidden = false;
+    document.getElementById("loading").remove();
+  }, {once: true});
+  report.srcdoc = window.dashboardHtml;
+  document.body.append(report);
 }, {once: true});
-report.src = "report";
-document.body.append(report);
+source.addEventListener("error", showError, {once: true});
+source.src = "report.js?" + Date.now();
+document.head.append(source);
 </script></body></html>"""
 
-FAILED = SHELL_HEAD + """<body><main><p role="alert">The dashboard could not load.</p>
-<p><a href="./" target="_top">Try again</a></p></main></body></html>"""
+
+def _root() -> Path:
+    return dashboard.out_dir() / "live"
 
 
-def create_server(options: dict[str, Any]) -> tuple[ThreadingHTTPServer, str]:
-    route = f"/{secrets.token_urlsafe(24)}/"
-
-    class Handler(BaseHTTPRequestHandler):
-        def do_GET(self) -> None:
-            # Only the browser at the numeric loopback origin can request a report.
-            if self.headers.get("Host") != f"127.0.0.1:{self.server.server_port}":
-                return self.send_error(HTTPStatus.NOT_FOUND)
-            if self.path == route:
-                return self.send_page(HTTPStatus.OK, LOADING)
-            if self.path != route + "report":
-                return self.send_error(HTTPStatus.NOT_FOUND)
-            try:
-                report = dashboard.page(dashboard.build(**options), top_links=True)
-            except (OSError, ValueError):
-                return self.send_page(HTTPStatus.INTERNAL_SERVER_ERROR, FAILED)
-            self.send_page(HTTPStatus.OK, report)
-
-        def send_page(self, status: HTTPStatus, page: str) -> None:
-            body = page.encode("utf-8")
-            self.send_response(status)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("Referrer-Policy", "no-referrer")
-            self.send_header("X-Frame-Options", "SAMEORIGIN")
-            self.end_headers()
-            try:
-                self.wfile.write(body)
-            except (BrokenPipeError, ConnectionResetError):
-                pass  # The browser refreshed before this response arrived.
-
-        def log_message(self, *_: Any) -> None:
-            pass
-
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    return server, f"http://127.0.0.1:{server.server_port}{route}"
+def _write(path: Path, value: str) -> None:
+    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    temporary.write_text(value, encoding="utf-8")
+    os.replace(temporary, path)
 
 
-def serve(args: Any) -> int:
-    if args.format != "html" or args.out:
-        raise ValueError("--live serves HTML in the browser and cannot be combined with --out or a non-HTML --format")
-    options = dashboard.query(args)
-    server, url = create_server(options)
-    with server:
-        print(json.dumps({"status": "running", "url": url, "mode": "share" if options["share"] else "local"}),
-              flush=True)
-        if not args.no_open:
-            try:
-                webbrowser.open(url)
-            except webbrowser.Error:
-                pass  # The printed URL still works.
+def _render(folder: Path, options: dict[str, Any]) -> None:
+    # Captures in different worktrees serialize the read and write of this view.
+    with (folder / ".refresh.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        html = dashboard.page(dashboard.build(**options), top_links=True)
+        _write(folder / "report.js", "window.dashboardHtml = " + json.dumps(html) + ";\n")
+
+
+def refresh(store: Path, workflow: str) -> None:
+    """Update views of this store. A report error must not fail a saved capture."""
+    for config in _root().glob("*/options.json"):
         try:
-            server.serve_forever()
-        except KeyboardInterrupt:
+            options = json.loads(config.read_text(encoding="utf-8"))
+            if options["store"] == str(store.resolve()) and options["workflow"] in (None, workflow):
+                _render(config.parent, options)
+        except (OSError, ValueError, TypeError, KeyError):
+            continue
+
+
+def run(args: Any) -> tuple[dict[str, Any], int]:
+    if args.format != "html" or args.out:
+        raise ValueError("--live requires HTML and uses its own output folder")
+    options = dashboard.query(args)
+    options["store"] = str(retro.store_dir(options["store"]).resolve())
+    if options["app"] is not None:
+        options["app"] = str(options["app"].resolve())
+    config = json.dumps(options, sort_keys=True)
+    folder = _root() / hashlib.sha256(config.encode()).hexdigest()[:16]
+    folder.mkdir(parents=True, exist_ok=True)
+    _write(folder / "options.json", config)
+    _render(folder, options)
+    path = folder / "index.html"
+    _write(path, LOADING)
+    url = path.resolve().as_uri()
+    opened = False
+    if not args.no_open:
+        try:
+            opened = bool(webbrowser.open(url))
+        except (OSError, webbrowser.Error):
             pass
-    return 0
+    return {"dashboard": str(path), "url": url, "opened": opened, "format": "html", "live": True,
+            "mode": "share" if options["share"] else "local"}, 0

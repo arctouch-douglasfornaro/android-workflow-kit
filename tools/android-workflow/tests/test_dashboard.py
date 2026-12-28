@@ -15,16 +15,13 @@ import contextlib
 import io
 import json
 import subprocess
-import threading
 import time
 import unittest
 from datetime import datetime
 from pathlib import Path
 from unittest import mock
-from urllib.error import HTTPError
-from urllib.request import Request, urlopen
 
-from android_workflow import dashboard, dashboard_live, provider_dashboard, retro
+from android_workflow import dashboard, provider_dashboard, retro
 from android_workflow.cli import main
 
 DAY = 86400
@@ -69,39 +66,32 @@ class DashboardTests(unittest.TestCase):
         for item in records:
             (self.store / "runs" / f"{item['key']}.json").write_text(json.dumps(item), encoding="utf-8")
 
-    def test_live_refresh_reads_new_captures_and_preserves_the_loading_and_error_pages(self) -> None:
+    def test_live_html_keeps_its_path_and_a_new_capture_updates_the_report_file(self) -> None:
         now = int(self.now)
         self.put(record("first", "development", "merged", now, 2))
-        server, url = dashboard_live.create_server({"store": self.store})
-        self.assertEqual("127.0.0.1", server.server_address[0])
-        worker = threading.Thread(target=server.serve_forever)
-        with server:
-            worker.start()
-            try:
-                with urlopen(url, timeout=3) as response:
-                    self.assertEqual("no-store", response.headers["Cache-Control"])
-                    self.assertIn('role="status"', response.read().decode())
-                with urlopen(url + "report", timeout=3) as response:
-                    self.assertIn("1 runs in", response.read().decode())
-                self.put(record("second", "development", "merged", now, 3))
-                with urlopen(url + "report", timeout=3) as response:
-                    self.assertEqual("no-store", response.headers["Cache-Control"])
-                    body = response.read().decode()
-                    self.assertIn("2 runs in", body)
-                    self.assertIn('<base target="_top">', body)
-                with self.assertRaises(HTTPError) as wrong_host:
-                    urlopen(Request(url, headers={"Host": "other.example"}), timeout=3)
-                self.assertEqual(404, wrong_host.exception.code)
-                wrong_host.exception.close()
-                with mock.patch.object(dashboard, "build", side_effect=OSError("offline")):
-                    with self.assertRaises(HTTPError) as failed:
-                        urlopen(url + "report", timeout=3)
-                with failed.exception as response:
-                    self.assertEqual(500, response.code)
-                    self.assertIn("Try again", response.read().decode())
-            finally:
-                server.shutdown()
-                worker.join(timeout=3)
+        stream = io.StringIO()
+        target = Path(self.temp.name) / "app"
+        run = target / ".ai" / "workflow" / "TASK-2"
+        run.mkdir(parents=True)
+        (run / "run-state.json").write_text(json.dumps({"created_at": now}), encoding="utf-8")
+        with mock.patch.object(dashboard, "out_dir", return_value=Path(self.temp.name) / "dashboard"):
+            with contextlib.redirect_stdout(stream):
+                self.assertEqual(0, main(["dashboard", "--live", "--no-open", "--store", str(self.store)]))
+            status = json.loads(stream.getvalue())
+            index = Path(status["dashboard"])
+            self.assertEqual(index.resolve().as_uri(), status["url"])
+            loader = index.read_text(encoding="utf-8")
+            self.assertIn('role="status"', loader)
+            self.assertIn("report.js?", loader)
+            report = index.with_name("report.js")
+            self.assertIn("1 runs in", report.read_text(encoding="utf-8"))
+            self.assertEqual("captured", retro.capture(target, run, store=self.store)["status"])
+            self.assertIn("2 runs in", report.read_text(encoding="utf-8"))
+            self.assertEqual(loader, index.read_text(encoding="utf-8"))
+
+            with mock.patch.object(dashboard, "build", side_effect=OSError("unavailable")):
+                self.assertEqual("captured", retro.capture(target, run, store=self.store)["status"])
+            self.assertIn("2 runs in", report.read_text(encoding="utf-8"))
 
     def test_aggregates_runs_cost_and_coverage(self) -> None:
         now = int(self.now)

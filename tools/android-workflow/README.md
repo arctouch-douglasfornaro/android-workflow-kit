@@ -791,9 +791,9 @@ dashboard [--since DAYS] [--workflow development|review|triage] [--app APP] [--f
 - `--share` leaves them out and writes hashes and counts only. Writes `dashboard.<format>` (or
   `dashboard-share.<format>`) under the state folder's `dashboard/` or at `--out`; HTML is one self-contained
   file with inline SVG and opens in the browser unless `--no-open`.
-- With `--live`, the CLI prints a loopback URL and opens it unless `--no-open`. Browser reload shows a
-  loading indicator and rebuilds the HTML from the latest saved captures. Keep the command running while using
-  the page. The HTML, Markdown and JSON exports are snapshots.
+- With `--live`, the CLI creates a local `index.html` and opens it unless `--no-open`. Each workflow capture
+  updates the report file beside it. Open or reload the HTML to load that report with a loading indicator.
+  The CLI exits after opening the file. The standard HTML, Markdown and JSON exports are snapshots.
 - Shows estimated cost by provider, ticket and stage, pricing coverage (priced measurements over all measurements),
   published reviews, and the median, p90 and sample size of finished runs with a full price estimate. Ticket
   totals sum measured runs in the selected period. The run table keeps each launch and its measurement time.

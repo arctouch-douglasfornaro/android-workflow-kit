@@ -696,8 +696,9 @@ What a session writes, and when, is in `skills/android-workflow/execute.md` (*Ch
   with the same ticket and start timestamp is superseded when the run is captured again. Names still come
   from the local office index.
 - **Live browser refresh is opt-in.** The exported dashboard is a portable snapshot. The live HTML
-  uses a loopback server for the lifetime of the CLI command. A small page shows progress while each
-  reload reads the latest saved captures and renders the report.
+  opens a local file. Workflow captures replace the report alongside it, and the loader reads that
+  file afresh on each visit. This lets the browser refresh without a server or permission to read
+  raw transcripts.
 
 ## android-workflow: Retro guard
 

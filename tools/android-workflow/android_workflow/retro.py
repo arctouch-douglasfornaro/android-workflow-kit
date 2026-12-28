@@ -937,6 +937,7 @@ def prune(store: Path, keep_days: int = KEEP_DAYS) -> int:
 def capture(target: Path, agent_dir: Path | None = None, outcome: str | None = None, store: Path | None = None,
             workflow: str | None = None, cost_budget: float | None = None) -> dict[str, Any]:
     """Write (or refresh) this run's record. Same run, same key: a later capture replaces the earlier one."""
+    from android_workflow.dashboard_live import refresh
     from android_workflow.cli import run_lock
 
     target = Path(target)
@@ -974,6 +975,7 @@ def capture(target: Path, agent_dir: Path | None = None, outcome: str | None = N
             record["cost"] = previous["cost"]
         _write(path, record)
     pruned = prune(folder)
+    refresh(folder, workflow)
     return {"status": "captured", "key": key, "workflow": workflow, "outcome": record["outcome"],
             "signals": record["signals"], "store": str(folder), "pruned": pruned}
 
