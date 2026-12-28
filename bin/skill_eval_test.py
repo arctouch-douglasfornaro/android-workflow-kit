@@ -202,7 +202,7 @@ class SkillEvalTests(unittest.TestCase):
         self.assertEqual(sorted(reviewer["run"]), sorted(c for c, case in skill_eval.cases().items() if case["agent"] == "aw-reviewer"))
         orchestrator = picked("skills/android-workflow/orchestrator.md")
         self.assertEqual(sorted(orchestrator["run"]), ["review-e2e", "workflow-e2e", "workflow-e2e-fix-round",
-                                                     "workflow-e2e-question"])
+                                                     "workflow-e2e-pasted", "workflow-e2e-question"])
         device = picked("skills/device-driving/SKILL.md")
         self.assertTrue(device["run"])
         self.assertTrue(all(skill_eval.cases()[c]["agent"] in ("aw-device", "android-review", "android-workflow-improve")

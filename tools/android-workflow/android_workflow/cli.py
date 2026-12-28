@@ -3188,11 +3188,13 @@ def pause_for_planner(target: Path, spec: dict[str, Any]) -> None:
 def ticket_from_flags(args: argparse.Namespace) -> dict[str, Any]:
     if args.ticket:
         return read_json(args.ticket)
+    from android_workflow.pasted_ticket import read as read_pasted
+
     surfaces = parse_surfaces(args.surfaces or "")
     return {
         "id": args.id,
         "title": args.title,
-        "description": args.description or args.title or "",
+        "description": (read_pasted(args.description_file) if args.description_file else args.description) or args.title or "",
         "type": args.type or "feature",
         "reproduction": args.reproduction,
         "acceptance_criteria": [
@@ -4888,6 +4890,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     start_parser.add_argument("--id")
     start_parser.add_argument("--title")
     start_parser.add_argument("--description", default="")
+    start_parser.add_argument("--description-file", type=Path,
+                              help="the ticket's whole text, in a file (a shell changes `$` and backticks)")
     start_parser.add_argument("--type")
     start_parser.add_argument("--surfaces", default="")
     start_parser.add_argument("--complexity")
@@ -5017,7 +5021,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "deliver", help="commit, push and open the PR for a finished run (no agent needed)",
     )
     deliver_parser.add_argument("--target", required=True, type=Path)
-    deliver_parser.add_argument("--subject", help="commit and PR title; default `<ticket id>: <ticket title>`")
+    deliver_parser.add_argument("--subject", help="commit and PR title; default `<ticket id>: <ticket title>`, "
+                                                      "the title alone for a LOCAL- id")
     deliver_parser.add_argument("--body", help="up to 3 lines of commit body")
     deliver_parser.add_argument("--base")
     deliver_parser.add_argument("--no-commit", action="store_true")
@@ -5140,6 +5145,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     run_parser.add_argument("--id", help="the ticket key: workspace, Setup, the ticket's text and start come first")
     run_parser.add_argument("--title", default="")
     run_parser.add_argument("--description", default="")
+    run_parser.add_argument("--description-file", type=Path,
+                            help="the ticket's whole text, in a file (a shell changes `$` and backticks); with no --id "
+                                 "it answers with the one question about the ticket's number")
+    run_parser.add_argument("--no-id", action="store_true", dest="no_id",
+                            help="the text has no ticket number, or nobody can be asked: the run gets a LOCAL- id")
     run_parser.add_argument("--type", choices=("bug", "feature"), dest="ticket_type")
     run_parser.add_argument("--reproduction")
     run_parser.add_argument("--level", choices=("express", "standard", "full"))
@@ -5470,8 +5480,12 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
         if refused:
             raise ValueError(refused)
     if args.command == "start":
+        from android_workflow import pasted_ticket
+
+        if args.id and not args.ticket:
+            pasted_ticket.complete(run_dir(target, args.id), args)
         if not args.ticket and not (args.id and args.title):
-            raise ValueError("start requires --ticket or --id and --title")
+            raise ValueError("start requires --ticket or --id and --title (a run that exists needs only --id)")
         if args.overrides:
             configure(target, args.overrides)
         result = run(target, ticket_from_flags(args), take_over=args.take_over, no_device=args.no_device,
@@ -5480,7 +5494,12 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
             from android_workflow.review import TICKET_HOW, jira_keys, ticket_source, tickets_config
 
             key = next(iter(jira_keys(str(args.id))), None)
-            if key and isinstance(result, dict):
+            if args.description_file:
+                pasted_ticket.record(run_dir(target, args.id), args.id, args.title, pasted_ticket.read(args.description_file))
+            text = pasted_ticket.source_of(run_dir(target, args.id), args.id, bool(args.description_file))
+            if text and isinstance(result, dict):
+                result = {**result, "ticket_source": text}
+            elif key and isinstance(result, dict):
                 # Where the ticket lives, so the host reads it (AC, comments) from the right tracker.
                 result = {**result, "ticket_source": {"key": key, "tracker": ticket_source(key, tickets_config(target)),
                                                       "how": TICKET_HOW}}
@@ -5957,8 +5976,19 @@ def run_command(args: Any) -> dict[str, Any]:
                                                              since=args.since)}
     if args.await_event:
         return driver.await_event(target, seen=args.seen, limit=args.limit, since=args.since)
-    if not args.serve and driver.mode(target, args.host) == "llm":
-        return {"status": "llm", "why": "this session loops on `next` itself (orchestrator.mode, or a GitHub Copilot chat)"}
+    if not args.serve:
+        from android_workflow import pasted_ticket
+
+        ask = pasted_ticket.settle(target, args)
+        if ask:
+            return ask
+        if driver.mode(target, args.host) == "llm":
+            answer = {"status": "llm", "why": "this session loops on `next` itself (orchestrator.mode, or a GitHub Copilot chat)"}
+            if args.description_file:
+                answer.update({"id": args.id, "title": args.title, "description_file": str(args.description_file),
+                               "then": "execute.md from step 1 with this id and title; `CLI start` also gets "
+                                       "--description-file with this file"})
+            return answer
     if args.id and not args.serve:
         has_run = (workflow_root(target) / ticket_slug(args.id) / "run-state.json").is_file()
     else:
@@ -5971,7 +6001,7 @@ def run_command(args: Any) -> dict[str, Any]:
             try:
                 target = driver.prestart(target, args.id, args.title, worktree=args.worktree, level=args.level,
                                          no_device=args.no_device, autonomy=args.autonomy, kind=args.ticket_type,
-                                         reproduction=args.reproduction, description=args.description,
+                                         reproduction=args.reproduction, description_file=args.description_file,
                                          host=driver.host_for(target, args.host), owner=args.owner)
             except driver.Stop as stop:
                 write_json(pointer, {"ended": stop.status, "why": stop.why})
@@ -5989,11 +6019,11 @@ def run_command(args: Any) -> dict[str, Any]:
     running = driver.alive(target) if has_run else None
     if not running:
         argv = ["run", "--target", str(target), "--serve"]
-        for flag, value in (("--id", args.id), ("--title", args.title), ("--description", args.description),
+        for flag, value in (("--id", args.id), ("--title", args.title), ("--description-file", args.description_file),
                             ("--type", args.ticket_type), ("--reproduction", args.reproduction),
                             ("--level", args.level), ("--autonomy", args.autonomy), ("--host", args.host)):
             if value:
-                argv += [flag, value]
+                argv += [flag, str(value)]
         argv += [flag for flag, on in (("--worktree", args.worktree), ("--no-device", args.no_device),
                                        ("--no-watch", args.no_watch), ("--no-commit", args.no_commit),
                                        ("--no-push", args.no_push), ("--no-pr", args.no_pr)) if on]
@@ -6012,6 +6042,12 @@ def run_command(args: Any) -> dict[str, Any]:
         started = {"status": "started", "pid": pid}
     else:
         started = {"status": "running", "pid": running}
+    again: dict[str, Any] = {}
+    if args.description_file:
+        # The pasted file now carries the ticket's id in its name: a start that ended early needs both to go again.
+        started.update({"id": args.id, "description_file": str(args.description_file)})
+        again = {"then": "once that is solved, run the same command with this `--id` and this `--description-file`, "
+                         "without --no-id"}
     if args.detach:
         return started
     if not has_run:
@@ -6021,14 +6057,14 @@ def run_command(args: Any) -> dict[str, Any]:
             found = read_json(pointer) if pointer.is_file() else {}
             if found.get("ended"):
                 pointer.unlink(missing_ok=True)
-                return {**started, "event": "ended", "ended": found["ended"], "why": found.get("why")}
+                return {**started, "event": "ended", "ended": found["ended"], "why": found.get("why"), **again}
             if found.get("target"):
                 pointer.unlink(missing_ok=True)
                 target = Path(found["target"])
                 started["target"] = str(target)
                 break
             if not driver._pid_alive(started["pid"]):
-                return {**started, "event": "stopped", "why": "the driver ended before the run started: see "
+                return {**started, **again, "event": "stopped", "why": "the driver ended before the run started: see "
                                                               + str(workflow_root(target) / f"driver-{ticket_slug(args.id)}.log")}
             time.sleep(3)
     if not has_run:

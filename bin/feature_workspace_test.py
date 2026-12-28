@@ -298,8 +298,7 @@ class TestSyncWithRemote(RepoCase):
         self.assertEqual("unknown-ref", fw.sync_with_remote("me/XYZ-9-ghost", self.dir))
 
     def test_lowercase_ticket_is_upper_cased_not_turned_into_LOCAL(self) -> None:
-        """`xyz-7` failed TICKET_RE and fell through to a `LOCAL-<MMDD>-` id, so the ticket
-        vanished from the branch, the commit subject and the PR with no error."""
+        """`xyz-7` is the ticket XYZ-7: a branch without its id loses the ticket."""
         rc = fw.main(["--ticket", "xyz-7", "--title", "thing", "--username", "me",
                       "--repo-root", self.dir, "--dry-run"])
         self.assertEqual(0, rc)
@@ -402,6 +401,50 @@ class TestBootstrapWorktree(RepoCase):
             fw.main(["--ticket", "XYZ-1", "--title", "first", "--username", "me", "--repo-root", self.dir])
         self.assertIn("action: noop-non-base", out.getvalue())
         self.assertNotIn("auto_worktree", out.getvalue())
+
+    def start(self, ticket: str, title: str) -> str:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(0, fw.main(["--ticket", ticket, "--title", title, "--username", "me",
+                                         "--repo-root", self.dir, "--no-bootstrap"]))
+        return out.getvalue()
+
+    def test_an_id_of_any_format_never_takes_another_tickets_branch_or_its_uncommitted_work(self) -> None:
+        for ticket, branch in (("LOCAL-archive", "me/LOCAL-ARCHIVE-second"), ("#45", "me/45-second"),
+                               ("fix login", "me/FIX-LOGIN-second"), ("first", "me/FIRST-second"), ("", None)):
+            with self.subTest(ticket=ticket):
+                run(self.dir, "checkout", "-q", "-B", "me/XYZ-1-first", "master")
+                with open(os.path.join(self.dir, "a.txt"), "w") as f:
+                    f.write("base\nwork in progress\n")
+                printed = self.start(ticket, "second")
+                self.assertIn("auto_worktree: this checkout is on me/XYZ-1-first", printed)
+                self.assertEqual("me/XYZ-1-first", run(self.dir, "rev-parse", "--abbrev-ref", "HEAD"))
+                self.assertEqual("M a.txt", run(self.dir, "status", "--porcelain", "a.txt"))
+                target = next(line.split(": ", 1)[1] for line in printed.splitlines() if line.startswith("worktree_path"))
+                self.assertEqual("", run(target, "status", "--porcelain"))
+                if branch:
+                    self.assertEqual(branch, run(target, "rev-parse", "--abbrev-ref", "HEAD"))
+                run(self.dir, "checkout", "-q", "--", "a.txt")
+
+    def test_a_key_inside_a_longer_key_is_another_ticket(self) -> None:
+        run(self.dir, "checkout", "-q", "-b", "me/XYZ-12-other")
+        self.assertIn("auto_worktree", self.start("XYZ-1", "first"))
+
+    def test_an_id_of_any_format_goes_on_in_its_own_branch(self) -> None:
+        import json
+
+        os.makedirs(os.path.join(self.dir, ".ai", "workflow"))
+        for ticket, folder, branch in (("LOCAL-archive", "LOCAL-archive", "me/LOCAL-ARCHIVE-first-title"),
+                                       ("#45", "-45", "me/45-first-title")):
+            with self.subTest(ticket=ticket):
+                run(self.dir, "checkout", "-q", "master")
+                self.start(ticket, "first title")
+                self.assertIn("action: noop-non-base", self.start(ticket, "first title"))
+                with open(os.path.join(self.dir, ".ai", "workflow", "current.json"), "w") as f:
+                    json.dump({"ticket_id": folder}, f)
+                printed = self.start(ticket, "another title")
+                self.assertIn(f"branch: {branch}", printed)
+                self.assertNotIn("auto_worktree", printed)
 
     def test_another_tickets_live_run_on_the_base_branch_gets_a_worktree(self) -> None:
         import json

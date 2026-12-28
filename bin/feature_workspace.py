@@ -51,16 +51,20 @@ def is_valid_ticket(ticket):
     return bool(ticket and TICKET_RE.match(ticket))
 
 
+def ticket_marker(ticket):
+    """The id as a branch name carries it: any format (`#45`, `fix login`), upper-cased, `-` for the rest."""
+    return re.sub(r"[^A-Z0-9_]+", "-", (ticket or "").upper()).strip("-")[:MAX_SLUG].rstrip("-")
+
+
 def build_feature_id(ticket, title, stamp=None):
-    """`<TICKET>-<slug>`; falls back to `LOCAL[-<stamp>]-<slug>` for a missing/invalid ticket.
+    """`<TICKET>-<slug>`, whatever the format of the id; `LOCAL[-<stamp>]-<slug>` without one.
 
     `stamp` (e.g. a `MMDD` string) disambiguates ticket-less runs so two of them
     don't collide on the same branch name.
     """
     slug = slugify(title)
-    if is_valid_ticket(ticket):
-        prefix = ticket
-    else:
+    prefix = ticket_marker(ticket)
+    if not prefix:
         prefix = f"LOCAL-{stamp}" if stamp else "LOCAL"
     return f"{prefix}-{slug}" if slug else prefix
 
@@ -339,7 +343,33 @@ def other_ticket_branches(ticket, branch, repo_root):
 LIVE_RUN_SECONDS = 2 * 3600  # an unfinished run touched this recently is still someone's
 
 
-def checkout_busy(repo_root, ticket, current, base, now=None):
+def current_run(repo_root):
+    """The ticket whose run this checkout holds ("" without one)."""
+    import json
+
+    try:
+        with open(os.path.join(repo_root, ".ai", "workflow", "current.json"), encoding="utf-8") as handle:
+            return str(json.load(handle).get("ticket_id") or "")
+    except (OSError, ValueError, AttributeError):
+        return ""
+
+
+def is_own_branch(repo_root, ticket, current, branch):
+    """Is `current` this ticket's branch? `branch` is the name the ticket gets now.
+
+    A tracker key counts as a whole word anywhere in the name (`ABC-1` is not in `me/ABC-12-x`). Any other
+    id may be an ordinary word of somebody's branch, so a name that only starts with it (the title changed
+    since) also needs the ticket's run in this checkout."""
+    if current == branch:
+        return True
+    marker = re.escape(ticket_marker(ticket))
+    if is_valid_ticket(ticket):
+        return bool(re.search(rf"(?<![A-Z0-9]){marker}(?![A-Z0-9])", current.upper()))
+    return bool(marker and re.match(rf"{marker}(-|$)", current.upper().rsplit("/", 1)[-1])
+                and ticket_marker(current_run(repo_root)) == ticket_marker(ticket))
+
+
+def checkout_busy(repo_root, ticket, current, base, now=None, branch=""):
     """Why this checkout belongs to another ticket right now (None when it is free for `ticket`).
 
     Working in place on another ticket's branch, or under another ticket's live run, mixes the two:
@@ -348,17 +378,15 @@ def checkout_busy(repo_root, ticket, current, base, now=None):
     import json
     import time
 
-    mine = (ticket or "").upper()
-    if is_valid_ticket(ticket) and current not in (base, "HEAD") and mine not in current.upper():
+    if current not in (base, "HEAD") and not is_own_branch(repo_root, ticket or "", current, branch):
         return f"this checkout is on {current}, another ticket's branch"
+    other = current_run(repo_root)
     try:
-        with open(os.path.join(repo_root, ".ai", "workflow", "current.json"), encoding="utf-8") as handle:
-            other = str(json.load(handle).get("ticket_id") or "")
         with open(os.path.join(repo_root, ".ai", "workflow", other, "run-state.json"), encoding="utf-8") as handle:
             state = json.load(handle)
     except (OSError, ValueError, AttributeError):
         return None
-    if not other or other.upper() == mine:
+    if not other or ticket_marker(other) == ticket_marker(ticket):
         return None
     unfinished = state.get("status") not in ("completed", "idle", "moved")
     recent = (now or time.time()) - float(state.get("updated_at") or 0) < LIVE_RUN_SECONDS
@@ -415,7 +443,7 @@ def emit(result):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Create the ticket's working branch/worktree")
-    parser.add_argument("--ticket", required=True, help="Ticket id, e.g. XYZ-1234 (LOCAL- fallback if invalid)")
+    parser.add_argument("--ticket", required=True, help="Ticket id, e.g. XYZ-1234; any format works, empty gets a LOCAL- one")
     parser.add_argument("--title", required=True, help="Short ticket title/description")
     parser.add_argument("--username", help="Override the derived `<username>` branch prefix")
     parser.add_argument("--base", help="Override the detected base/default branch")
@@ -444,12 +472,10 @@ def main(argv=None):
         print("error: could not derive <username>; pass --username", file=sys.stderr)
         return 2
 
-    # Upper-case before matching: `xyz-7` otherwise failed TICKET_RE and fell through to a
-    # `LOCAL-<MMDD>-` id, so the ticket vanished from the branch, the commit subject and the PR
-    # with no error anywhere.
+    # Upper-case before matching: `xyz-7` is the ticket XYZ-7.
     if args.ticket:
         args.ticket = args.ticket.strip().upper()
-    stamp = None if is_valid_ticket(args.ticket) else datetime.datetime.now().strftime("%m%d")
+    stamp = None if ticket_marker(args.ticket) else datetime.datetime.now().strftime("%m%d")
     feature_id = build_feature_id(args.ticket, args.title, stamp)
     branch = build_branch_name(username, feature_id)
     current = current_branch(repo_root)
@@ -482,7 +508,7 @@ def main(argv=None):
         current = base
         result["current_branch"] = "HEAD (detached)"
 
-    busy = None if use_worktree else checkout_busy(repo_root, args.ticket, current, base)
+    busy = None if use_worktree else checkout_busy(repo_root, args.ticket, current, base, branch=branch)
     if busy:
         # In place is the default only while the checkout is free: never take another ticket's
         # branch or run over (two sessions on one checkout corrupt both runs).

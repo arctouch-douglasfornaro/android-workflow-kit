@@ -40,6 +40,8 @@ A project that opts in (`attribution.enabled`) gets that line from `CLI deliver`
 - Ticket: write the key as the template asks (`Addresses [ABC-123]`). With `tickets.links` in
   `.ai/android-workflow.json`, `CLI deliver` turns every bare mention into a link to the ticket by
   code; never build the URL yourself.
+- A `LOCAL-…` id is the kit's own: never write it in the title or the body. Where the template asks for the
+  ticket, write "No ticket number: the request came as text."
 - A PARTIAL device check the developer accepted (`run-state.json` → `device_partial`): one line with
   what stays unverified on a device (`CLI deliver` adds it if missing).
 - No template: 2–3 sentences, no extra headings.
@@ -73,7 +75,7 @@ The mechanical part is one command. Do not run `git add`, `commit`, `push` or `g
    file you have not read), then Write the body (above). `CLI deliver` refuses a
    missing body, the placeholder, or the PR template left unfilled.
 2. `python3 ~/.ai/bin/android-workflow deliver --target TARGET --subject "<TICKET-ID>: <imperative
-   title>" [--body "<≤3 lines of product intent>"] [--base BRANCH] [--no-push] [--no-pr]`,
+   title>" (a `LOCAL-…` id: the title alone) [--body "<≤3 lines of product intent>"] [--base BRANCH] [--no-push] [--no-pr]`,
    passing through the flags you were given. It stages only app source, tests and resources, commits,
    pushes (hooks run, nothing forced) and opens the PR (a draft after `finish --draft`), or marks an
    earlier draft ready once nothing is open.

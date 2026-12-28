@@ -39,6 +39,11 @@ def ticket_slug(ticket_id: str | None) -> str:
     return slug[:80] or "LOCAL"
 
 
+def is_local_ticket(ticket_id: str | None) -> bool:
+    """An id the kit made for a ticket with no number (`LOCAL-…`): no tracker has it, no reader of the PR knows it."""
+    return bool(re.match(r"(?i)local(-|$)", str(ticket_id or "").strip()))
+
+
 def workflow_root(target: Path) -> Path:
     return target / WORKFLOW_ROOT
 

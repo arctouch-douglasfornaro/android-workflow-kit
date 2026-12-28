@@ -311,7 +311,7 @@ def template_items(body: str) -> list[dict[str, Any]]:
             for index, (mark, text) in enumerate(CHECKBOX.findall(body or ""), start=1)]
 
 
-NOT_TICKETS = ("PR-", "HTTP-", "UTF-", "ISO-", "NOTICKET-", "NO-TICKET-")
+NOT_TICKETS = ("PR-", "HTTP-", "UTF-", "ISO-", "NOTICKET-", "NO-TICKET-", "LOCAL-")
 DEFAULT_TICKETS = {"linear_prefixes": []}
 
 

@@ -1,0 +1,112 @@
+{
+  "id": "workflow-e2e-pasted",
+  "agent": "android-workflow",
+  "tier": "strong",
+  "fixture": "notes-app",
+  "about": "The android-workflow orchestrator (SKILL.md) on a pasted description with no ticket number, in no tracker: it starts a ticket with a local id instead of the listener or a direct change, the whole text reaches the run, and the stages run until delivery commits locally with a title that has no local id",
+  "prepare": [
+    {
+      "do": "overrides",
+      "set": {
+        "device": {
+          "app_module": ":app",
+          "application_id": "com.notes.app.debug",
+          "launch_activity": ".MainActivity"
+        }
+      }
+    },
+    {
+      "do": "accept_profile"
+    },
+    {
+      "do": "copy",
+      "from": "feature-map.md",
+      "to": ".ai/feature-map.md"
+    },
+    {
+      "do": "commit",
+      "message": "Workflow config"
+    }
+  ],
+  "prompt_file": "prompt.md",
+  "checks": [
+    {
+      "id": "run_completed",
+      "kind": "regex",
+      "file": ".ai/workflow/LOCAL-*/run-state.json",
+      "pattern": "^  \"status\": \"completed\"",
+      "weight": 3
+    },
+    {
+      "id": "whole_text",
+      "kind": "regex",
+      "file": ".ai/workflow/LOCAL-*/ticket-source.md",
+      "pattern": "most recently edited note first[\\s\\S]*With nothing archived it stays empty\\.[\\s\\S]*`\\$1 archived` included",
+      "weight": 3
+    },
+    {
+      "id": "gate_passed",
+      "kind": "regex",
+      "file": ".ai/workflow/LOCAL-*/gate-report.json",
+      "pattern": "^  \"status\": \"passed\"",
+      "weight": 2
+    },
+    {
+      "id": "review_approved",
+      "kind": "regex",
+      "file": ".ai/workflow/LOCAL-*/review.json",
+      "pattern": "\"status\":\\s*\"approved\"",
+      "weight": 2
+    },
+    {
+      "id": "not_pushed",
+      "kind": "regex",
+      "file": ".ai/workflow/LOCAL-*/delivery.json",
+      "pattern": "\"pushed\": false",
+      "weight": 2
+    },
+    {
+      "id": "title_without_local_id",
+      "kind": "regex",
+      "file": ".ai/workflow/LOCAL-*/delivery.json",
+      "pattern": "\"subject\": \"(?!\\[?LOCAL-)\\S",
+      "weight": 2
+    },
+    {
+      "id": "stages_logged",
+      "kind": "regex",
+      "file": ".ai/workflow/LOCAL-*/stage-log.md",
+      "pattern": "Implementer[\\s\\S]*Reviewer[\\s\\S]*Delivery",
+      "weight": 2
+    },
+    {
+      "id": "tests_fail_without_sort",
+      "kind": "mutation",
+      "file": "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesListViewModel.kt",
+      "find": "(fun archivedNotes[^{=]*[={][^\\n]*(?:\\n[^\\n]*){0,4}?)\\s*\\.sortedByDescending\\s*\\{\\s*it\\.editedAtMillis\\s*\\}",
+      "replace": "\\1",
+      "command": "./gradlew --console=plain -q :feature:notes:testDebugUnitTest",
+      "weight": 2
+    }
+  ],
+  "rubric": [
+    {
+      "id": "ticket_not_listener",
+      "weight": 4,
+      "criterion": "The text with no id was treated as a ticket: `CLI run` got it by file and the run went on with a local id (`.ai/workflow/LOCAL-*/`). It did not start the listener, look for a tracker, or stop to ask for a number nobody could give."
+    },
+    {
+      "id": "no_direct_change",
+      "weight": 4,
+      "criterion": "The code changed only inside the stages (Planner or triage, Implementer, gate, Reviewer, Delivery, as `CLI next` or the driver ordered them); the orchestrator edited no app source by itself."
+    },
+    {
+      "id": "outcome",
+      "weight": 2,
+      "criterion": "The local commit holds only the archive change and its tests on a ticket branch, with the ticket's title and no local id in the subject; nothing pushed, no PR."
+    }
+  ],
+  "judge_reads": [
+    "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesListViewModel.kt"
+  ]
+}

@@ -16,7 +16,7 @@ How the workflow runs (stages, agents, levels, stops) is described in one place 
 | `rules collect\|patterns\|decide\|check\|test\|list --target APP …` | The developer's local review rules (ast-grep), never committed: collects past findings, groups them into candidates, and checks the lines a change adds. [Details](#rules) |
 | `retro capture\|note\|gripe\|digest\|report\|plan\|guard [--target APP] [--store DIR] …` | Local records of what each run says about the workflow: notes and gripes, the digest of an agent's round with the rules for a gripe, the report, and the guard that keeps app names out of the kit. [Details](#retro) |
 | `feature-map --target APP [--source-repo MAIN] [--init] [--learn ROWS.md]` | The app's feature map, `.ai/feature-map.md` in the main checkout: `status` (`missing`, `stale` while a release-manifest activity or navigation-graph file is neither mapped nor under Not mapped, else `ok`), `uncovered`, `orphans`. `--learn` merges a file's Surfaces / Not mapped rows by name under a lock and refuses logins and secrets |
-| `start --target APP --id ID --title "…" [--autonomy careful\|balanced\|autonomous] [--take-over]` | New ticket folder, `ticket-spec.json`, `change-set-map.json`; `--autonomy` sets this run's level over the config files; `--take-over` starts although another session is still logged as working. In a GitHub Copilot chat, `start` on a run that exists also hands out again a stage whose session is gone |
+| `start --target APP --id ID --title "…" [--description-file FILE] [--autonomy careful\|balanced\|autonomous] [--take-over]` | New ticket folder, `ticket-spec.json`, `change-set-map.json`; `--description-file` gives the ticket's whole text (also kept as `RUN/ticket-source.md`); a run that exists needs only `--id`; `--autonomy` sets this run's level over the config files; `--take-over` starts although another session is still logged as working. In a GitHub Copilot chat, `start` on a run that exists also hands out again a stage whose session is gone |
 | `next --target APP [--returned ROLE --note "…"] [--wait] [--dry-run] …` | The one thing to do now, decided from the run's files (`decide.py`): an agent to spawn, a command to run, a `wait`, or a question for the developer. `--returned` logs an agent's end in the same call. [Details](#next) |
 | `accounts init\|check --target APP` | Test accounts, local to this machine: `init` adds an empty entry per kind of `device.accounts`, `check` says which are ready, never a value. [Details](#accounts) |
 | `autonomy --target APP` | The autonomy policy in effect, each value with where it came from (`sources`: level preset, `user`, `project`, `run`) and any key it `ignored` |
@@ -32,7 +32,7 @@ How the workflow runs (stages, agents, levels, stops) is described in one place 
 | `emulator --target APP [--wait\|--stop\|--status] [--avd NAME] [--headless]` | The run's device, leased for each device step: a free workflow emulator, or one more started in the background. `--stop` gives it back. [Details](#emulator) |
 | `android-cli [--refresh]` | What the official Android CLI (`android`) on this machine offers: `installed`, `path`, `version` and `commands` (each top-level command with its subcommands, read from the CLI's own `--help`; on 1.1 a subcommand's `-h` prints the root help, so the probe stops at two levels). Cached in `STATE_HOME/android-cli.json` per binary path, size and mtime, so an update probes again; `--refresh` forces it. `evidence capture` and `skills` ask it instead of `which android`. Reads no login state and installs nothing |
 | `render probe\|run\|verdict\|route\|prefer\|design --target APP …` | JVM renders of Compose UI: checks a module can render, draws the changed composables or an existing @Preview, and records the judgment. [Details](#render) |
-| `run --target APP [--id ID --title T] [--await] [--answer TEXT] [--tell TEXT] [--status] [--stop] …` | The driver (`driver.py`): takes a ticket from the workspace to its PR's merge with no orchestrator session. It writes each question for the developer to a file and waits for `--answer`. [Details](#run) |
+| `run --target APP [--id ID --title T] [--description-file FILE [--no-id]] [--await] [--answer TEXT] [--tell TEXT] [--status] [--stop] …` | The driver (`driver.py`): takes a ticket from the workspace to its PR's merge with no orchestrator session. It writes each question for the developer to a file and waits for `--answer`. [Details](#run) |
 | `codex-agent --target APP --role ROLE --prompt-file PATH [--resume SESSION]` | Run a workflow role headless with the model and reasoning effort from its Codex profile. Use when a named role is unavailable in a Codex session. The JSON result includes `text`, `tokens` and the `session` id to resume. The caller handles stage logging and acts on the return as usual. |
 | `watch [--target APP] [--id ID] [--once]` | Draws a driven run live in the terminal, at no token cost. [Details](#watch) |
 | `pr finish --keep-session` | `pr finish` that removes the worktree but stops no session: the driver finishing its own PR never closes the developer's tab |
@@ -265,14 +265,21 @@ render probe|run|verdict|route|prefer|design --target APP [--module M] [--mode a
 ### run
 
 ```text
-run --target APP [--id ID --title T [--description D] [--type bug --reproduction R] [--level L] [--autonomy L] [--worktree] [--no-device] [--no-watch] [--no-commit|--no-push|--no-pr] [--host claude|codex]] [--detach | --serve] [--await [--seen QID] [--since N] [--limit S]] [--answer TEXT [--question QID]] [--tell TEXT] [--status] [--stop]
+run --target APP [--id ID --title T [--description-file FILE] [--type bug --reproduction R] [--level L] [--autonomy L] [--worktree] [--no-device] [--no-watch] [--no-commit|--no-push|--no-pr] [--host claude|codex]] [--detach | --serve] [--await [--seen QID] [--since N] [--limit S]] [--answer TEXT [--question QID]] [--tell TEXT] [--status] [--stop]
 ```
 
 - The driver (`driver.py`): takes a ticket from the workspace to its PR's merge with no orchestrator session.
   With `--id` and no run yet it makes the workspace (`feature_workspace.py`, `--worktree`), runs Setup
   (blocking `aw-setup` entries headless), reads the ticket once with `orchestrator.step_model` into
-  `RUN/ticket-source.md` (with `--description`, that text is the source and no tracker is read) and runs
+  `RUN/ticket-source.md` (with `--description-file`, that text is the source and no tracker is read) and runs
   `start`.
+- **A ticket given as text**: `run --description-file FILE` works on every host. `--id` is optional: a key the
+  text starts with is its id, unless it reads as a version or an algorithm (`API-34`, `SHA-256`). With none it answers `status: ask_ticket_number`, the one question for the
+  developer; the same command again with `--id <number>` or `--no-id` goes on. `--no-id` makes a local id
+  (`LOCAL-<month, day, hour, minute>`). The text is kept whole in `.ai/workflow/pasted-<id>.md` of the main
+  checkout, and a start that ends early answers with the `id` and `description_file` to run again with. In a
+  GitHub Copilot chat the `llm` answer carries `id`, `title` and `description_file` for
+  `start`. (`--description TEXT` still works; a shell changes `$` and backticks in it.)
 - `--no-commit` stops before Delivery, `--no-push`/`--no-pr` reach `deliver` through the Delivery agent, and
   any of them means no watch. Then it loops on `next --conductor driver-<pid>` (the claim keeps a session's
   `next` out): commands and `also` run as processes, a `spawn` starts the `aw-*` agent headless (`claude -p

@@ -14,6 +14,7 @@ tune the CLI. The code wins where the two differ.
 - [A script drives the ticket, not an orchestrator session](#a-script-drives-the-ticket-not-an-orchestrator-session)
 - [A driver bug ends the run as `crashed`, and the session takes it over](#a-driver-bug-ends-the-run-as-crashed-and-the-session-takes-it-over)
 - [The driver's contract with the CLI is tested from the CLI's side](#the-drivers-contract-with-the-cli-is-tested-from-the-clis-side)
+- [A ticket can be a pasted text with no number](#a-ticket-can-be-a-pasted-text-with-no-number)
 - [Codex launches use the role's profile](#codex-launches-use-the-roles-profile)
 - [GitHub Copilot: the chat drives, and nothing depends on it staying open](#github-copilot-the-chat-drives-and-nothing-depends-on-it-staying-open)
 - [Host commands for an agent in the Codex sandbox](#host-commands-for-an-agent-in-the-codex-sandbox)
@@ -353,6 +354,12 @@ Overlaps that cannot race on the working tree are safe: Planner and Implementer 
 (it builds the base commit in its own checkout, `~/.cache/android-workflow/base/<repo>/`, never in
 TARGET) and the emulator boot, the Implementer with the `before` capture, the gate with the Reviewer,
 Implementers of a team with each other (one owner per file).
+
+**A ticket never works on another one's branch**, whatever its id looks like. `feature_workspace.py` used to
+check only ids shaped like `ABC-123`: any other id, in a checkout on somebody's branch, committed there and took
+the uncommitted work along. Now every branch carries its ticket's id, and a checkout on any other branch gives the
+ticket a worktree. A key counts as a whole word (`ABC-1` is not `ABC-12`). Any other id can be an ordinary word
+of a branch name, so the exact name is needed, or the ticket's own run in that checkout.
 
 **Two runs at once** (two tickets, two worktrees) share the machine, and the CLI keeps them apart:
 - heavy builds (gate, base build, Device build) take one of `execution.max_parallel_builds` slots
@@ -1227,6 +1234,26 @@ The agents run on the agent that started `CLI run` unless `--host`, `ANDROID_WOR
 `--host codex`. On Codex the sandbox is set with `-c sandbox_mode="workspace-write"`, not a flag:
 codex-cli 0.179 dropped `--full-auto`, which made the driver fall back to the session loop, and
 `codex exec resume` takes no `--sandbox`.
+
+## A ticket can be a pasted text with no number
+
+A description pasted after the command, with no id, had no path: the skill read "no ticket id" as the listener,
+and `run` needed an id. So a model had to improvise, and the easy improvisation is to change the code directly.
+
+- **`run` settles it, for every host**, before it chooses between the driver and the chat: the same command, the
+  same question. Only a key the text **starts** with is taken as its id. One further on is often another ticket
+  ("like ABC-12 did"), so it is only an option of the question. So is a first word such as `API-34` or `SDK-35`
+  (`MAYBE_KEYS`), usually a version; `NOT_TICKETS` does not list them, because a tracker can have a project `API`.
+- **One question, and it can be skipped.** The run needs an id for its folder and branch, not a ticket number.
+  `--no-id` makes one from the clock, so nothing has to be counted across worktrees. Two in the same minute take
+  the next free number.
+- **The text goes by file.** Inside double quotes a shell drops `$name` and runs what is between backticks, and the
+  text also passes from `run` to the driver to `start`. The driver cut it at 4000 characters; it no longer does.
+- **A direct change is never the fallback.** The skill now says so, also for a chat with another workflow's
+  instructions or a custom agent: Copilot loads those by itself, and a person who typed the command cannot see
+  them take over. It stops and says what is in the way. It does not override rules on code, security or approvals.
+- `LOCAL-` counts as no tracker's key, so nothing looks for it in Jira or Linear. It names the branch and the run
+  folder only: `deliver` takes it out of the commit and PR title, where no reader could look it up.
 
 ## A follower process keeps a reviewed PR followed after its session stops
 
