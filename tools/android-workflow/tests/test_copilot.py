@@ -4,6 +4,7 @@ happens to a stage whose session died."""
 from __future__ import annotations
 
 import os
+import shutil
 import time
 import unittest
 from pathlib import Path
@@ -293,11 +294,23 @@ class DetachedGateTests(ChatCase):
                 time.sleep(0.2)
             self.assertIn(read_json(self.rundir / "gate-report.json").get("status"), {"passed", "failed"},
                           Path(answer["log"]).read_text(encoding="utf-8"))
+            self.assertTrue(self.ended(answer["pid"], deadline), "the gate is still running")
+
+    def ended(self, pid: int, deadline: float) -> bool:
+        """The gate still writes in the run after its report: the folder is removed only once it is over."""
+        while time.monotonic() < deadline:
+            try:
+                if os.waitpid(pid, os.WNOHANG)[0] == pid:
+                    return True
+            except ChildProcessError:  # already collected by `subprocess`
+                return True
+            time.sleep(0.1)
+        return False
 
     def test_a_gate_that_cannot_start_says_so(self) -> None:
         with self.chat():
             self.implementing()
-            with mock.patch("android_workflow.cli.sys.executable", "/bin/false"), self.assertRaises(ValueError):
+            with mock.patch("android_workflow.cli.sys.executable", shutil.which("false")), self.assertRaises(ValueError):
                 from android_workflow.cli import detach_gate
 
                 detach_gate(self.root)
