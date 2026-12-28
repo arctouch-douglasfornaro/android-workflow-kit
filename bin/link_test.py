@@ -58,7 +58,7 @@ class LinkTests(KitCopyTest):
     def snapshot(self) -> dict:
         """What the HOME holds: where each link points and each file's text (the backups and kit copies left out)."""
         found = {}
-        for folder in [self.home, *(self.home / name for name in (".claude", ".codex", ".cursor", ".gemini", ".agents"))]:
+        for folder in [self.home, *(self.home / name for name in (".claude", ".codex", ".cursor", ".gemini", ".agents", ".copilot"))]:
             for path in sorted(folder.glob("*") if folder == self.home else folder.rglob("*")):
                 name = path.relative_to(self.home).as_posix()
                 found[name] = os.readlink(path) if path.is_symlink() else path.read_text() if path.is_file() else "folder"
@@ -73,6 +73,9 @@ class LinkTests(KitCopyTest):
             links = [path for path in (self.home / host).glob("*/*") if path.is_symlink()]
             self.assertTrue(links, host)
             self.assertEqual([path for path in links if not path.exists()], [])
+        copies = sorted((self.home / ".copilot" / "agents").glob("*"))
+        self.assertEqual([path.name for path in copies], sorted(path.name for path in (kit / ".copilot/agents").glob("*")))
+        self.assertEqual([path for path in copies if path.is_symlink()], [])
         self.assertIn("usage: android-workflow options", self.cli_usage(self.ai))
 
     def assert_refused(self, kit: Path, *expected: str) -> None:
@@ -97,6 +100,25 @@ class LinkTests(KitCopyTest):
         for script_folder in (kit, self.ai):
             self.assertEqual(self.link(script_folder).returncode, 0)
             self.assertEqual(self.snapshot(), before)
+
+    def test_the_copilot_copies_follow_the_kit_and_a_file_of_the_users_is_kept(self) -> None:
+        kit = self.copy_kit("kit")
+        agents = self.home / ".copilot" / "agents"
+        agents.mkdir(parents=True)
+        (agents / "aw-planner.md").write_text("my own planner")
+        (agents / "mine.md").write_text("my own agent")
+        self.link(kit)
+        planner = kit / ".copilot" / "agents" / "aw-planner.md"
+        self.assertEqual((agents / "aw-planner.md").read_text(), planner.read_text())
+        [backup] = (self.home / ".ai-backup").glob("*/.copilot/agents/aw-planner.md")
+        self.assertEqual(backup.read_text(), "my own planner")
+        planner.write_text(planner.read_text().replace("claude-opus", "other-model"))
+        (kit / ".copilot" / "agents" / "aw-media.md").unlink()
+        self.link(kit)
+        self.assertEqual((agents / "aw-planner.md").read_text(), planner.read_text())
+        self.assertFalse((agents / "aw-media.md").exists())
+        self.assertEqual((agents / "mine.md").read_text(), "my own agent")
+        self.assertEqual(len(list((self.home / ".ai-backup").glob("*/.copilot"))), 1)
 
     def test_a_relative_path_installs_that_kit_with_cdpath_exported(self) -> None:
         kit = self.copy_kit("kit")

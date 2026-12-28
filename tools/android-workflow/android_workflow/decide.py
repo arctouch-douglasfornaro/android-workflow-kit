@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from android_workflow import autonomy
+from android_workflow import autonomy, copilot
 from android_workflow.paths import run_dir
 
 LEVELS = ("express", "standard", "full")
@@ -427,15 +427,20 @@ def log_returned(target: Path, stage: str, note: str = "", tokens: int | None = 
     return logged
 
 
+GATE_RUNNING = "the gate is running"
+
+
 def watchable(answer: dict[str, Any]) -> bool:
-    """A wait the CLI can see end by itself: a base build already running, or an emulator already booting
-    for this run. An agent at work ends with the host's own notice, and a build or device that still has to
+    """A wait the CLI can see end by itself: a gate or a base build already running, or an emulator already
+    booting for this run. An agent at work ends with the host's own notice, and a build or device that still has to
     be started needs the answer's `command` (or its `also`): `--wait` returns those at once."""
     why = str(answer.get("why") or "")
     if answer.get("also"):
         return False  # commands to start now (an emulator): the host runs them first
     if answer.get("next") == "wait_prebuild":
         return "still running" in why
+    if answer.get("next") == "wait" and why == GATE_RUNNING:
+        return True
     return answer.get("next") == "wait_device" and why.startswith(BOOTING)
 
 
@@ -670,10 +675,14 @@ def _decide(target: Path, agent_dir: Path, no_device: bool, no_watch: bool = Fal
         return _answer("wait", "the Tech Lead is working", agent="aw-tech-lead",
                        if_returned=_returned("Tech Lead", "<n> slices"))
 
+    if implementer.get("status") == "stopped" and not str(implementer.get("note") or "").startswith(FIX_NOTE):
+        return _spawn("aw-implementer", "the Implementer's session stopped before it was done: finish the change",
+                      stage="Implementer", level=level, note="finish the change",
+                      read=["plan.md", "implementation-notes.md", "the diff"])
     errors = implementation_errors(target)
     if errors and implementer.get("status") != "completed":
         parts, files = parallel_plan(spec, (agent_dir / "plan.md").read_text(encoding="utf-8") if (agent_dir / "plan.md").is_file() else "")
-        if level != "express" and parts >= TEAM_MIN_PARTS and files >= TEAM_MIN_FILES and not team:
+        if level != "express" and not copilot.active() and parts >= TEAM_MIN_PARTS and files >= TEAM_MIN_FILES and not team:
             return _spawn("aw-tech-lead", f"{parts} independent parts, {files} files: split for parallel Implementers",
                           stage="Tech Lead", mode="split", note="split the plan into slices", then="CLI team --target TARGET")
         if team and len(team.get("slices") or []) >= 2 and not implementer.get("slices"):
@@ -716,6 +725,8 @@ def _decide(target: Path, agent_dir: Path, no_device: bool, no_watch: bool = Fal
             todo.append("gate")
         if not review_now and not reviewer_running:
             todo.append("reviewer")
+        if not todo and not reviewer_running and copilot.active():  # no driver or background notice ends this wait
+            return _answer("wait", GATE_RUNNING, command="CLI next --target TARGET --wait")
         if not todo:
             return _answer("wait", "the gate and the Reviewer are running",
                            if_returned=_returned("Reviewer", "<status>, N blocking") if reviewer_running else None)
@@ -796,7 +807,7 @@ def _decide(target: Path, agent_dir: Path, no_device: bool, no_watch: bool = Fal
     if review_failed:
         findings.extend(str(item.get("id")) for item in review_blocking(review) if item.get("id"))
     if gate_failed or review_failed:
-        if _fixed_before(agent_dir, fingerprint, float(state.get("created_at") or 0)):
+        if _fixed_before(agent_dir, fingerprint, _handed_since(state)):
             # The Implementer found nothing to change (a stale build, a crashed tool): the gate gets one more
             # run on this same source before a draft. The marker keeps the red streak it was set at, so the
             # rerun is asked until it happens and a new red on the same source ends in the draft below.
@@ -811,7 +822,7 @@ def _decide(target: Path, agent_dir: Path, no_device: bool, no_watch: bool = Fal
         return _fix_round(agent_dir, team, findings, review, "the gate or the review found problems", fingerprint,
                           sources=[name for name, bad in (("gate-report.json", gate_failed), ("review.json", review_failed)) if bad],
                           checks=failing_checks(gate, review if review_failed else None),
-                          since=float(state.get("created_at") or 0))
+                          since=_handed_since(state))
 
     route = spec.get("route") or []
     if "T7" in route and rendered_only:
@@ -893,10 +904,10 @@ def _decide(target: Path, agent_dir: Path, no_device: bool, no_watch: bool = Fal
                 return _draft(f"the device check failed {fails} times", state)
             if stop:
                 return _draft(f"the device check failed and {stop}", state)
-            if _fixed_before(agent_dir, fingerprint, float(state.get("created_at") or 0)):
+            if _fixed_before(agent_dir, fingerprint, _handed_since(state)):
                 return _draft("a fix round ended without changing the code", state)
             return _fix_round(agent_dir, team, ["D1"], review, "the device check failed", fingerprint,
-                              sources=["device-report.md"], checks=["device"], since=float(state.get("created_at") or 0))
+                              sources=["device-report.md"], checks=["device"], since=_handed_since(state))
         if device_state.get("status") == "started" and not rerun:
             return _answer("wait", "the Device agent is working", agent="aw-device",
                            if_returned=_returned("Device", "<verdict>"))
@@ -963,10 +974,10 @@ def _render_for_both(target: Path, agent_dir: Path, spec: dict[str, Any], proof:
     if current is None:
         return render.step(target, proof, record)
     if current == "fail":
-        if _fixed_before(agent_dir, fingerprint, float(state.get("created_at") or 0)):
+        if _fixed_before(agent_dir, fingerprint, _handed_since(state)):
             return _draft("a fix round ended without changing the code", state)
         return _fix_round(agent_dir, team, ["R1"], review, "a JVM render shows an AC unmet", fingerprint,
-                          sources=[render.REVIEW_FILE], checks=["render"], since=float(state.get("created_at") or 0))
+                          sources=[render.REVIEW_FILE], checks=["render"], since=_handed_since(state))
     return None
 
 
@@ -1058,6 +1069,14 @@ def _premise(agent_dir: Path, checks: list[str], since: float) -> dict[str, Any]
                        "and what running that observation showed)"}
 
 
+FIX_NOTE = "fix round: "
+
+
+def _handed_since(state: dict[str, Any]) -> float:
+    """Fix rounds handed out before this do not count: an earlier run's, or one whose session died (`copilot.release`)."""
+    return max(float(state.get("created_at") or 0), float(state.get("round_restarted_at") or 0))
+
+
 def _fix_round(agent_dir: Path, team: dict[str, Any], findings: list[str], review: dict[str, Any], why: str,
                fingerprint: str, sources: list[str], checks: list[str] | None = None,
                since: float = 0) -> dict[str, Any]:
@@ -1079,10 +1098,10 @@ def _fix_round(agent_dir: Path, team: dict[str, Any], findings: list[str], revie
             routed.setdefault("Tech Lead", []).extend(rest)
         # fix_of/ids as for one Implementer: a team round that changes nothing then ends in a draft, not a loop.
         return _answer("fix", why, agent="aw-implementer", routes=routed, read=sources, stage="Implementer",
-                       note="fix round: " + ", ".join(findings), ids=findings, fix_of=fingerprint, checks=checks,
+                       note=FIX_NOTE + ", ".join(findings), ids=findings, fix_of=fingerprint, checks=checks,
                        premise=premise)
     return _spawn("aw-implementer", why, mode="fix", ids=findings, read=sources, stage="Implementer",
-                  note="fix round: " + ", ".join(findings), resume=True, fix_of=fingerprint, checks=checks,
+                  note=FIX_NOTE + ", ".join(findings), resume=True, fix_of=fingerprint, checks=checks,
                   premise=premise)
 
 
@@ -1674,6 +1693,7 @@ def _set_panel(target: Path, **fields: Any) -> dict[str, Any]:
     with run_lock(target):
         state = load_state(target)
         panel = {**(state.get("panel") or {}), **fields}
+        copilot.stamp(panel, panel.get("second"))
         state["panel"] = panel
         save_state(target, state)
     return panel
@@ -1737,6 +1757,14 @@ def _panel_step(target: Path, agent_dir: Path, state: dict[str, Any], review: di
         return _answer("wait", "the second Reviewer is still reviewing", agent="aw-reviewer", role="second",
                        if_returned=f"resume the second Reviewer (role second) to write RUN/{panel_rules.SECOND_FILE}, "
                                    "then CLI next --target TARGET")
+    if panel.get("second") == "stopped":  # its session died (`copilot.release`)
+        if record:
+            _set_panel(target, second="started")
+        return _spawn("aw-reviewer", "the second Reviewer's session stopped: review again", mode="full",
+                      tree=review.get("reviewed_tree"),
+                      **{key: value for key, value in panel_rules.second_spawn(
+                          str(panel.get("escalated") or panel.get("reason")), bool(panel.get("escalated"))).items()
+                         if key not in {"agent", "why"}})
     if panel.get("size") == 1 and not panel.get("checked"):
         reason = panel_rules.escalation(review, str(panel.get("mode") or "auto"))
         if not record:

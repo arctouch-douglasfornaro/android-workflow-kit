@@ -37,6 +37,8 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
+from android_workflow import copilot
+
 PACKAGE = "aw.render"
 CLASS = "ZzAwRenderTest"
 WORK_DIR = "render"                      # RUN/render/: generated source, init script, Gradle log
@@ -1128,6 +1130,7 @@ def step(target: Path, decision: dict[str, Any], record: bool, review_mode: bool
             current.setdefault("render", {}).update({"agent": "started", "mode": decision["mode"],
                                                      "started_for": source_fingerprint(target)})
             current["render"].pop("verdict", None)
+            copilot.stamp(current["render"], "started")
             save_state(target, current)
     spawn = render_agent(target, decision, review_mode)
     return {"next": "spawn", "why": decision["reason"], **spawn, "budget_seconds": 420,

@@ -15,6 +15,7 @@ tune the CLI. The code wins where the two differ.
 - [A driver bug ends the run as `crashed`, and the session takes it over](#a-driver-bug-ends-the-run-as-crashed-and-the-session-takes-it-over)
 - [The driver's contract with the CLI is tested from the CLI's side](#the-drivers-contract-with-the-cli-is-tested-from-the-clis-side)
 - [Codex launches use the role's profile](#codex-launches-use-the-roles-profile)
+- [GitHub Copilot: the chat drives, and nothing depends on it staying open](#github-copilot-the-chat-drives-and-nothing-depends-on-it-staying-open)
 - [Host commands for an agent in the Codex sandbox](#host-commands-for-an-agent-in-the-codex-sandbox)
 - [A driven run shows itself in the terminal, not through the session](#a-driven-run-shows-itself-in-the-terminal-not-through-the-session)
 - [The run's progress: a pane in Claude Code, a config for the chat](#the-runs-progress-a-pane-in-claude-code-a-config-for-the-chat)
@@ -1509,3 +1510,34 @@ a permission rule; files generated at install time are copies, so an edit to the
 - An incomplete copy is refused: without the hidden folders, `link.sh` skipped them and still said `done`.
 - The Python code never goes through `~/.ai` to find the kit: each copy runs its own code (`KIT_ROOT`).
   Only the developer's shared review rules are read from `~/.ai/review-rules/`, in the copy in use.
+
+## GitHub Copilot: the chat drives, and nothing depends on it staying open
+
+Experimental. All of it was exercised with a scripted model, in VS Code and in Copilot CLI: that shows the
+mechanics, not that a real model follows the instructions. Android Studio was never tried.
+
+- **No driver.** The driver starts `claude -p` or `codex exec`, which a Copilot user may not have, so
+  `orchestrator.mode: auto` (the default) is `llm` in a Copilot chat. A mode that is set, `--host` and
+  `ANDROID_WORKFLOW_DRIVER_HOST` win.
+- **Detection order.** VS Code runs Claude, Codex and Copilot sessions, and `AI_AGENT` can name Copilot in all
+  of them. What Claude and Codex set in their own shells is read first, then Copilot's variables, then any
+  other `CODEX_*`, which can be the developer's own API key.
+- **Agents are copies, skills are links.** Copilot's Android Studio plugin has an open bug with linked agent
+  files. A copy only points at `~/.ai`, so it goes out of date only when its model or description changes. VS Code also reads
+  `~/.claude/agents` and offers those nine agents a second time under generated names: they point at the same files.
+- **Two models per agent.** An editor takes the first one the plan has. Opus 5.6 is left out: GitHub's page
+  of supported models says that Anthropic keeps prompts and outputs with it, unless the company has an
+  agreement for zero data retention.
+- **Waits of 90 seconds.** A Copilot command has a time limit that differs by editor, and its end wakes nobody.
+  The gate runs in a process of its own (`gate --detach`) and `next --wait --timeout 90` is repeated.
+- **One agent at a time**, no team split, the second Reviewer after the first, and a new agent for a fix round:
+  resuming an agent and running several at once are not the same in every Copilot editor.
+- **A session that died.** When a stage starts, the run keeps the chat's `COPILOT_AGENT_SESSION_ID` and the
+  Copilot process above the command. `start` hands the stage out again only when it is this same chat (its
+  agents run in the foreground, so a new command means none is running) or that process is gone. Anything else
+  (another chat of an open editor, a stage started on another host, an editor that was not recognized) may
+  still be alive: `next` asks, and only `start --take-over` releases it. Other hosts never release a stage
+  this way.
+- **An interrupted fix round is not a fix round.** Without a mark (`round_restarted_at`), the round of the dead
+  session would count as one that ended with no change, and the run would end in a draft.
+- **The watch ends the turn.** An endless loop of 90-second waits would spend the developer's credits.

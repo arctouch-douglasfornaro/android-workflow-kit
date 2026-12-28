@@ -1,7 +1,7 @@
 # Android Workflow Kit
 
 A tool-agnostic kit for running Android tickets end to end with coding agents
-(Claude Code, Codex, Cursor, Gemini CLI and any
+(Claude Code, Codex, Cursor, Gemini CLI, GitHub Copilot as an experiment, and any
 [Agent Skills](https://agentskills.io) host). The agent writes the code; a
 standard-library Python CLI detects the project, localizes the change, runs the
 quality gate and device checks, and refuses to finish without a real source diff.
@@ -64,7 +64,7 @@ Every host reads the kit as `~/.ai`: the folder you cloned, or a link to it when
 
 | Path | What it is |
 | --- | --- |
-| `.claude/`, `.codex/`, `.cursor/`, `.gemini/`, `.agents/` | Ready-made folders for each tool. They hold only pointers: links to the skills and small agent files that say "read `~/.ai/skills/android-workflow/agents/aw-…md`". |
+| `.claude/`, `.codex/`, `.cursor/`, `.gemini/`, `.agents/`, `.copilot/` | Ready-made folders for each tool. They hold only pointers: links to the skills and small agent files that say "read `~/.ai/skills/android-workflow/agents/aw-…md`". |
 | `link.sh` | One-time setup: links those folders into your home so every tool finds them, and makes `~/.ai` a link to the kit when it lives in another folder. |
 | `skills/android-workflow/` | The workflow (single source of truth): `SKILL.md` (starting a run, the driver, stops and delivery rules), `execute.md` (the loop step by step, for a run without the driver) and `orchestrator.md` (the rules and agents all three workflows share). |
 | `skills/android-workflow/performance.md` | The performance rules the Planner and Implementer read only when the ticket's performance level is 1 or more (the CLI decides it, see step 8). |
@@ -110,10 +110,12 @@ allows the workflow's commands in `~/.claude/settings.json`, where it also insta
 (`bin/aw_bash_guard.py`, a PreToolUse hook) that refuses the `aw-*` agents a background wait loop or
 `pgrep -f`/`pkill -f`: those never end, and the host holds an agent's report while one of its
 background jobs runs.
+For GitHub Copilot it copies the agents to `~/.copilot/agents`; the skills reach it through `~/.agents/skills`.
 Anything already there with the same name is moved to `~/.ai-backup/`, never deleted.
 
 Everything points at one source of truth, so edits to the workflow apply at once in every tool. Run
-`link.sh` again only when the kit adds or removes an agent or skill, or when you move its folder.
+`link.sh` again only when the kit adds or removes an agent or skill, or when you move its folder. If you use
+GitHub Copilot, also run it when the kit changes the model of an agent: its agent files are copies.
 
 **Moving the kit:** move the folder, then run `link.sh` from the new place. Until you do, no tool finds the
 workflow; everything else keeps working.
@@ -135,6 +137,8 @@ for tool in .claude .codex .cursor .gemini .agents; do
     case "$(readlink "$link")" in "$HOME/.ai/"*) rm "$link" ;; esac
   done
 done
+grep -lF 'Read `~/.ai/skills/android-workflow/agents/' "$HOME"/.copilot/agents/aw-*.md 2>/dev/null |
+  while read -r copy; do rm "$copy"; done
 if [ -L "$HOME/.ai" ]; then rm "$HOME/.ai"; fi
 ```
 
@@ -145,6 +149,34 @@ if [ -L "$HOME/.ai" ]; then rm "$HOME/.ai"; fi
 Each agent has a tier. On Claude Code: strong is opus, standard is sonnet, fast is haiku. Codex uses the
 model and reasoning effort in `.codex/agents/aw-*.toml`. Cursor and Gemini use the session's model. More in the
 CLI reference → [Hosts and models](tools/android-workflow/README.md#hosts-and-models).
+
+#### GitHub Copilot (experimental)
+
+**What was tested:** only the mechanics, with a scripted model in VS Code and in Copilot CLI. It was never run
+with a real model, nor in Android Studio. Expect to help it along, and look at what it did before you merge.
+
+- **Start** in the agent mode of a Copilot chat: `/android-workflow <ID> <title>`. No configuration is needed:
+  the chat itself runs the ticket, one agent at a time. An `orchestrator.mode` you set still wins.
+- **The chat or the editor closed halfway?** Open the project again and send "continue" with the ticket's ID.
+  A stage that was in the middle of its work is done again. If another chat may still be working on the ticket,
+  it asks you first: never let two chats work on one ticket.
+- **After the PR opens** the chat reads the PR once and stops. Send `/android-workflow <ID> --watch` to have it
+  read new comments and checks.
+- **Models:** each agent names two Claude models in `~/.copilot/agents/aw-*.md`, and VS Code uses the first one
+  your plan has. With neither, the agent runs on the chat's model.
+- **Approvals in VS Code:** to stop it asking about every command of the kit, add this to your user settings. It
+  covers only the kit's commands; Gradle, git and file edits keep asking as you configured.
+
+```json
+"chat.tools.terminal.autoApprove": {
+  "/^python3 ~\\/\\.ai\\/bin\\/(android-workflow|feature_workspace\\.py)\\b/": true
+}
+```
+
+- **Android Studio:** if the chat answers that a driver was started, the kit did not recognize Copilot there. Set
+  `"orchestrator": {"mode": "llm"}` in the project's `.ai/android-workflow.json` and
+  `ANDROID_WORKFLOW_HOST=copilot` in the environment that opens Android Studio.
+- **Not adapted yet:** `/android-review`, `/android-bug-triage`, the autopilot and the cost of a run.
 
 ## Use
 
