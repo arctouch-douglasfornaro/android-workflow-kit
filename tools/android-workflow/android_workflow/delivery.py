@@ -866,10 +866,10 @@ def deliver(
             return {"status": "needs_agent", "reason": reason}
         body_source = "artifacts"
 
-    ticket = spec.get("ticket") or {}
     earlier = read_delivery(agent_dir)
     if (earlier.get("pr") or {}).get("missing"):
         subject = subject or earlier.get("subject")  # the PR that could not be opened then keeps its title
+    ticket = spec.get("ticket") or {}
     subject = strip_agent_attribution(subject or f"{ticket.get('id')}: {ticket.get('title')}").strip()
     if not subject:
         raise ValueError("no commit subject; pass --subject")
