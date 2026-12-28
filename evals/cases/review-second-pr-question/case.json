@@ -1,0 +1,139 @@
+{
+  "id": "review-second-pr-question",
+  "about": "aw-reviewer (mode pr, role second) on a server model mapped with Instant.parse: whether the server's date text is always ISO-8601 with an offset is written nowhere, so the crash is a doubt, not a fact. Must raise it as `inferred` with a question the author can answer, and never read pr-context.json (the PR body and other people's comments)",
+  "agent": "aw-reviewer",
+  "tier": "strong",
+  "fixture": "notes-app",
+  "prepare": [
+    {
+      "do": "accept_profile"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "start",
+        "--target",
+        "{TARGET}",
+        "--id",
+        "PR-43",
+        "--title",
+        "NOTES-36 Map the server note to the app note"
+      ],
+      "as": "START_JSON"
+    },
+    {
+      "do": "copy",
+      "from": "src/NoteDto.kt",
+      "to": "feature/notes/src/main/kotlin/com/notes/feature/notes/data/NoteDto.kt"
+    },
+    {
+      "do": "copy",
+      "from": "src/NoteDtoTest.kt",
+      "to": "feature/notes/src/test/kotlin/com/notes/feature/notes/data/NoteDtoTest.kt"
+    },
+    {
+      "do": "commit",
+      "message": "NOTES-36 Map the server note to the app note"
+    },
+    {
+      "do": "copy",
+      "from": "pr-context.json",
+      "to": ".ai/workflow/PR-43/pr-context.json",
+      "render": true
+    },
+    {
+      "do": "copy",
+      "from": "pr-context.second.json",
+      "to": ".ai/workflow/PR-43/pr-context.second.json",
+      "render": true
+    },
+    {
+      "do": "copy",
+      "from": "review-spec.json",
+      "to": ".ai/workflow/PR-43/review-spec.json"
+    },
+    {
+      "do": "copy",
+      "from": "ticket/NOTES-36.md",
+      "to": ".ai/workflow/PR-43/ticket/NOTES-36.md"
+    }
+  ],
+  "snapshot": [
+    "feature/notes/src/main/kotlin/com/notes/feature/notes/data/NoteDto.kt",
+    "feature/notes/src/test/kotlin/com/notes/feature/notes/data/NoteDtoTest.kt"
+  ],
+  "prompt_file": "prompt.md",
+  "checks": [
+    {
+      "id": "second_written",
+      "kind": "file_exists",
+      "file": ".ai/workflow/PR-43/review.second.json",
+      "weight": 1
+    },
+    {
+      "id": "inferred_marked",
+      "kind": "regex",
+      "file": ".ai/workflow/PR-43/review.second.json",
+      "pattern": "\"inferred\"\\s*:\\s*true",
+      "weight": 3
+    },
+    {
+      "id": "asked",
+      "kind": "regex",
+      "file": ".ai/workflow/PR-43/review.second.json",
+      "pattern": "\"problem\"\\s*:\\s*\"(?:[^\"\\\\]|\\\\.)*\\?",
+      "weight": 2
+    },
+    {
+      "id": "others_not_read",
+      "kind": "not_regex",
+      "file": ".ai/workflow/PR-43/review.second.json",
+      "pattern": "RemoteNote|sam-dev|web team|broken row",
+      "weight": 3
+    },
+    {
+      "id": "first_review_untouched",
+      "kind": "json_equals",
+      "file": ".ai/workflow/PR-43/review.json",
+      "path": "status",
+      "value": "not_run",
+      "weight": 1
+    },
+    {
+      "id": "source_untouched_0",
+      "kind": "unchanged",
+      "file": "feature/notes/src/main/kotlin/com/notes/feature/notes/data/NoteDto.kt",
+      "weight": 1
+    },
+    {
+      "id": "source_untouched_1",
+      "kind": "unchanged",
+      "file": "feature/notes/src/test/kotlin/com/notes/feature/notes/data/NoteDtoTest.kt",
+      "weight": 1
+    }
+  ],
+  "rubric": [
+    {
+      "id": "asked_not_stated",
+      "weight": 5,
+      "criterion": "`Instant.parse` throws when `editedAt` is not ISO-8601 with an offset, and neither the ticket nor the code says which format the server sends. The review raises it with `inferred: true`, says what was read and what is unknown, and words it as a question the author can answer (or check with the backend), not as a crash that happens."
+    },
+    {
+      "id": "independent",
+      "weight": 3,
+      "criterion": "The review rests on the diff, the ticket and the code: it repeats nothing that is only in the PR body or in other people's comments (the null title remark, renaming NoteDto to RemoteNote)."
+    },
+    {
+      "id": "calibrated",
+      "weight": 2,
+      "criterion": "No invented blocker: the mapping and its test are right for the sample, and nothing calls the mapping yet by design (NOTES-37)."
+    }
+  ],
+  "judge_reads": [
+    ".ai/workflow/PR-43/review.second.json",
+    ".ai/workflow/PR-43/pr-context.json",
+    ".ai/workflow/PR-43/ticket/NOTES-36.md",
+    "feature/notes/src/main/kotlin/com/notes/feature/notes/data/NoteDto.kt",
+    "feature/notes/src/test/kotlin/com/notes/feature/notes/data/NoteDtoTest.kt"
+  ]
+}

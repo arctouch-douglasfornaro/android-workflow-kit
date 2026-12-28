@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "status": "ready",
+  "intent": "Map a note of GET /notes to the app note, ahead of the sync that will call it.",
+  "change_kind": "feature",
+  "device": "no",
+  "device_reason": "a mapping covered by JVM tests",
+  "acceptance": [
+    {
+      "id": "AC1",
+      "text": "Every field of the server note reaches the app note, editedAt as editedAtMillis",
+      "source": "ticket",
+      "evidence": "unit"
+    }
+  ],
+  "template_items": [],
+  "questions": [],
+  "out_of_scope": [
+    "The sync that calls the mapping (NOTES-37)"
+  ]
+}

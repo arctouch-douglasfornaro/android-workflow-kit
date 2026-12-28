@@ -170,7 +170,8 @@ device APK build never build in the same checkout at once.
   lifecycle, threads; 1 each, at most 2), copied files of a refactor 1, a public declaration changed or
   removed 1. At `review.panel_threshold` (4) or more → two Reviewers in parallel, the first on acceptance,
   runtime, concurrency and errors, the second on lifecycle, Compose, architecture and tests; neither sees
-  the other's work. A lone first review calls a second Reviewer when it sets `second_opinion: true`, marks
+  the other's work. In android-review the second one reads `pr-context.second.json`, a copy with no PR body and
+  no comments from anyone: with the author's story in hand both Reviewers tend to miss the same thing. A lone first review calls a second Reviewer when it sets `second_opinion: true`, marks
   a blocking finding `inferred: true`, or lists `unverified_risk`. The second writes `review.second.json`;
   the CLI merges it into `review.json` (the first is kept as `review.first.json`): a finding both raised
   (same file, lines ≤3 apart, same problem) becomes one with `raised_by: 2` and the higher severity, one
@@ -210,6 +211,11 @@ device APK build never build in the same checkout at once.
   is `template`). In `review.json` the Reviewer marks `on_base: true` on an unmet AC the base build
   fails the same way (a device line `ACn …: FAIL, also fails on base` does the same), and an AC that
   waits for a product or design answer gets `status: open` (or `question: "…"`): shown as ❓ with it.
+- **Inferred findings are asked, not stated**: a finding the Reviewer marks `inferred: true` (reasoned, no line
+  proves it) is posted as "Question: …" with its fix as "If so: …". An inferred blocker that the second
+  Reviewer did not raise too becomes a `COMMENT` ("possible blocker to confirm with the author") instead of a
+  REQUEST_CHANGES, and is a gap, so `post_mode: default` still waits for the OK. One both raised, or a possible
+  security hole, stays blocking. Our own tickets (android-workflow) are unchanged: there it is fixed, not asked.
 - **Verdict** — approve with comments unless the PR itself introduces a blocker: a blocking finding,
   a device FAIL, or an unmet AC the PR claims →
   `REQUEST_CHANGES`. Never from a PR-template item (listed only), a failure the base has too, or a

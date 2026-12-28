@@ -1180,6 +1180,63 @@ class OthersMeanwhileTests(unittest.TestCase):
             self.assertIn("changes requested by carol still open", payload["body"])
 
 
+class InferredFindingTests(unittest.TestCase):
+    """A finding the Reviewer reasoned to but did not prove is asked, never stated."""
+
+    drafted = lambda self, *args, **kwargs: AutoPostTests.drafted(self, *args, **kwargs)  # noqa: E731
+
+    @staticmethod
+    def finding(**fields: object) -> dict:
+        return {"id": "B1", "file": f"{REPO}:4", "problem": "Can the server send no profile here? load() crashes on it.",
+                "fix": "return null", "inferred": True, **fields}
+
+    def test_an_unproved_blocker_asks_the_author_and_waits_for_the_ok(self) -> None:
+        review_json = {"status": "changes_requested", "blocking": [self.finding()],
+                       "acceptance": [{"id": "AC1", "status": "met"}]}
+        with Project(FlowTests.CHANGE) as project:
+            found = self.drafted(project, review_json, config={"panel": "single"})
+        draft = found["draft"]
+        self.assertEqual((draft["event"], found["next"]["next"]), ("COMMENT", "ask_user"))
+        self.assertIn("possible blocker not proved on the code", draft["gaps"])
+        self.assertIn("1 possible blocker(s) to confirm with the author", draft["body"])
+        self.assertEqual(draft["comments"][0]["body"],
+                         "Question: Can the server send no profile here? load() crashes on it.\n\nIf so: return null")
+
+    def test_both_reviewers_or_a_security_risk_keep_it_blocking(self) -> None:
+        with Project(FlowTests.CHANGE) as project:
+            agent_dir = Path(project.start()["run"])
+            def severity(key: str = "blocking", **fields: object) -> tuple:
+                (agent_dir / "review.json").write_text(json.dumps({key: [self.finding(**fields)]}))
+                (found,) = review._findings(agent_dir)
+                return found["severity"], found["question"], found["unproved"]
+            self.assertEqual(severity(raised_by=2), ("blocking", False, False))
+            self.assertEqual(severity(security=True), ("blocking", False, False))
+            self.assertEqual(severity(inferred=False), ("blocking", False, False))
+            self.assertEqual(severity(), ("concern", True, True))
+            self.assertEqual(severity("concerns"), ("concern", True, False))  # asked, and still approves
+            self.assertEqual(severity("suggestions"), ("nit", False, False))
+
+
+class BlindSecondReviewerTests(unittest.TestCase):
+    def test_the_second_reviewer_never_gets_the_authors_text_or_anyones_comments(self) -> None:
+        with Project(FlowTests.CHANGE) as project:
+            pr = fake_pr(project.head, comments={"nodes": [OthersMeanwhileTests.note("c1", "carol")]})
+            result = project.start(pr)
+            worktree, agent_dir = Path(result["worktree_path"]), Path(result["run"])
+            context = read_json(agent_dir / review.CONTEXT_FILE)
+            self.assertTrue(context["body"] and context["discussion"])
+            dry = review._second_entry(worktree, agent_dir, context, [], "risk", False, write=False)
+            self.assertFalse((agent_dir / review.SECOND_CONTEXT_FILE).exists())
+            entry = review._second_entry(worktree, agent_dir, context, [], "risk", False)
+            blind = read_json(agent_dir / review.SECOND_CONTEXT_FILE)
+        self.assertEqual(dry["read"], entry["read"])
+        self.assertIn(f"RUN/{review.SECOND_CONTEXT_FILE}", entry["read"])
+        self.assertNotIn(f"RUN/{review.CONTEXT_FILE}", entry["read"])
+        self.assertIn(f"RUN/{review.CONTEXT_FILE}", entry["never_read"])
+        self.assertFalse(review.NOT_FOR_SECOND & set(blind))
+        self.assertEqual((blind["head"], blind["base"], blind["files"]), (context["head"], context["base"], context["files"]))
+
+
 class AutoPostTests(unittest.TestCase):
     """APPROVE or COMMENT with every check done posts without asking; anything else waits for the OK."""
 

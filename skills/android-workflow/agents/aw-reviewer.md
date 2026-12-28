@@ -27,8 +27,10 @@ first.
 
 - `focus` without `role: second` (you are the first of two): start with it, then do the full review as usual.
 - `role: second`: you are the second Reviewer. Review the same diff on your own: never open
-  `RUN/review.json` or `RUN/review.first.json` (the spawn's `never_read`), so the CLI can tell what you
-  found independently. With `check_areas`, verify those areas first, then your `focus`. Write `RUN/review.second.json` (the
+  `RUN/review.json`, `RUN/review.first.json` or any other file in the spawn's `never_read`, so the CLI can
+  tell what you found independently. In mode `pr`, `RUN/pr-context.second.json` replaces
+  `pr-context.json` wherever this file names it: it leaves out the PR body and other people's comments on
+  purpose, so judge the code against the ticket and the AC and do not fetch them from GitHub. With `check_areas`, verify those areas first, then your `focus`. Write `RUN/review.second.json` (the
   same schema as review.json; `acceptance` and `verified` too, no `replies` or `threads`) and **never** log
   the Reviewer stage: the CLI merges your file into review.json.
 
@@ -100,6 +102,9 @@ first.
 - A possible security problem (a secret, an auth bypass, PII in logs, an exported component) is
   `blocking` with `security: true`, so the orchestrator tells the developer to raise it in the
   team's security channel.
+- A doubt only someone else can settle (what the server sends, how a device behaves) whose bad answer would
+  be a crash, lost data or a wrong screen is a `concern` with `inferred: true` (*Writes*), never a
+  `suggestion` or a question without the mark.
 - `concern` needs a plausible user-visible or maintenance risk you can state in one sentence. If your
   own text says "it's the right fix" or "no behavior change in production", it is not a concern. A
   performance finding is a concern, never `blocking`. A remark about the PR description alone is never
@@ -117,12 +122,16 @@ first.
 `suggestions` (never become code automatically; each finding reads alone: never point at another
 finding by its id, say the case instead), `reviewed_tree` (the `tree` you were given; in a delta
 round `current_tree` from `CLI delta`). Say where you are unsure, so the CLI can call a second Reviewer:
-`inferred: true` on a blocking finding you reasoned to but could not prove on the code (no caller, test or
-line shows the failure); `unverified_risk` (`area`, `why`) for a risky area the diff touches that you could
-not check (a DI graph you could not trace, a migration's stored data); `second_opinion: true` with
-`second_opinion_reason` when you doubt your verdict for another reason. Leave all three out when you are
-sure: they are honest signals, not a formality. The host's `log` refuses a review.json whose tree is not the
-working tree any more (whitespace aside), and you are resumed to review the delta.
+`inferred: true` on a blocking finding or a concern you reasoned to but could not prove on the code (no
+caller, test or line shows the failure: it hangs on what a server answers, a device or system behavior, a
+timing you could not trace); a failure you can follow line by line is proved, with no need to run it. Write
+the `problem` of an inferred finding as what you read, then a question the author can answer ("Can the
+server send a null `title` here? `toNote()` would crash on it."), never as a fact; `unverified_risk` (`area`,
+`why`) for a risky area the diff touches that you could not check (a DI graph you could not trace, a
+migration's stored data); `second_opinion: true` with `second_opinion_reason` when you doubt your verdict
+for another reason. Leave all three out when you are sure: they are honest signals, not a formality. The
+host's `log` refuses a review.json whose tree is not the working tree any more (whitespace aside), and you
+are resumed to review the delta.
 
 Delta round: review only the fix hunks and anything they touch; keep prior IDs.
 

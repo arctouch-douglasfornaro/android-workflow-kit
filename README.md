@@ -302,6 +302,9 @@ REQUEST_CHANGES, or anything left unchecked, waits for **your OK**
 worded as advice, its blockers marked "Before merging:", and still waits for your OK)
 (`"review": {"post_mode": "manual"}` always asks; `"full"` posts every review and every proposed
 reply by itself, a possible security finding included, holding only a draft you edited after it asked you).
+Right before the post it reads the PR again: a comment a person wrote meanwhile sends the reviewer back to read
+it, and someone else's open change request turns an approval into a COMMENT. A problem the reviewer could not
+prove on the code is posted as a question to the author, and by itself never requests changes.
 With `attribution` on for the project, the review body ends with the host's `Generated with` line.
 
 To try the review driver, run `python3 ~/.ai/bin/android-workflow review run --target . --pr 123 --agent codex`

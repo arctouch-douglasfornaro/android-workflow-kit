@@ -655,6 +655,12 @@ def reviewer_tier(target: Path, base: str, head: str, files: list[str], small_li
     return {"tier": tier, "reason": reason, "lines": lines, "risk": risk[:8]}
 
 
+SECOND_CONTEXT_FILE = "pr-context.second.json"
+# What tells the second Reviewer what to think: the author's story and what others already said.
+NOT_FOR_SECOND = {"body", "template_items", "our_threads", "other_threads", "discussion", "new_comments",
+                  "changes_requested_by", "seen_comments", "media"}
+
+
 def _panel_focus() -> str:
     from android_workflow.panel import FOCUS
 
@@ -665,12 +671,16 @@ def _second_entry(target: Path, agent_dir: Path, context: dict[str, Any], ticket
                   escalated: bool, unverified: list[str] | None = None, remote: bool = True,
                   write: bool = True) -> dict[str, Any]:
     """The second Reviewer's `run` entry: the diff, the claims and the ticket, never the first review. On
-    another provider (`review.second_engine`) it is a background `command` instead of an agent."""
+    another provider (`review.second_engine`) it is a background `command` instead of an agent. It reads a
+    copy of the context without the author's text and everyone's comments, so it judges the code alone."""
     from android_workflow import panel
 
+    if write:
+        _write(agent_dir / SECOND_CONTEXT_FILE, {key: value for key, value in context.items() if key not in NOT_FOR_SECOND})
     entry = {**panel.second_spawn(reason, escalated, unverified), "mode": "pr", "stage": None,
-             "read": [f"RUN/{CONTEXT_FILE}", f"RUN/{SPEC_FILE}", *ticket_read,
+             "read": [f"RUN/{SECOND_CONTEXT_FILE}", f"RUN/{SPEC_FILE}", *ticket_read,
                       *[item["diff"] for item in context.get("copies") or []]]}
+    entry["never_read"] = [*entry["never_read"], f"RUN/{CONTEXT_FILE}"]
     return panel.remote(target, agent_dir, entry, write=write) if remote else entry
 
 
@@ -1829,7 +1839,13 @@ def _findings(agent_dir: Path) -> list[dict[str, Any]]:
             if isinstance(item, str):
                 item = {"problem": item}
             path, line = _location(item)
-            found.append({"id": str(item.get("id") or f"{severity[0].upper()}{index}"), "severity": severity,
+            # Reasoned, not proved on the code: posted as a question, unless both Reviewers of a panel raised it
+            # or it may be a security hole. A blocker nobody proved asks the author, it does not block.
+            question = (item.get("inferred") is True and severity != "nit" and item.get("raised_by") != 2
+                        and not item.get("security"))
+            unproved = question and severity == "blocking"
+            found.append({"id": str(item.get("id") or f"{severity[0].upper()}{index}"),
+                          "severity": "concern" if unproved else severity, "question": question, "unproved": unproved,
                           "path": path, "line": line, "problem": str(item.get("problem") or item.get("text") or ""),
                           "fix": str(item.get("fix") or ""), "source": "review", "security": bool(item.get("security")),
                           "suggestion": item.get("suggestion") if isinstance(item.get("suggestion"), dict) else None,
@@ -1949,6 +1965,14 @@ def _suggestion_block(replacement: str) -> str:
     return f"{fence}suggestion\n{replacement}{chr(10) if replacement else ''}{fence}"
 
 
+def _asked(item: dict[str, Any], text: str) -> str:
+    return f"Question: {text}" if item.get("question") and not text.lower().startswith("question:") else text
+
+
+def _fix_label(item: dict[str, Any]) -> str:
+    return "If so" if item.get("question") else "Suggestion"
+
+
 def _comment_body(item: dict[str, Any], request_changes: bool = True) -> str:
     text = item["problem"].strip()
     fix = item["fix"].strip()
@@ -1957,11 +1981,11 @@ def _comment_body(item: dict[str, Any], request_changes: bool = True) -> str:
     elif item["severity"] == "nit":
         body = text if text.lower().startswith("nit:") else f"nit: {text}"
     else:
-        body = text
+        body = _asked(item, text)
     if item.get("thread_url"):
         body += f"\n\n_Also raised in [this thread]({item['thread_url']}); adding the detail above._"
     if fix:
-        body += f"\n\nSuggestion: {fix}"
+        body += f"\n\n{_fix_label(item)}: {fix}"
     if item.get("applied_suggestion"):
         body += "\n\n" + _suggestion_block(item["applied_suggestion"]["replacement"])
     return body
@@ -2002,6 +2026,9 @@ def verdict(findings: list[dict[str, Any]], device: str | None, acceptance: list
             reasons.append(f"{len(confirmed)} concern(s) both reviewers raised")
         if waiting:
             reasons.append(f"{len(waiting)} acceptance criterion/criteria waiting for an answer")
+        unproved = [f for f in findings if f.get("unproved")]
+        if unproved:
+            reasons.append(f"{len(unproved)} possible blocker(s) to confirm with the author")
         if context.get("changes_requested_by"):
             reasons.append("changes requested by " + ", ".join(context["changes_requested_by"]) + " still open")
         if reasons:
@@ -2420,7 +2447,8 @@ def draft(target: Path, allow_quiet: bool = True) -> dict[str, Any]:
                       "nit": "nit: "}[item["severity"]]
             text = item["problem"]
             text = text[4:].lstrip() if item["severity"] == "nit" and text.lower().startswith("nit:") else text
-            lines.append(f"- {where}{prefix}{text}" + (f" Suggestion: {item['fix']}" if item["fix"] else ""))
+            lines.append(f"- {where}{prefix}{_asked(item, text)}"
+                         + (f" {_fix_label(item)}: {item['fix']}" if item["fix"] else ""))
     body = "\n".join(lines).strip()
     from android_workflow.cli import attribution
 
@@ -2484,6 +2512,8 @@ def unchecked(device_needed: bool, waived: str | None, carried: Any, device: str
             gaps.append(f"AC {row.get('id')} {row['status']}")
     if any(item.get("security") for item in findings):
         gaps.append("possible security issue: the developer decides")
+    if any(item.get("unproved") for item in findings):
+        gaps.append("possible blocker not proved on the code")
     return gaps
 
 
