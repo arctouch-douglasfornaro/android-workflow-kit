@@ -55,7 +55,8 @@ A second Reviewer (`role: second`) and `aw-media` are never logged.
 | PR Watcher | `aw-pr-watcher` | standard | after the PR opens, unless `--no-watch`: triages new comments and failing checks, answers on the PR |
 
 Tier maps to opus/sonnet/haiku on Claude Code; Codex uses the model and effort declared for each role;
-Cursor and Gemini inherit the session model.
+Cursor and Gemini inherit the session model; GitHub Copilot uses the first model of the list in
+`~/.copilot/agents/aw-*.md` that the developer's plan has.
 
 ## Terms
 
@@ -81,6 +82,7 @@ its prompt is not readable on disk, so the name is how the office tells whose to
 | Codex (needs `[features] multi_agent_v2 = true`) | `spawn_agent` with agent type `aw-<role>` (`~/.codex/agents/aw-<role>.toml`) | `send_message` / `followup_task` to the same agent |
 | Cursor | delegate to subagent `aw-<role>` (`~/.cursor/agents/`) | new subagent with the finding IDs |
 | Gemini CLI / Antigravity (`agy agents` lists them) | subagent `aw-<role>` (`~/.gemini/agents/`) | new subagent with the finding IDs |
+| GitHub Copilot (experimental: VS Code, Android Studio, Copilot CLI) | the subagent tool, agent `aw-<role>` (`~/.copilot/agents/`), always in the foreground, one at a time | new subagent with the finding IDs |
 | Other with subagents | generic subagent: "Read `<skill>/agents/aw-<role>.md` and act as that role. Inputs: …" | same |
 | No subagents | run the role inline: read only that role file, do it, write its artifact, then drop it from working memory | — |
 

@@ -1010,7 +1010,8 @@ uses each role's `model` and `model_reasoning_effort` in `.codex/agents/aw-*.tom
 resuming an agent. Planner and Reviewer use `gpt-6.2-sol` with high reasoning, Implementer
 uses `gpt-6.1-terra` with medium reasoning and Delivery uses `gpt-6-luna` with low reasoning.
 If a named Codex role is unavailable in a session, `CLI codex-agent` starts it with the same profile.
-Cursor and Gemini use the session model. With `review.second_engine: other`
+Cursor and Gemini use the session model. GitHub Copilot (experimental) uses the first available model of the
+list in `.copilot/agents/aw-*.md`. With `review.second_engine: other`
 the panel's second Reviewer runs on the other provider (Codex `gpt-6.2-sol` under Claude Code, Opus
 under Codex), headless through `CLI review second`. Setup runs on the strong tier because
 it runs once per build configuration and every later run trusts what it records.

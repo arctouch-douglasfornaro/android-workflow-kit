@@ -15,6 +15,7 @@ tune the CLI. The code wins where the two differ.
 - [A driver bug ends the run as `crashed`, and the session takes it over](#a-driver-bug-ends-the-run-as-crashed-and-the-session-takes-it-over)
 - [The driver's contract with the CLI is tested from the CLI's side](#the-drivers-contract-with-the-cli-is-tested-from-the-clis-side)
 - [Codex launches use the role's profile](#codex-launches-use-the-roles-profile)
+- [GitHub Copilot: the chat drives, and nothing depends on it staying open](#github-copilot-the-chat-drives-and-nothing-depends-on-it-staying-open)
 - [Host commands for an agent in the Codex sandbox](#host-commands-for-an-agent-in-the-codex-sandbox)
 - [A driven run shows itself in the terminal, not through the session](#a-driven-run-shows-itself-in-the-terminal-not-through-the-session)
 - [The run's progress: a pane in Claude Code, a config for the chat](#the-runs-progress-a-pane-in-claude-code-a-config-for-the-chat)
@@ -1505,3 +1506,15 @@ a permission rule; files generated at install time are copies, so an edit to the
 - An incomplete copy is refused: without the hidden folders, `link.sh` skipped them and still said `done`.
 - The Python code never goes through `~/.ai` to find the kit: each copy runs its own code (`KIT_ROOT`).
   Only the developer's shared review rules are read from `~/.ai/review-rules/`, in the copy in use.
+
+## GitHub Copilot: the chat drives, and nothing depends on it staying open
+
+Experimental. All of it was exercised with a scripted model, in VS Code and in Copilot CLI: that shows the
+mechanics, not that a real model follows the instructions. Android Studio was never tried.
+
+- **Agents are copies, skills are links.** Copilot's Android Studio plugin has an open bug with linked agent
+  files. A copy only points at `~/.ai`, so it goes out of date only when its model or description changes. VS Code also reads
+  `~/.claude/agents` and offers those nine agents a second time under generated names: they point at the same files.
+- **Two models per agent.** An editor takes the first one the plan has. Opus 5.6 is left out: GitHub's page
+  of supported models says that Anthropic keeps prompts and outputs with it, unless the company has an
+  agreement for zero data retention.

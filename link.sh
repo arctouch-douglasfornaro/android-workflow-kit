@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # One-time setup after cloning this kit, to ~/.ai or to any other folder: point every coding tool at it.
 #
-# Each tool reads its own folder in your home (~/.claude, ~/.codex, ~/.cursor, ~/.gemini, ~/.gemini/antigravity for Antigravity, ~/.agents).
+# Each tool reads its own folder in your home (~/.claude, ~/.codex, ~/.cursor, ~/.gemini, ~/.gemini/antigravity for Antigravity, ~/.agents,
+# ~/.copilot for GitHub Copilot, experimental).
 # This creates links from those folders to the matching folder in this kit, so every tool reads the
 # same source of truth, and allows the workflow's own commands in Claude Code. When the kit lives in
 # another folder, ~/.ai becomes a link to it. Edits to the kit apply at once; re-run only after the kit
-# adds or removes an agent or skill, or after you move its folder. Safe to run again.
+# adds, removes or changes the model of an agent, adds or removes a skill, or after you move its folder. Safe to
+# run again.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd -P)"
@@ -14,7 +16,7 @@ KIT="$HOME/.ai"
 
 # Everything that can stop the setup is checked before anything is written.
 for part in .claude/agents .claude/skills/android-workflow/SKILL.md .codex/agents .codex/skills .cursor/agents \
-  .cursor/skills .gemini/agents .gemini/skills .agents/skills bin claude-mods skills tools; do
+  .cursor/skills .gemini/agents .gemini/skills .agents/skills .copilot/agents bin claude-mods skills tools; do
   if [ ! -e "$HERE/$part" ]; then
     echo "error: this copy of the kit is incomplete: $HERE/$part is missing. Nothing was changed." >&2
     echo "Copy the whole folder, with its hidden folders and links, or get it again with: git clone <repo> <folder>" >&2
@@ -70,6 +72,31 @@ for host in .claude .codex .cursor .gemini .gemini/antigravity .agents; do
       echo "linked $dest"
     done
   done
+done
+
+# GitHub Copilot: its agents are copied, not linked (its Android Studio plugin has an open bug with linked
+# files). Each copy only points at ~/.ai, so it changes when an agent does, not when the instructions do. The
+# skills reach Copilot through ~/.agents/skills.
+COPILOT_AGENTS="$HOME/.copilot/agents"
+is_kit_copy() { [ -f "$1" ] && grep -qF "Read \`~/.ai/skills/android-workflow/agents/" "$1"; }
+mkdir -p "$COPILOT_AGENTS"
+for existing in "$COPILOT_AGENTS"/aw-*.md; do
+  if is_kit_copy "$existing" && [ ! -e "$KIT/.copilot/agents/$(basename "$existing")" ]; then
+    rm "$existing"
+    echo "removed retired $existing"
+  fi
+done
+for item in "$KIT/.copilot/agents"/*.md; do
+  dest="$COPILOT_AGENTS/$(basename "$item")"
+  if [ -L "$dest" ]; then
+    rm "$dest"
+  elif [ -e "$dest" ] && ! is_kit_copy "$dest"; then
+    mkdir -p "$BACKUP/.copilot/agents"
+    mv "$dest" "$BACKUP/.copilot/agents/"
+    echo "moved old $dest to $BACKUP/.copilot/agents/"
+  fi
+  cp "$item" "$dest"
+  echo "copied $dest"
 done
 
 # Codex only spawns the named agents with multi_agent_v2 enabled.
@@ -191,4 +218,4 @@ settings.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encod
 print(f"claude: the aw-live mod loads in every session ({settings} env.CLAUDE_CODE_PLUGIN_DIRS)")
 PY
 
-echo "done: Claude Code, Codex, Cursor and Gemini now read the android-workflow kit from $HERE"
+echo "done: Claude Code, Codex, Cursor, Gemini and GitHub Copilot (experimental) now read the android-workflow kit from $HERE"
