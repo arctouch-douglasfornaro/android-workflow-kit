@@ -671,7 +671,9 @@ What a session writes, and when, is in `skills/android-workflow/execute.md` (*Ch
   agent's last request: it fits the office's live figure, but it leaves out the orchestrator and the cache
   reads, and a run's sum comes out far below what the host processed. `retro capture` already runs at the
   end of every workflow, so it also adds up the run's requests (`usage.run_cost`) and keeps them as `cost`
-  in `stage-metrics.json`. `tokens` stays as it was: the office and `log --tokens` use it.
+  in `stage-metrics.json`. Resumes and actionable PR checks take a bounded snapshot too. The dashboard
+  marks open runs partial and shows when the usage was last measured. `tokens` stays as it was: the office
+  and `log --tokens` use it.
 - **Each request once.** Claude Code writes a request once per content block with the same
   `message.id`; the last usage of that id counts, at the time of its first line.
 - **Which session is the orchestrator's.** The main session that names `<this app>/.ai/workflow/<run>`.
@@ -684,9 +686,15 @@ What a session writes, and when, is in `skills/android-workflow/execute.md` (*Ch
   in `usage.DEFAULT_PRICES`; `cost.prices_per_mtok` in the developer's or the project's config overrides a
   model or a kind. A model with no price keeps its tokens and is listed in `unpriced`, never priced as
   another model.
-- **Codex** bills by plan, so its transcript carries no price: its agents' tokens are the thread's last
-  `total_token_usage` minus the forked parent's, and credits and dollars are estimates from the Codex rate
-  cards (*The dashboard reads the retro records and borrows names from the office*).
+- **Codex** uses the transcript's token deltas after forked history and repeated counters are removed.
+  Each new development start already has a UUID. The driver and detached Watcher carry it in prompts, and
+  CLI actions associate interactive Codex threads with that UUID. Shared threads are measured once outside
+  ticket totals. Logs without the UUID still use path attribution. The dollar and credit estimates use the
+  respective Standard rate cards.
+- **Development captures use the run ID.** Several starts of the same ticket may produce different PRs.
+  Retro stores each start separately, and a salted ticket key joins them in the dashboard. A legacy snapshot
+  with the same ticket and start timestamp is superseded when the run is captured again. Names still come
+  from the local office index.
 
 ## android-workflow: Retro guard
 

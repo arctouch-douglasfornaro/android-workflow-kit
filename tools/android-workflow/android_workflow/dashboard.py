@@ -82,6 +82,8 @@ def names(store: Path | None, index_path: Path | None = None) -> dict[str, dict[
                  "project": str(app.get("project_name") or ""), "pr": run.get("pr")}
         for flow in retro.WORKFLOWS:
             found[retro.run_key(app_key, flow, str(run["ticket"]), folder)] = label
+        if ident := run.get("development_run_id"):
+            found[retro.run_key(app_key, "development", ident, folder)] = label
     return found
 
 
@@ -317,7 +319,9 @@ PROVIDER_HEAD = ["Provider", "Workflow", "Runs", "Reviews published", "Partial m
                  "USD coverage", "Credits estimate", "Finished median US$", "Finished p90 US$", "Finished USD sample",
                  "Finished median credits", "Observed US$ / published review"]
 PROVIDER_RUN_HEAD = ["Date", "Project", "Run", "Workflow", "Outcome", "Provider", "Tokens",
-                     "US$ estimate", "Credits estimate", "Coverage"]
+                     "US$ estimate", "Credits estimate", "Coverage", "Measured at"]
+PROVIDER_TICKET_HEAD = ["Project", "Ticket", "Workflow", "Provider", "Measured runs", "Partial",
+                        "US$ estimate", "Credits estimate"]
 PROVIDER_STAGE_HEAD = ["Provider", "Workflow", "Stage", "Models", "Measurements", "Requests", "Uncached input", "Cached input",
                        "Output", "US$ estimate", "Credits estimate"]
 PROVIDER_ATTEMPT_HEAD = ["Run date", "Run", "Workflow", "Stage", "Attempt", "Commit", "Provider", "Models", "Requests",
@@ -368,7 +372,16 @@ def _provider_run_row(row: dict) -> list[Any]:
         reference += f" · #{number}"
     return [row["day"], row.get("project") or "", reference, row["workflow"], row["outcome"],
             provider_dashboard.LABELS.get(row["provider"], row["provider"]), _count(row["tokens"]),
-            _money(row["usd"]), _number(row["credits"]), coverage]
+            _money(row["usd"]), _number(row["credits"]), coverage,
+            datetime.fromtimestamp(row["measured_at"]).isoformat(sep=" ", timespec="minutes")
+            if row.get("measured_at") else ""]
+
+
+def _provider_tickets(providers: dict) -> list[list[Any]]:
+    return [[row.get("project") or "", row.get("ticket") or row["key"], row["workflow"],
+             provider_dashboard.LABELS[row["provider"]],
+             row["runs"], row["partial"], _money(row["usd"]), _number(row["credits"])]
+            for row in providers["tickets"]]
 
 
 def _provider_weekly(providers: dict) -> list[list[Any]]:
@@ -403,6 +416,8 @@ def markdown(data: dict[str, Any]) -> str:
         _table(["Week", "Provider", "Runs", "Tokens", "US$ estimate", "Credits estimate"], _provider_weekly(providers)),
         "### Run usage by provider",
         _table(PROVIDER_RUN_HEAD, [_provider_run_row(row) for row in providers["runs"]]),
+        "### Ticket usage by provider",
+        _table(PROVIDER_TICKET_HEAD, _provider_tickets(providers)),
         "## Runs",
         _table(["Workflow", "Runs", "Success", "Outcomes", "Measured", "Total", "Median", "Mean"],
                [[flow, item["runs"], _share_text(item["success_rate"]),
@@ -590,6 +605,9 @@ def _provider_html(providers: dict, share: bool) -> str:
     else:
         attempt_content = '<p class="note">Attempt usage appears after the driver records a launch.</p>'
     content.insert(-1, f'<details><summary>Attempt usage</summary>{attempt_content}</details>')
+    if providers["tickets"]:
+        tickets = _html_table(PROVIDER_TICKET_HEAD, _provider_tickets(providers), {4, 5, 6, 7})
+        content.insert(-1, f'<details><summary>Ticket usage by provider</summary><div class="scroll">{tickets}</div></details>')
     headers = "".join(f"<th>{_esc(col)}</th>" for col in PROVIDER_RUN_HEAD)
     body = []
     for row in rows:
@@ -727,6 +745,10 @@ def build(store: Path | None = None, since_days: float | None = 30, workflow: st
     app_key = retro.app_hash(Path(app), folder) if app else None
     found = select(store, since_days, workflow, app_key, now)
     labels = {} if share else names(store, index_path)
+    for record in found:
+        ticket = labels.get(record.get("ticket_key"))
+        if ticket and record["key"] not in labels:
+            labels[record["key"]] = {**ticket, "pr": None}
     cutoff = now - since_days * 86400 if since_days else 0
     providers = provider_dashboard.compare(found, labels, provider_dashboard.history(folder), cutoff, app_key, workflow,
                                            share, codex_usd_per_credit)

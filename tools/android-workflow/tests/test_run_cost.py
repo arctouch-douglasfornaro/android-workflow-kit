@@ -187,6 +187,19 @@ class RunCostTests(unittest.TestCase):
         record = retro.records()[0]
         self.assertNotIn("cost", record)
 
+    def test_a_timed_out_checkpoint_keeps_the_previous_claude_stage(self) -> None:
+        self.subagent("aw-planner", self.run, [request(self.now - 100, OPUS)])
+        first = retro.record_cost(self.target, self.run)
+        self.subagent("aw-implementer", self.run, [request(self.now - 60, SONNET)])
+        truncated = self.cost()
+        truncated.update(stages={"T4": truncated["stages"]["T4"]}, incomplete=True)
+        with mock.patch.object(usage, "run_cost", return_value=truncated):
+            refreshed = retro.record_cost(self.target, self.run, budget=5)
+        self.assertEqual(first["stages"]["T3"], refreshed["stages"]["T3"])
+        self.assertEqual(2, sum(stage["requests"] for stage in refreshed["stages"].values()))
+        self.assertEqual(2_222, refreshed["processed_tokens"])
+        self.assertTrue(refreshed["incomplete"])
+
     def test_a_model_without_price_counts_its_tokens_and_leaves_its_usd_out(self) -> None:
         self.subagent("aw-device", self.run, [request(self.now - 100, "claude-unknown-9")])
         self.subagent("aw-planner", self.run, [request(self.now - 100, OPUS)])

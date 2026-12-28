@@ -30,7 +30,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable
 
-from android_workflow.paths import KIT_ROOT, state_home
+from android_workflow.paths import KIT_ROOT, development_run_id, state_home
 from android_workflow.redaction import leftovers, scrub, secret_findings
 
 SCHEMA_VERSION = 1
@@ -39,6 +39,7 @@ SWITCH_ENV = "AW_RETRO"
 NOTES_FILE = "retro-notes.json"
 EVENTS_FILE = "retro-events.jsonl"
 KEEP_DAYS = 180
+CHECKPOINT_COST_SECONDS = 5.0
 MIN_RUNS = 3
 MAX_NOTES = 5
 MAX_NOTE_CHARS = 300
@@ -173,7 +174,7 @@ def _lines(path: Path) -> list[dict[str, Any]]:
 
 def _write(path: Path, data: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary = path.with_suffix(f".{os.getpid()}.{secrets.token_hex(4)}.tmp")
     temporary.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     os.replace(temporary, path)
 
@@ -508,7 +509,10 @@ def _development(agent_dir: Path, outcome: str | None) -> dict[str, Any]:
     gate_failures = sum(1 for item in gate.get("prior_runs") or [] if isinstance(item, dict) and item.get("status") == "failed")
     gate_failures += 1 if gate.get("status") == "failed" else 0
     if not outcome:
-        if (agent_dir / "pr-watch.json").is_file():
+        watch = _read(agent_dir / "pr-watch.json")
+        if watch.get("ended") in {"merged", "closed"}:
+            outcome = watch["ended"]
+        elif (agent_dir / "pr-watch.json").is_file():
             outcome = "pr_open"
         elif pr.get("draft"):
             outcome = "draft"
@@ -628,37 +632,74 @@ def prices(target: Path | None) -> dict[str, dict[str, float]]:
     return table
 
 
-def record_cost(target: Path, agent_dir: Path) -> dict[str, Any] | None:
+def _retain_claude_usage(cost: dict, previous: dict) -> None:
+    """A checkpoint may time out mid-scan. Keep the latest available count for each stage."""
+    if not cost.get("incomplete"):
+        return
+    for field in ("stages", "attempts"):
+        for key, stage in (previous.get(field) or {}).items():
+            if stage.get("host") != "claude":
+                continue
+            current = cost.setdefault(field, {})
+            if (stage.get("requests") or 0) > (current.get(key) or {}).get("requests", 0):
+                current[key] = stage
+    stages = cost["stages"]
+    priced = [stage["cost_usd"] for stage in stages.values() if stage.get("cost_usd") is not None]
+    cost["cost_usd"] = round(sum(priced), 4) if priced else None
+    cost["unpriced"] = [key for key, stage in stages.items() if stage.get("cost_usd") is None]
+    cost["processed_tokens"] = sum(sum(stage["processed_tokens"].values()) for stage in stages.values())
+    cost["processed_tokens"] += sum(((cost.get("codex") or {}).get("tokens") or {}).values())
+
+
+def record_cost(target: Path, agent_dir: Path, budget: float | None = None) -> dict[str, Any] | None:
     """Measure what the run cost from the hosts' transcripts and keep it as `cost` in its stage-metrics.json.
     Never raises; None when nothing was found (the file is then left as it was)."""
     try:
+        from android_workflow.cli import run_lock
         from android_workflow.usage import run_cost
 
         since = run_started(agent_dir)
         if since is None:
             return None
+        ident = development_run_id(agent_dir)
         review_started = _int(_read(agent_dir / "review-state.json").get("usage_started_at"))
         if review_started:
             since = min(since, review_started)
-        cost = run_cost(Path(target), agent_dir, since, prices(target))
+        options = {"budget": budget} if budget is not None else {}
+        cost = run_cost(Path(target), agent_dir, since, prices(target), **options)
         if not cost:
             return None
         if review_started:
             cost["usage_started_at"] = review_started
         path = agent_dir / "stage-metrics.json"
-        metrics = _read(path) if path.exists() else {"schema_version": 1, "stages": {}}
-        earlier = _codex_cost((metrics.get("cost") or {}).get("codex"))
-        current = cost.get("codex")
-        if earlier and (not current or current.get("partial")):
-            earlier_total = sum(earlier["tokens"].values())
-            current_total = sum((current or {}).get("tokens", {}).values())
-            if earlier_total > current_total:
-                cost["codex"] = {**earlier, "partial": True}
-                cost["processed_tokens"] += earlier_total - current_total
-        metrics["cost"] = cost
-        temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-        temporary.write_text(json.dumps(metrics, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-        os.replace(temporary, path)
+        if not agent_dir.is_dir():
+            return None
+        with run_lock(target, agent_dir):
+            if development_run_id(agent_dir) != ident:
+                return None
+            metrics = _read(path) if path.exists() else {"schema_version": 1, "stages": {}}
+            preceding = metrics.get("cost") or {}
+            if (preceding.get("measured_at") or 0) > (cost.get("measured_at") or time.time()):
+                return preceding
+            _retain_claude_usage(cost, preceding)
+            earlier = _codex_cost(preceding.get("codex"))
+            current = cost.get("codex")
+            # Once a session is known to be shared, the old total may already include its tokens.
+            if earlier and (not current or (current.get("partial") and not current.get("coordination"))):
+                earlier_total = sum(earlier["tokens"].values())
+                current_total = sum((current or {}).get("tokens", {}).values())
+                if earlier_total > current_total or (not current and earlier.get("coordination")):
+                    cost["codex"] = {**earlier, "partial": True}
+                    cost["processed_tokens"] += earlier_total - current_total
+            if latest := cost.get("codex"):
+                shared = dict((earlier or {}).get("coordination") or {})
+                for key, values in ((current or {}).get("coordination") or {}).items():
+                    if values["requests"] >= (shared.get(key) or {}).get("requests", 0):
+                        shared[key] = values
+                if shared:
+                    latest["coordination"] = shared
+            metrics["cost"] = cost
+            _write(path, metrics)
         return cost
     except Exception:  # noqa: BLE001 - a host's file format changed: the run goes on without a cost
         return None
@@ -697,6 +738,7 @@ def _cost(agent_dir: Path) -> dict[str, Any] | None:
         **({"codex": codex} if codex else {}),
         **({"attempts": attempts} if (attempts := _cost_attempts(cost.get("attempts"))) else {}),
         **({"usage_started_at": start} if (start := _int(cost.get("usage_started_at"))) else {}),
+        **({"measured_at": at} if (at := _int(cost.get("measured_at"))) else {}),
         **({"incomplete": True} if cost.get("incomplete") else {}),
     }
 
@@ -744,8 +786,13 @@ def _codex_cost(value: Any) -> dict[str, Any] | None:
     stages = value.get("stages")
     clean_stages = {label: counters for name, item in (stages.items() if isinstance(stages, dict) else ())
                     if (label := _word(STAGE_NAMES.get(name, name))) and (counters := _cost_counts(item, KINDS))}
+    shared = value.get("coordination")
+    coordination = {ident: {**counters, "at": at} for ident, item in (shared.items() if isinstance(shared, dict) else ())
+                    if re.fullmatch(r"[0-9a-f]{16}", ident)
+                    and (counters := _cost_counts(item, KINDS)) and (at := _int(item.get("at")))}
     return {**cost, "partial": value.get("partial") is True,
             **({"stages": clean_stages} if clean_stages else {}),
+            **({"coordination": coordination} if coordination else {}),
             **({"attempts": attempts} if (attempts := _cost_attempts(value.get("attempts"))) else {})}
 
 
@@ -888,8 +935,10 @@ def prune(store: Path, keep_days: int = KEEP_DAYS) -> int:
 
 
 def capture(target: Path, agent_dir: Path | None = None, outcome: str | None = None, store: Path | None = None,
-            workflow: str | None = None) -> dict[str, Any]:
+            workflow: str | None = None, cost_budget: float | None = None) -> dict[str, Any]:
     """Write (or refresh) this run's record. Same run, same key: a later capture replaces the earlier one."""
+    from android_workflow.cli import run_lock
+
     target = Path(target)
     if not enabled(target):
         return {"status": "disabled", "why": f"{SWITCH_ENV}=0 or retro.enabled false"}
@@ -900,22 +949,48 @@ def capture(target: Path, agent_dir: Path | None = None, outcome: str | None = N
     workflow = workflow if workflow in WORKFLOWS else detect_workflow(agent_dir)
     outcome = outcome if outcome in OUTCOMES else None
     app = app_hash(target, folder)
-    key = run_key(app, workflow, agent_dir.name, folder)
-    record_cost(target, agent_dir)
-    record = build_record(agent_dir, workflow, outcome, app, key)
-    _write(folder / "runs" / f"{key}.json", record)
+    ticket_key = run_key(app, workflow, agent_dir.name, folder)
+    ident = development_run_id(agent_dir) if workflow == "development" else None
+    key = run_key(app, workflow, ident, folder) if ident else ticket_key
+    if cost_budget is None:
+        record_cost(target, agent_dir)
+    else:
+        record_cost(target, agent_dir, budget=cost_budget)
+    path = folder / "runs" / f"{key}.json"
+    with run_lock(target, agent_dir):
+        if workflow == "development" and development_run_id(agent_dir) != ident:
+            return {"status": "changed", "why": "another run started in this folder during capture"}
+        previous = _read(path)
+        if ident and not previous:
+            legacy = _read(folder / "runs" / f"{ticket_key}.json")
+            if legacy.get("started_at") and legacy["started_at"] == run_started(agent_dir):
+                previous = legacy
+        if ident and outcome is None and previous.get("outcome") in {"merged", "closed"}:
+            outcome = previous["outcome"]
+        record = build_record(agent_dir, workflow, outcome, app, key)
+        if ident:
+            record["ticket_key"] = ticket_key
+        if "cost" not in record and previous.get("cost"):
+            record["cost"] = previous["cost"]
+        _write(path, record)
     pruned = prune(folder)
     return {"status": "captured", "key": key, "workflow": workflow, "outcome": record["outcome"],
             "signals": record["signals"], "store": str(folder), "pruned": pruned}
 
 
 def auto_capture(target: Path, agent_dir: Path | None = None, outcome: str | None = None,
-                 workflow: str | None = None) -> dict[str, Any] | None:
+                 workflow: str | None = None, cost_budget: float | None = None) -> dict[str, Any] | None:
     """`capture` from a command's end: never raises, never prints, never fails the command."""
     try:
-        return capture(target, agent_dir=agent_dir, outcome=outcome, workflow=workflow)
+        return capture(target, agent_dir=agent_dir, outcome=outcome, workflow=workflow, cost_budget=cost_budget)
     except Exception as error:  # noqa: BLE001
         return {"status": "error", "why": type(error).__name__}
+
+
+def checkpoint_cost(target: Path, agent_dir: Path | None = None) -> None:
+    """Refresh development spend at a resume or PR action without holding up normal polling."""
+    if not os.environ.get("ANDROID_WORKFLOW_NO_USAGE"):
+        auto_capture(target, agent_dir=agent_dir, workflow="development", cost_budget=CHECKPOINT_COST_SECONDS)
 
 
 def capture_worktree(path: Path, outcome: str | None) -> list[dict[str, Any]]:
@@ -1004,7 +1079,9 @@ def records(store: Path | None = None, since_days: int | None = None, workflow: 
         if workflow and record.get("workflow") != workflow:
             continue
         out.append(record)
-    return out
+    migrated = {(record["ticket_key"], record["started_at"]) for record in out
+                if record.get("ticket_key") and record.get("started_at")}
+    return [record for record in out if (record.get("key"), record.get("started_at")) not in migrated]
 
 
 def eval_cases(kit: Path = KIT_ROOT) -> dict[str, list[str]]:

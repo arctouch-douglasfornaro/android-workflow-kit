@@ -1571,6 +1571,10 @@ def dispatch(target: Path, args: Any) -> tuple[dict[str, Any], int]:
     if args.action in {"status", "wait"}:
         result = status(target, args.pr) if args.action == "status" else wait(
             target, args.pr, timeout=args.timeout, interval=args.interval, stay=bool(getattr(args, "stay", False)))
+        if args.action == "wait" and result.get("action") in {"respond", "sync"}:
+            from android_workflow.retro import checkpoint_cost
+
+            checkpoint_cost(target)
         spawn = {"spawn_with": AUTHOR_OK} if result.get("action") == "respond" else {}
         return {**result, **spawn, "then": next_step(result, target)}, 0
     if args.action == "reply":

@@ -203,6 +203,28 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(1200, data["providers"]["runs"][0]["tokens"])
         self.assertIsNone(next(r for r in data["providers"]["stages"] if r["stage"] == "reviewer")["usd"])
 
+    def test_ticket_totals_keep_separate_runs_and_exclude_shared_coordination(self) -> None:
+        now = int(self.now)
+        ticket = "1" * 16
+        rows = [record("first", "development", "merged", now - 5),
+                record("second", "development", "pr_open", now - 4)]
+        measure = {"tokens": {"input": 1_000_000}, "models": {"gpt-6.2-sol": {"input": 1_000_000}},
+                   "requests": 2, "credits": 50}
+        for row in rows:
+            row["ticket_key"] = ticket
+            row["cost"] = {"codex": {**measure, "coordination": {"2" * 16: {**measure, "at": now - 100}}},
+                           "measured_at": now - 2}
+        self.put(*rows)
+        data = dashboard.build(self.store, 1, now=self.now)
+        usage = data["providers"]
+        [total] = usage["tickets"]
+        self.assertEqual((2, 1, 4.0), (total["runs"], total["partial"], total["usd"]))
+        [shared] = [row for row in usage["runs"] if row["scope"] == "coordination"]
+        self.assertEqual(2.0, shared["usd"])
+        self.assertEqual(6.0, usage["totals"][0]["usd"])
+        self.assertIn("Ticket usage by provider", dashboard.page(data))
+        self.assertIn("Measured at", dashboard.markdown(data))
+
     def test_history_adds_missing_runs_and_deduplicates_same_run_captures(self) -> None:
         now = int(self.now)
         captured = record("duplicate", "development", "merged", now, 2, started=now - DAY)
