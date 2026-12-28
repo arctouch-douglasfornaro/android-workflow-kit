@@ -305,6 +305,8 @@ reply by itself, a possible security finding included, holding only a draft you 
 Right before the post it reads the PR again: a comment a person wrote meanwhile sends the reviewer back to read
 it, and someone else's open change request turns an approval into a COMMENT. A problem the reviewer could not
 prove on the code is posted as a question to the author, and by itself never requests changes.
+When the device or a render shows the problem, the review shows it too: the screenshot, or the clip for a behavior,
+next to the base's, under the comment it proves (`"review": {"attach_evidence": false}` posts text only).
 With `attribution` on for the project, the review body ends with the host's `Generated with` line.
 
 To try the review driver, run `python3 ~/.ai/bin/android-workflow review run --target . --pr 123 --agent codex`

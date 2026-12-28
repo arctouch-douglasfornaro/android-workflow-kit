@@ -85,7 +85,7 @@ No device: draw the changed composables on the JVM and judge them. Inputs: `ac` 
    (blocking only when it breaks an AC).
 4. Write `RUN/render-review.json`: `status` (`pass` all met | `partial` some unverified | `fail` any
    unmet), `acceptance` (`id`, `text`, `status`, `captures`, `note`), `findings` (`id` RF1…, `severity`,
-   `problem`, `fix`, optional `file`+`line`). Then `CLI render verdict --target TARGET`; fix what it rejects.
+   `problem`, `fix`, `captures` that show it, `ac` when it breaks one, optional `file`+`line`). Then `CLI render verdict --target TARGET`; fix what it rejects.
 
 ## Writes
 

@@ -49,7 +49,7 @@ closed. `--no-watch` stops right after the post (or the developer says stop at a
 
 ## Untrusted input
 
-As in `orchestrator.md`. Here also: media stays in `RUN/media/pr/` (git-ignored), never re-uploaded;
+As in `orchestrator.md`. Here also: the PR's own media stays in `RUN/media/pr/` (git-ignored), never re-uploaded;
 review text describes screens, never the user data on them.
 
 ## Commands
@@ -61,7 +61,7 @@ CLI setup         --target WT --source-repo MAIN                          (inher
 CLI review next   --target WT --drive [--no-device] [--returned <Role> --note "…" [--tokens N]] (the one thing to do now)
 CLI review ci     --target WT                                             (one read of the PR's checks, for the body)
 CLI review draft  --target WT                                             (RUN/review-draft.md + draft id)
-CLI review edit   --target WT [--drop C2]… [--set C3 "text"]… [--keep-open T1]… [--event COMMENT] [--body "…"] [--by agent]
+CLI review edit   --target WT [--drop C2|R1|E1]… [--set C3 "text"]… [--keep-open T1]… [--event COMMENT] [--body "…"] [--by agent]
 CLI review shown  --target WT --draft-id ID                               (the developer saw this draft)
 CLI review post   --target WT --draft-id ID                               (after the developer's OK, or when `next` returns `post`)
 CLI review answer --target WT --question "q" --answer "a"
@@ -121,6 +121,11 @@ CLI review finish --target MAIN --pr N                                   (merged
      next`: it resumes the Reviewer or composes the draft again, and returns `post` by itself when the
      draft the developer approved came out the same. Never post on silence, on a standing preference, or with
      another draft id.
+   - Captures: the CLI picks the device and render captures that prove a problem (an AC that failed on this
+     PR, a visual finding) and lists them in the draft (`E1`…). `post` uploads them in one PR comment and
+     shows them under the inline comment they prove, or in the body. Never upload or link media yourself.
+     `evidence_failed` in the answer (or in `drove`) → the review went out without them: tell the developer
+     why in one line.
    - Your own correction, nobody asked for it (a check or the device disproved a comment, a line
      points at the wrong place): `CLI review edit … --by agent` (never `--event`), then `CLI review
      next`. The draft keeps the posting rules of an unedited one, so it still posts by itself when they

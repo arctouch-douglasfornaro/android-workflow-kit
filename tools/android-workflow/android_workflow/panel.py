@@ -409,6 +409,8 @@ def merge(first: dict[str, Any], second: dict[str, Any], panel: dict[str, Any]) 
                 confirmed += 1
                 found["raised_by"] = 2
                 found["second_problem"] = str(item.get("problem") or "")
+                if item.get("ac") and not found.get("ac"):
+                    found["ac"] = item["ac"]
                 if rank.index(key) < rank.index(where):  # the second one saw it as more severe: that severity wins
                     buckets[where].remove(found)
                     buckets[key].append(found)

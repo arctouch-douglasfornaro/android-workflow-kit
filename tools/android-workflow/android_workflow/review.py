@@ -37,6 +37,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from android_workflow import review_evidence
 from android_workflow.paths import KIT_ROOT, cache_dir, ensure_gitignore, run_dir, set_current, ticket_slug
 
 CONTEXT_FILE = "pr-context.json"
@@ -81,6 +82,9 @@ DEFAULT_REVIEW = {
     # included; only a draft the developer edited after being asked waits), "manual" (everything waits for the OK).
     # Unset: "default", or "manual" when auto_post is false.
     "post_mode": None,
+    # A device or render capture that proves a problem goes up with the review and shows under its comment.
+    # `upload_media: false` (every capture stays off GitHub) wins.
+    "attach_evidence": True,
 }
 POST_MODES = ("full", "default", "manual")
 SMALL_DIFF_FILES = 5
@@ -1849,7 +1853,7 @@ def _findings(agent_dir: Path) -> list[dict[str, Any]]:
                           "path": path, "line": line, "problem": str(item.get("problem") or item.get("text") or ""),
                           "fix": str(item.get("fix") or ""), "source": "review", "security": bool(item.get("security")),
                           "suggestion": item.get("suggestion") if isinstance(item.get("suggestion"), dict) else None,
-                          "thread": str(item.get("thread") or "") or None,
+                          "thread": str(item.get("thread") or "") or None, "ac": review_evidence.ac_ids(item.get("ac")),
                           # Both Reviewers of a panel raised it on their own (`panel.merge`): it weighs on the verdict.
                           "confirmed": item.get("raised_by") == 2})
     deferred = follow_up_ids(agent_dir)
@@ -1865,7 +1869,8 @@ def _findings(agent_dir: Path) -> list[dict[str, Any]]:
         severity = capped(item)
         path, line = _location(item)
         found.append({"id": str(item.get("id") or f"MF{index}"), "severity": severity, "path": path, "line": line,
-                      "problem": str(item.get("problem") or ""), "fix": str(item.get("fix") or ""), "source": "media"})
+                      "problem": str(item.get("problem") or ""), "fix": str(item.get("fix") or ""), "source": "media",
+                      "ac": review_evidence.ac_ids(item.get("ac"))})
     from android_workflow.render import REVIEW_FILE as RENDER_REVIEW
 
     rendered = _read(agent_dir / RENDER_REVIEW) if (agent_dir / RENDER_REVIEW).is_file() else {}
@@ -1875,7 +1880,9 @@ def _findings(agent_dir: Path) -> list[dict[str, Any]]:
         severity = capped(item)
         path, line = _location(item)
         found.append({"id": str(item.get("id") or f"RF{index}"), "severity": severity, "path": path, "line": line,
-                      "problem": str(item.get("problem") or ""), "fix": str(item.get("fix") or ""), "source": "render"})
+                      "problem": str(item.get("problem") or ""), "fix": str(item.get("fix") or ""), "source": "render",
+                      "ac": review_evidence.ac_ids(item.get("ac")),
+                      "captures": review_evidence.frame_names(item.get("captures"))})
     return [item for item in found if item["problem"]]
 
 
@@ -2274,6 +2281,25 @@ def _acceptance_regressions(agent_dir: Path, state: dict[str, Any]) -> list[str]
     return regressions
 
 
+def _evidence(target: Path, agent_dir: Path, config: dict[str, Any], findings: list[dict[str, Any]],
+              acceptance: list[dict[str, Any]], report: str) -> list[dict[str, Any]]:
+    """The captures the review shows (`review_evidence.collect`): only of an AC the device or the renders saw
+    fail on this PR and not on the base, or of a visual finding that names its frames."""
+    from android_workflow.delivery import upload_media_enabled
+    from android_workflow.render import REVIEW_FILE as RENDER_REVIEW
+
+    if config.get("attach_evidence") is False or not upload_media_enabled(target):
+        return []
+    rendered = {str(row.get("id")).upper(): review_evidence.frame_names(row.get("captures"))
+                for row in _read(agent_dir / RENDER_REVIEW).get("acceptance") or []
+                if isinstance(row, dict) and row.get("status") == "unmet"}
+    seen_failing = {key for key, value in device_scenarios(report).items() if value == "fail"} | set(rendered)
+    failed = {row["id"].upper(): str(row.get("text") or "").strip() for row in acceptance
+              if row["status"] in {"unmet", "unverified"} and not row.get("on_base") and row["id"].upper() in seen_failing}
+    kinds = {key.upper(): kind for key, kind in device_captures(agent_dir)["by_ac"].items()}
+    return review_evidence.collect(target, agent_dir, findings, failed, report, kinds, rendered)
+
+
 def draft(target: Path, allow_quiet: bool = True) -> dict[str, Any]:
     from android_workflow.cli import device_report_status, recorded_verdict, text_if_exists
 
@@ -2469,6 +2495,7 @@ def draft(target: Path, allow_quiet: bool = True) -> dict[str, Any]:
             if applied["start_line"] < applied["line"]:
                 comment["start_line"] = applied["start_line"]
         comments.append(comment)
+    evidence = _evidence(target, agent_dir, config, findings, acceptance, report)
     result = _save_draft(agent_dir, {"schema_version": 1, "pr": context["number"], "url": context.get("url"),
                                      "head": context["head"], "event": event, "reasons": reasons, "body": body,
                                      "headline": first, "counts": counts, "gaps": gaps,
@@ -2478,6 +2505,7 @@ def draft(target: Path, allow_quiet: bool = True) -> dict[str, Any]:
                                      "comments": comments, "resolve": resolve, "overflow": len(overflow),
                                      "thread_replies": thread_replies,
                                      **({"footer": footer} if footer else {}),
+                                     **({"evidence": evidence} if evidence else {}),
                                      "max_inline_comments": config["max_inline_comments"],
                                      "inputs": draft_inputs(agent_dir)})
     security = [item["id"] for item in findings if item.get("security")]
@@ -2490,6 +2518,7 @@ def draft(target: Path, allow_quiet: bool = True) -> dict[str, Any]:
             "suggestions_as_text": dropped_suggestions or None,
             "thread_replies": len(thread_replies), "replies_dropped": replies_dropped or None,
             "in_body": len(overflow), "resolve": len(resolve), "show": str(agent_dir / DRAFT_MD),
+            **({"evidence": len(review_evidence.files(result["evidence"]))} if result.get("evidence") else {}),
             "security": ({"findings": security, "note": "possible security issue: also raise it in the team's security channel"}
                          if security else None), **replayed}
 
@@ -2519,7 +2548,8 @@ def unchecked(device_needed: bool, waived: str | None, carried: Any, device: str
 
 def _draft_id(value: dict[str, Any]) -> str:
     keys = ("head", "event", "body", "comments") + (("resolve",) if value.get("resolve") else ()) \
-        + (("thread_replies",) if value.get("thread_replies") else ()) + (("footer",) if value.get("footer") else ())
+        + (("thread_replies",) if value.get("thread_replies") else ()) + (("footer",) if value.get("footer") else ()) \
+        + (("evidence",) if value.get("evidence") else ())
     payload = json.dumps({key: value.get(key) for key in keys}, sort_keys=True)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:12]
 
@@ -2535,9 +2565,11 @@ def _signed(text: str, footer: str | None) -> str:
     return f"{kept}\n\n{footer}" if kept else footer
 
 
-def _review_body(value: dict[str, Any]) -> str:
-    """The body as posted: the draft's text, then the project's attribution footer when it has one."""
-    return _signed(value.get("body") or "", value.get("footer"))
+def _review_body(value: dict[str, Any], media: str = "") -> str:
+    """The body as posted: the draft's text, the captures no inline comment shows (`media`), then the
+    project's attribution footer when it has one."""
+    text = value.get("body") or ""
+    return _signed(f"{text}\n\n**Evidence**\n\n{media}" if media else text, value.get("footer"))
 
 
 DRAFT_INPUT_FILES = (SPEC_FILE, "review.json", MEDIA_FILE, "device-report.md", "render-review.json")
@@ -2573,7 +2605,10 @@ def inputs_changed(draft_value: dict[str, Any], agent_dir: Path) -> list[str]:
     if not isinstance(recorded, dict):
         return []
     now = draft_inputs(agent_dir)
-    return sorted(key for key in set(recorded) | set(now) if recorded.get(key) != now.get(key))
+    changed = {key for key in set(recorded) | set(now) if recorded.get(key) != now.get(key)}
+    if review_evidence.stale(agent_dir, draft_value.get("evidence") or []):
+        changed.add("evidence")  # the same file name, another picture
+    return sorted(changed)
 
 
 def _save_draft(agent_dir: Path, value: dict[str, Any]) -> dict[str, Any]:
@@ -2592,11 +2627,21 @@ def _save_draft(agent_dir: Path, value: dict[str, Any]) -> dict[str, Any]:
               f"**Event:** {value['event']}{reasons}",
               f"**Commit:** {value['head'][:12]}", "", "## Body", "", _review_body(value), "",
               f"## Inline comments ({len(value['comments'])})", ""]
+    shown_inline, shown_in_body = review_evidence.placed(value)
     for comment in value["comments"]:
         where = (f"{comment['start_line']}-{comment['line']}" if comment.get("start_line") else str(comment["line"]))
         tag = " · suggestion" if comment.get("suggestion") else ""
         md += [f"### {comment['id']} · `{comment['path']}:{where}` · {comment['severity']}{tag}", "",
                _signed(comment["body"], value.get("footer")), ""]
+        for item in shown_inline.get(comment["id"]) or []:
+            md += [f"_{item['id']} · shows {review_evidence.listed(item)}_", ""]
+    if value.get("evidence"):
+        md += [f"## Captures uploaded with the post ({len(review_evidence.files(value['evidence']))})", "",
+               "They go up in one PR comment and show where they prove a problem (leave one out: `edit --drop E1`).", ""]
+        md += [f"- {item['id']} · under {comment_id} · {review_evidence.listed(item)}"
+               for comment_id, items in shown_inline.items() for item in items]
+        md += [f"- {item['id']} · in the body, {item['title']} · {review_evidence.listed(item)}" for item in shown_in_body]
+        md.append("")
     if value.get("thread_replies"):
         md += [f"## Replies in others' threads ({len(value['thread_replies'])})", "",
                "Posted as replies after the review; never resolved (drop one: `edit --drop R1`).", ""]
@@ -2642,9 +2687,14 @@ def edit(target: Path, drop: list[str] | None = None, event: str | None = None,
         value = _read(agent_dir / DRAFT_FILE)
     before = json.loads(json.dumps(value))
     wanted = {item.upper() for item in drop or []}
-    unknown = wanted - {c["id"] for c in value["comments"]} - {r["id"] for r in value.get("thread_replies") or []}
+    unknown = wanted - {c["id"] for c in value["comments"]} - {r["id"] for r in value.get("thread_replies") or []} \
+        - {e["id"] for e in value.get("evidence") or []}
     if unknown:
         raise ValueError(f"no such comment: {', '.join(sorted(unknown))}")
+    # A dropped comment takes its captures with it.
+    gone = {c.get("finding") for c in value["comments"] if c["id"] in wanted and c.get("finding")}
+    if value.get("evidence"):
+        value["evidence"] = [e for e in value["evidence"] if e["id"] not in wanted and e.get("finding") not in gone]
     value["comments"] = [c for c in value["comments"] if c["id"] not in wanted]
     value["thread_replies"] = [r for r in value.get("thread_replies") or [] if r["id"] not in wanted]
     keep = {item.upper() for item in keep_open or []}
@@ -2735,6 +2785,7 @@ def _record_edits(before: dict[str, Any], dropped: set[str], set_text: list[list
     finding = {c["id"]: c.get("finding") for c in before.get("comments") or [] if c.get("finding")}
     reply = {r["id"]: r.get("thread") for r in before.get("thread_replies") or [] if r.get("thread")}
     resolve = {t["id"]: t.get("thread") for t in before.get("resolve") or [] if t.get("thread")}
+    evidence = {e["id"]: e["for"] for e in before.get("evidence") or []}
 
     def add(kind: str, key: str) -> None:
         if key not in edits.setdefault(kind, []):
@@ -2745,6 +2796,8 @@ def _record_edits(before: dict[str, Any], dropped: set[str], set_text: list[list
             add("drop", finding[key])
         elif key in reply:
             add("drop_replies", reply[key])
+        elif key in evidence:
+            add("drop_evidence", evidence[key])
     for key, text in set_text:
         key = key.upper()
         if key in finding:
@@ -2767,14 +2820,17 @@ def _replay_edits(target: Path, edits: dict[str, Any], value: dict[str, Any]) ->
     by_finding = {c.get("finding"): c["id"] for c in value.get("comments") or []}
     by_reply = {r.get("thread"): r["id"] for r in value.get("thread_replies") or []}
     by_resolve = {t.get("thread"): t["id"] for t in value.get("resolve") or []}
+    by_problem = {e["for"]: e["id"] for e in value.get("evidence") or []}
     drop = [by_finding[f] for f in edits.get("drop") or [] if f in by_finding] \
-        + [by_reply[t] for t in edits.get("drop_replies") or [] if t in by_reply]
+        + [by_reply[t] for t in edits.get("drop_replies") or [] if t in by_reply] \
+        + [by_problem[p] for p in edits.get("drop_evidence") or [] if p in by_problem]
     texts = [[by_finding[f], text] for f, text in (edits.get("text") or {}).items()
              if f in by_finding and by_finding[f] not in drop] \
         + [[by_reply[t], text] for t, text in (edits.get("reply_text") or {}).items()
            if t in by_reply and by_reply[t] not in drop]
     keep = [by_resolve[t] for t in edits.get("keep_open") or [] if t in by_resolve]
-    wanted = len(edits.get("drop") or []) + len(edits.get("drop_replies") or []) + len(edits.get("text") or {}) \
+    wanted = len(edits.get("drop") or []) + len(edits.get("drop_replies") or []) \
+        + len(edits.get("drop_evidence") or []) + len(edits.get("text") or {}) \
         + len(edits.get("reply_text") or {}) + len(edits.get("keep_open") or [])
     kept = len(drop) + len(texts) + len(keep)
     if kept:
@@ -2852,9 +2908,24 @@ def post(target: Path, draft_id: str) -> dict[str, Any]:
     held = _moved_on(agent_dir, value, pr, state)
     if held:
         return held
-    payload = {"commit_id": value["head"], "event": value["event"], "body": _review_body(value),
+    evidence: dict[str, Any] = {}
+    shown_inline, shown_in_body = review_evidence.placed(value)
+    if value.get("evidence"):
+        evidence = review_evidence.upload(agent_dir, value["evidence"], env, repo, int(value["pr"]), value["head"])
+        if evidence.get("comment"):
+            # Saved before the review goes out: a retry reuses the files, and the watch knows the comment is ours.
+            state.setdefault("evidence_comments", []).append(evidence["comment"])
+            _write(agent_dir / STATE_FILE, state)
+    urls = evidence.get("urls") or {}
+
+    def with_media(comment: dict[str, Any]) -> str:
+        blocks = [review_evidence.block(item, urls) for item in shown_inline.get(comment["id"]) or []]
+        return "\n\n".join([comment["body"], *(text for text in blocks if text)])
+
+    payload = {"commit_id": value["head"], "event": value["event"],
+               "body": _review_body(value, review_evidence.section(shown_in_body, urls)),
                "comments": [{"path": c["path"], "line": c["line"], "side": c.get("side", "RIGHT"),
-                             "body": _signed(c["body"], value.get("footer")),
+                             "body": _signed(with_media(c), value.get("footer")),
                              **({"start_line": c["start_line"], "start_side": c.get("side", "RIGHT")}
                                 if c.get("start_line") else {})}
                             for c in value["comments"]]}
@@ -2864,7 +2935,9 @@ def post(target: Path, draft_id: str) -> dict[str, Any]:
         return {"status": "failed", "reason": (result.stderr or result.stdout).strip()[-600:]}
     posted = json.loads(result.stdout or "{}")
     entry = {"draft_id": draft_id, "head": value["head"], "event": value["event"], "id": posted.get("id"),
-             "url": posted.get("html_url"), "comments": len(value["comments"]), "at": int(time.time())}
+             "url": posted.get("html_url"), "comments": len(value["comments"]), "at": int(time.time()),
+             **({"evidence": len(urls)} if urls else {}),
+             **({"evidence_failed": evidence["failed"]} if evidence.get("failed") else {})}
     state.setdefault("posted", []).append(entry)
     _write(agent_dir / STATE_FILE, state)
     resolved, failed = _resolve_threads(env, state, [t["thread"] for t in value.get("resolve") or []])
@@ -2879,7 +2952,9 @@ def post(target: Path, draft_id: str) -> dict[str, Any]:
     record_round(agent_dir, "pr", value["head"], inline=[c.get("finding") for c in value["comments"]],
                  at=float(entry["at"]))
     _log_posted(agent_dir, f"review posted: {value['event']}, {len(value['comments'])} comment(s)"
-                + (f", {len(replied)} reply(ies) in others' threads" if replied else ""))
+                + (f", {len(replied)} reply(ies) in others' threads" if replied else "")
+                + (f", {len(urls)} capture(s) shown" if urls else "")
+                + (f"; captures not uploaded: {evidence['failed']}" if evidence.get("failed") else ""))
     entry["follow"] = _start_follow(target, int(value["pr"]))
     return {"status": "posted", **entry}
 
@@ -3101,8 +3176,9 @@ def manual_comments(pr: dict[str, Any], viewer: str | None, state: dict[str, Any
     for node in ((pr.get("reviews") or {}).get("nodes")) or []:
         if fresh(node) and str(node.get("url") or "").split("#")[-1] not in ours:
             found.append({"id": node["id"], "kind": "review", "body": node["body"][:600], "url": node.get("url")})
+    evidence = {str(url).split("#")[-1] for url in state.get("evidence_comments") or []}
     for node in ((pr.get("comments") or {}).get("nodes")) or []:
-        if fresh(node):
+        if fresh(node) and str(node.get("url") or "").split("#")[-1] not in evidence:
             found.append({"id": node["id"], "kind": "comment", "body": node["body"][:600], "url": node.get("url")})
     return found
 
@@ -3532,7 +3608,8 @@ def drive(target: Path, answer: dict[str, Any], no_device: bool = False) -> dict
             shown(target, draft_id)
             posted = post(target, draft_id)
             steps.append({"step": "post", "draft_id": draft_id, "status": posted.get("status"),
-                          "url": posted.get("url"), "event": posted.get("event")})
+                          "url": posted.get("url"), "event": posted.get("event"),
+                          **({"evidence_failed": posted["evidence_failed"]} if posted.get("evidence_failed") else {})})
             if posted.get("status") == "posted":
                 from android_workflow.retro import auto_capture
 

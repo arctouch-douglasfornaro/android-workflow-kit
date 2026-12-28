@@ -132,7 +132,7 @@ first.
 ## Writes
 
 `RUN/review.json`: `schema_version: 1`, `status` (`approved` | `changes_requested`),
-`blocking` (id, file:line, problem, fix), `concerns` (go to the PR body),
+`blocking` (id, file:line, problem, fix, and `ac`: the id of the criterion it breaks, when it breaks one), `concerns` (go to the PR body),
 `suggestions` (never become code automatically; each finding reads alone: never point at another
 finding by its id, say the case instead), `reviewed_tree` (the `tree` you were given; in a delta
 round `current_tree` from `CLI delta`). Say where you are unsure, so the CLI can call a second Reviewer:

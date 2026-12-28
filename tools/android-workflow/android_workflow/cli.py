@@ -5258,7 +5258,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     review_parser.add_argument("--follow", choices=("run", "start", "stop", "status"), default="run", dest="follow_action",
                                help="follow: run the loop (default; what `review post` starts detached), start it "
                                     "detached, stop it, or show its state")
-    review_parser.add_argument("--drop", action="append", default=[], help="edit: a comment id to drop (repeatable)")
+    review_parser.add_argument("--drop", action="append", default=[], help="edit: a comment (C2), reply (R1) or capture (E1) id to drop (repeatable)")
     review_parser.add_argument("--set", action="append", nargs=2, metavar=("ID", "TEXT"), default=[],
                                help="edit: new text for a comment (repeatable)")
     review_parser.add_argument("--keep-open", action="append", default=[], dest="keep_open",

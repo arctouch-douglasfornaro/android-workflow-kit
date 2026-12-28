@@ -246,6 +246,16 @@ device APK build never build in the same checkout at once.
   the body under *Other notes*. A finding with a valid `suggestion` carries GitHub's suggested-change
   block (the author's "Commit suggestion"); one the CLI cannot apply (off the hunk, >10 lines,
   overlapping, no change) is posted as the text fix and listed under `suggestions_as_text` in the draft result.
+- **Captures in the review** (`review_evidence.py`, `review.attach_evidence`, on by default; `upload_media: false`
+  wins): a capture goes up only when it proves a problem of this PR: an AC the device or the renders saw fail (not
+  one the base fails too), or a render finding that names its frames. A nit, a PASS or a clean approval uploads
+  nothing. The AC finds its captures through the flow's `# aw-ac:` and the names on its line of the device
+  report; a `video` AC shows its clip, a `still` one its screenshot, next to the base's when there is one. A finding
+  with that `ac` carries it under its inline comment, else the body does. GitHub's review API takes no file, so
+  `post` uploads through one PR comment (`gh pr comment --attach`) and reuses its URLs, which render as images and
+  players in inline comments and bodies too. `RUN/media-uploads.json` keeps each URL by hash (a retry uploads nothing
+  twice), the draft id covers the files' hashes (a capture taken again is a new draft), and a failed upload
+  posts the review without media (`evidence_failed`). The PR author's media is never uploaded again.
 - **Redraft**: a draft records what it was composed from (spec, `review.json`, media, device report and
   captures, gate, render, CI verdict and check states); when any of it changes after the draft (a device
   run the developer required late), `next` returns `draft` again and names what changed. An `edit`
@@ -300,7 +310,7 @@ device APK build never build in the same checkout at once.
 Config, per project in `.ai/android-workflow.json`:
 `{"review": {"max_inline_comments": 10, "allow_approve": true, "allow_request_changes": true, "media_max_mb": 100,
 "nits_inline": true, "approve_with_concerns": true, "max_event": null, "auto_post": true, "post_mode": "default",
-"panel": "auto", "panel_threshold": 4}}` (`panel` and `panel_threshold` also apply to android-workflow).
+"attach_evidence": true, "panel": "auto", "panel_threshold": 4}}` (`panel` and `panel_threshold` also apply to android-workflow).
 
 Attachments of a private repo download through the signed URL GitHub renders in the PR's
 `body_html` (`private-user-images…?jwt=`); the plain `user-attachments` link answers a login page.

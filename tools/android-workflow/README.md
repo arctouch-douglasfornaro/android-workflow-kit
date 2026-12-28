@@ -614,7 +614,10 @@ review start|next|ci|draft|edit|post|answer|device|wait|release|status --target 
 - `next` returns the one thing to do; `ci [--wait]` trusts CI when every required check passed on the head;
 - `draft` writes `RUN/review-draft.md` with the verdict by code and at most `review.max_inline_comments` (10,
   max 15) inline comments;
-- `edit` drops/rewrites comments or changes the event (`--by agent`: the orchestrator's own correction, which
+- `draft` lists the device and render captures that prove a problem (`E1`…); `post` uploads them in one PR
+  comment and shows them under the inline comment they prove, or in the body (`review.attach_evidence`); a failed
+  upload posts the review without them (`evidence_failed`);
+- `edit` drops/rewrites comments (a capture with `--drop E1`) or changes the event (`--by agent`: the orchestrator's own correction, which
   keeps the posting rules of an unedited draft and never changes the event);
 - `next` returns `post` per `review.post_mode` (`default`: an APPROVE/COMMENT draft with nothing unchecked,
   where an `evidence: device` AC counts as checked only with its device PASS, a render, media or a carried
@@ -934,6 +937,7 @@ Every key of `.ai/android-workflow.json` (all may be left out; Setup writes the 
 | `review.inbox.author_associations` | `["OWNER", "MEMBER", "COLLABORATOR"]` | `review inbox`: authors whose PRs are built automatically; others are only reported |
 | `review.inbox.skip_authors` | `["dependabot", "renovate", "github-actions"]` | `review inbox`: authors never started (bots always skipped) |
 | `review.allow_request_changes` | `true` | `review draft`: `false` never requests changes; a review that would is posted as a COMMENT worded as advice (blockers labelled "Before merging:"), still waits for the OK under `post_mode: default`, and `review edit --event REQUEST_CHANGES` is refused |
+| `review.attach_evidence` | `true` | `review draft`, `review post`: uploads the device and render captures that prove a problem and shows them in the review (`gh` 2.99+); `false`, or `upload_media: false`, posts text only |
 | `review.post_mode` | `default` (`manual` when `review.auto_post` is `false`) | `review next`, `review replies`: `default` posts a clean APPROVE/COMMENT by itself; `full` posts every draft (REQUEST_CHANGES and unchecked items too) and every reply batch the agent proposed (a possible security finding included), holding only what the developer edited after being asked; `manual` always waits for the OK |
 | `review.inbox.post_mode` | unset (`review.post_mode`) | the same choice for the sessions `review inbox` launched |
 | `review.inbox.auto_post` | `true` | `review inbox`: a session the inbox launched may post a clean APPROVE/COMMENT by itself; `false`: it always waits for the OK in its tab |
