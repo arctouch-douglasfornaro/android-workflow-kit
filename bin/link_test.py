@@ -28,9 +28,9 @@ class KitCopyTest(unittest.TestCase):
         shutil.copytree(KIT, kit, symlinks=True, ignore=shutil.ignore_patterns(".git", "evals", "tests", "__pycache__"))
         return kit
 
-    def run_in_home(self, *command: object) -> subprocess.CompletedProcess:
+    def run_in_home(self, *command: object, **env: str) -> subprocess.CompletedProcess:
         return subprocess.run([str(item) for item in command], text=True, capture_output=True, stdin=subprocess.DEVNULL,
-                              env={**os.environ, "HOME": str(self.home)})
+                              cwd=self.home, env={**os.environ, "HOME": str(self.home), **env})
 
     def cli_usage(self, kit: Path) -> str:
         done = self.run_in_home(sys.executable, kit / "bin" / "android-workflow", "options", "--help")
@@ -97,6 +97,14 @@ class LinkTests(KitCopyTest):
         for script_folder in (kit, self.ai):
             self.assertEqual(self.link(script_folder).returncode, 0)
             self.assertEqual(self.snapshot(), before)
+
+    def test_a_relative_path_installs_that_kit_with_cdpath_exported(self) -> None:
+        kit = self.copy_kit("kit")
+        self.copy_kit("elsewhere", "kit")
+        for cdpath in (".", str(self.home / "elsewhere")):
+            done = self.run_in_home("bash", "kit/link.sh", CDPATH=cdpath)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assert_installed(kit)
 
     def test_the_first_install_backs_up_every_original(self) -> None:
         originals = {".claude/settings.json": '{"model": "opus"}', ".codex/config.toml": 'model = "mine"\n',

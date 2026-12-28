@@ -8,7 +8,7 @@
 # adds or removes an agent or skill, or after you move its folder. Safe to run again.
 set -euo pipefail
 
-HERE="$(cd "$(dirname "$0")" && pwd -P)"
+HERE="$(CDPATH="" cd "$(dirname "$0")" && pwd -P)"  # with CDPATH set, cd prints a folder too, or enters another
 # The instructions, permission rules and hook all name the kit ~/.ai, so that name stays and only its target changes.
 KIT="$HOME/.ai"
 
