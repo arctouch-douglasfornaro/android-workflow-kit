@@ -1461,3 +1461,20 @@ answer. Project code still runs outside the sandbox when Gradle builds it, as th
 
 The agent can write the request folder, so the server opens files through the folder's descriptor and follows
 no link. A driver that dies leaves its agent without a server: the command then runs in the sandbox as before.
+
+## `~/.ai` is the kit's name, not its place
+
+`link.sh` used to refuse a kit outside `~/.ai`, and a developer who had copied it elsewhere got no setup at all.
+The kit can now live in any folder, and `link.sh` makes `~/.ai` a link to it.
+
+The name stays because the skills, the agent pointers, the eval prompts and the permission rules all say `~/.ai`, and
+Claude Code compares a `Bash(…)` rule with the text of the command: `python3 ~/.ai/bin/android-workflow` is allowed
+through the link, and the same script by its real path is not. Rejected: a neutral name (`~/.android-workflow-kit`)
+rewrites about 120 files and makes everyone run `link.sh` again after a pull; an environment variable does not match
+a permission rule; files generated at install time are copies, so an edit to the kit no longer applies at once.
+
+- A `~/.ai` that is something else stops the setup before anything is written. `link.sh` replaces only a link that is
+  broken or points to another copy of the kit, and prints where it pointed.
+- An incomplete copy is refused: without the hidden folders, `link.sh` skipped them and still said `done`.
+- The Python code never goes through `~/.ai` to find the kit: each copy runs its own code (`KIT_ROOT`).
+  Only the developer's shared review rules are read from `~/.ai/review-rules/`, in the copy in use.

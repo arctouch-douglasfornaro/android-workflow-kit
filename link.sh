@@ -1,16 +1,45 @@
 #!/usr/bin/env bash
-# One-time setup after cloning this kit to ~/.ai: point every coding tool at it.
+# One-time setup after cloning this kit, to ~/.ai or to any other folder: point every coding tool at it.
 #
 # Each tool reads its own folder in your home (~/.claude, ~/.codex, ~/.cursor, ~/.gemini, ~/.gemini/antigravity for Antigravity, ~/.agents).
 # This creates links from those folders to the matching folder in this kit, so every tool reads the
-# same source of truth, and allows the workflow's own commands in Claude Code. Edits to the kit apply at once; re-run only after the kit adds or removes an
-# agent or skill. Safe to run again.
+# same source of truth, and allows the workflow's own commands in Claude Code. When the kit lives in
+# another folder, ~/.ai becomes a link to it. Edits to the kit apply at once; re-run only after the kit
+# adds or removes an agent or skill, or after you move its folder. Safe to run again.
 set -euo pipefail
 
-KIT="$(cd "$(dirname "$0")" && pwd)"
-if [ "$KIT" != "$HOME/.ai" ]; then
-  echo "error: the kit must live at ~/.ai (found at $KIT); clone it with: git clone <repo> ~/.ai" >&2
-  exit 1
+HERE="$(cd "$(dirname "$0")" && pwd -P)"
+# The instructions, permission rules and hook all name the kit ~/.ai, so that name stays and only its target changes.
+KIT="$HOME/.ai"
+
+# Everything that can stop the setup is checked before anything is written.
+for part in .claude/agents .claude/skills/android-workflow/SKILL.md .codex/agents .codex/skills .cursor/agents \
+  .cursor/skills .gemini/agents .gemini/skills .agents/skills bin claude-mods skills tools; do
+  if [ ! -e "$HERE/$part" ]; then
+    echo "error: this copy of the kit is incomplete: $HERE/$part is missing. Nothing was changed." >&2
+    echo "Copy the whole folder, with its hidden folders and links, or get it again with: git clone <repo> <folder>" >&2
+    exit 1
+  fi
+done
+is_kit() { [ -f "$1/link.sh" ] && [ -f "$1/skills/android-workflow/SKILL.md" ]; }
+if [ ! "$KIT" -ef "$HERE" ]; then
+  if [ -L "$KIT" ] && { [ ! -e "$KIT" ] || is_kit "$KIT"; }; then
+    echo "~/.ai pointed to $(readlink "$KIT")"
+    rm "$KIT"
+  elif is_kit "$KIT"; then
+    echo "error: ~/.ai already holds another copy of the kit. Nothing was changed." >&2
+    echo "To use that copy, run: ~/.ai/link.sh" >&2
+    echo "To use this one, move that copy away (mv ~/.ai ~/android-workflow-kit-old), then run this link.sh again." >&2
+    exit 1
+  elif [ -e "$KIT" ] || [ -L "$KIT" ]; then
+    echo "error: ~/.ai already exists and is not this kit. Nothing was changed." >&2
+    echo "The workflow needs that name for a link to $HERE. To free it:" >&2
+    echo "  1. Rename what is there: mv ~/.ai ~/.ai-other (and update whatever uses it)" >&2
+    echo "  2. Run this link.sh again" >&2
+    exit 1
+  fi
+  ln -s "$HERE" "$KIT"
+  echo "linked ~/.ai to $HERE"
 fi
 BACKUP="$HOME/.ai-backup/$(date +%Y%m%d-%H%M%S)"
 
@@ -155,4 +184,4 @@ settings.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encod
 print(f"claude: the aw-live mod loads in every session ({settings} env.CLAUDE_CODE_PLUGIN_DIRS)")
 PY
 
-echo "done: Claude Code, Codex, Cursor and Gemini now read the android-workflow kit from $KIT"
+echo "done: Claude Code, Codex, Cursor and Gemini now read the android-workflow kit from $HERE"
