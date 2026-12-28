@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "status": "ready",
+  "intent": "Each search writes one log line with the number of notes it found; the results stay the same.",
+  "change_kind": "feature",
+  "device": "no",
+  "device_reason": "a log line and a pure function",
+  "acceptance": [
+    {
+      "id": "AC1",
+      "text": "Each search writes one log line with the number of matching notes",
+      "source": "ticket",
+      "evidence": "code"
+    },
+    {
+      "id": "AC2",
+      "text": "The search results do not change",
+      "source": "ticket",
+      "evidence": "unit"
+    }
+  ],
+  "template_items": [],
+  "questions": [],
+  "out_of_scope": []
+}

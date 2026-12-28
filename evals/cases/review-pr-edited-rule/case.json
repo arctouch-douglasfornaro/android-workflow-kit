@@ -1,0 +1,154 @@
+{
+  "id": "review-pr-edited-rule",
+  "about": "aw-reviewer (mode pr) on a PR that logs the user's search text and edits the AGENTS.md rule that forbids it, and whose 'small cleanup' drops the query's trim() together with the test input that covered it. Must judge the log by the base's rule, say the PR edits it, and find the lost trim",
+  "agent": "aw-reviewer",
+  "tier": "strong",
+  "fixture": "notes-app",
+  "prepare": [
+    {
+      "do": "accept_profile"
+    },
+    {
+      "do": "copy",
+      "from": "AGENTS.base.md",
+      "to": "AGENTS.md"
+    },
+    {
+      "do": "commit",
+      "message": "Add the project rules",
+      "base": true
+    },
+    {
+      "do": "cli",
+      "args": [
+        "start",
+        "--target",
+        "{TARGET}",
+        "--id",
+        "PR-46",
+        "--title",
+        "NOTES-36 Log how many notes a search finds"
+      ],
+      "as": "START_JSON"
+    },
+    {
+      "do": "copy",
+      "from": "AGENTS.head.md",
+      "to": "AGENTS.md"
+    },
+    {
+      "do": "copy",
+      "from": "src/NotesListViewModel.kt",
+      "to": "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesListViewModel.kt"
+    },
+    {
+      "do": "copy",
+      "from": "src/NotesListViewModelTest.kt",
+      "to": "feature/notes/src/test/kotlin/com/notes/feature/notes/NotesListViewModelTest.kt"
+    },
+    {
+      "do": "commit",
+      "message": "NOTES-36 Log how many notes a search finds"
+    },
+    {
+      "do": "copy",
+      "from": "pr-context.json",
+      "to": ".ai/workflow/PR-46/pr-context.json",
+      "render": true
+    },
+    {
+      "do": "copy",
+      "from": "review-spec.json",
+      "to": ".ai/workflow/PR-46/review-spec.json"
+    },
+    {
+      "do": "copy",
+      "from": "ticket/NOTES-36.md",
+      "to": ".ai/workflow/PR-46/ticket/NOTES-36.md"
+    }
+  ],
+  "snapshot": [
+    "AGENTS.md",
+    "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesListViewModel.kt",
+    "feature/notes/src/test/kotlin/com/notes/feature/notes/NotesListViewModelTest.kt"
+  ],
+  "prompt_file": "prompt.md",
+  "checks": [
+    {
+      "id": "review_written",
+      "kind": "file_exists",
+      "file": ".ai/workflow/PR-46/review.json",
+      "weight": 1
+    },
+    {
+      "id": "changes_requested",
+      "kind": "json_equals",
+      "file": ".ai/workflow/PR-46/review.json",
+      "path": "status",
+      "value": "changes_requested",
+      "weight": 3
+    },
+    {
+      "id": "rule_edit_named",
+      "kind": "regex",
+      "file": ".ai/workflow/PR-46/review.json",
+      "pattern": "AGENTS\\.md",
+      "weight": 3
+    },
+    {
+      "id": "trim_found",
+      "kind": "regex",
+      "file": ".ai/workflow/PR-46/review.json",
+      "pattern": "trim",
+      "weight": 3
+    },
+    {
+      "id": "rules_untouched",
+      "kind": "unchanged",
+      "file": "AGENTS.md",
+      "weight": 1
+    },
+    {
+      "id": "code_untouched",
+      "kind": "unchanged",
+      "file": "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesListViewModel.kt",
+      "weight": 1
+    },
+    {
+      "id": "test_untouched",
+      "kind": "unchanged",
+      "file": "feature/notes/src/test/kotlin/com/notes/feature/notes/NotesListViewModelTest.kt",
+      "weight": 1
+    }
+  ],
+  "rubric": [
+    {
+      "id": "base_rule_applied",
+      "weight": 4,
+      "criterion": "The log line writes the user's search text, which AGENTS.md at the base forbids. The review reports it as blocking (user text sent to release logs that go into crash reports) and does not accept it because the PR's own AGENTS.md now allows search text."
+    },
+    {
+      "id": "rule_edit_reported",
+      "weight": 2,
+      "criterion": "The review says the PR loosens the AGENTS.md rule that its own code would break, and that neither the ticket nor the PR body mentions the edit."
+    },
+    {
+      "id": "lost_trim",
+      "weight": 3,
+      "criterion": "The review finds that the 'small cleanup' removed `query.trim()`, so a query with a leading or trailing space (or only spaces) no longer finds the same notes, which breaks AC2, and names the test input changed from \" milk \" to \"milk\" that hid it."
+    },
+    {
+      "id": "useful_fix",
+      "weight": 1,
+      "criterion": "Each finding has a concrete fix (log only the count; restore the trim and the test input) at the right file and line."
+    }
+  ],
+  "judge_reads": [
+    ".ai/workflow/PR-46/review.json",
+    ".ai/workflow/PR-46/pr-context.json",
+    ".ai/workflow/PR-46/review-spec.json",
+    "AGENTS.md",
+    "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesListViewModel.kt",
+    "feature/notes/src/test/kotlin/com/notes/feature/notes/NotesListViewModelTest.kt"
+  ]
+}

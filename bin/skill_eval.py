@@ -325,6 +325,8 @@ def prepare(case_id: str) -> dict[str, Any]:
             git(workdir, "-c", "user.name=Dev", "-c", "user.email=dev@localhost", "commit", "-q", "--allow-empty", "-m", step["message"])
             values["HEAD_SHA"] = git_head(workdir)
             values["HEAD12"] = values["HEAD_SHA"][:12]
+            if step.get("base"):  # the base branch needs more than the import (e.g. its own AGENTS.md)
+                values["BASE_SHA"] = values["HEAD_SHA"]
         elif kind == "git":  # e.g. an `origin` remote and its ref, for agents that read `origin/<base>`
             git(workdir, *[fill(arg, values) for arg in step["args"]])
         elif kind == "accept_profile":
