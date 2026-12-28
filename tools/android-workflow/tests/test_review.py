@@ -336,6 +336,71 @@ def push_fix(project: "Project", path: str = REPO, text: str = "package com.exam
     return git(clone, "rev-parse", "HEAD")
 
 
+class DeltaAfterANewBaseTests(unittest.TestCase):
+    """The author merged or rebased on a newer main between two rounds."""
+
+    OTHERS = "app/src/main/java/com/example/Others.kt"
+    MINE = "package com.example\n\nclass ProfileRepository {\n  fun load() = 2\n}\n"
+
+    def _round_two(self, project: "Project", move_base: dict[str, str], how: str, text: str) -> tuple[str, dict, dict]:
+        """main moves, the author brings it in by `how` (writing `text` where it conflicts) and pushes a fix."""
+        from android_workflow.cli import review_delta
+
+        first = project.start()
+        clone = project.root / "author"
+        subprocess.run(["git", "clone", "-q", str(project.root / "origin.git"), str(clone)], check=True)
+        git(clone, "config", "user.email", "a@x")
+        git(clone, "config", "user.name", "A")
+        for path, content in move_base.items():
+            (clone / path).write_text(content, encoding="utf-8")
+        git(clone, "add", "-A")
+        git(clone, "commit", "-qm", "others")
+        git(clone, "push", "-q", "origin", "main")
+        git(clone, "fetch", "-q", "origin", "refs/pull/7/head")
+        git(clone, "checkout", "-q", "-B", "mine", "FETCH_HEAD")
+        subprocess.run(["git", "-C", str(clone), how, "main"], capture_output=True, check=False)
+        (clone / REPO).write_text(text, encoding="utf-8")
+        git(clone, "add", "-A")
+        git(clone, "commit", "-qm", "fix")
+        git(clone, "push", "-qf", "origin", "HEAD:refs/pull/7/head")
+        result = project.start(fake_pr(git(clone, "rev-parse", "HEAD")))
+        self.assertEqual(result["round"], 2)
+        run = Path(result["run"])
+        review.begin(Path(first["worktree_path"]))
+        return ((run / review.DELTA_FILE).read_text(encoding="utf-8"), read_json(run / review.CONTEXT_FILE),
+                review_delta(Path(first["worktree_path"])))
+
+    def test_a_merge_or_a_rebase_leaves_other_peoples_changes_out(self) -> None:
+        fixed = self.MINE.replace("= 2", "= 3")
+        for how in ("merge", "rebase"):
+            with self.subTest(how), Project({REPO: self.MINE}) as project:
+                diff, context, answer = self._round_two(project, {self.OTHERS: "class Others\n"}, how, fixed)
+                self.assertEqual((context["delta_files"], answer["files"]), ([REPO], [REPO]))
+                self.assertIn("+  fun load() = 3", diff)
+                self.assertNotIn("Others", diff)
+
+    def test_a_conflict_solved_by_hand_stays_in_the_delta(self) -> None:
+        theirs = self.MINE.replace("= 2", "= 9")
+        with Project({REPO: self.MINE}) as project:
+            diff, context, _ = self._round_two(
+                project, {REPO: theirs, self.OTHERS: "class Others\n"}, "merge", self.MINE.replace("= 2", "= 29"))
+        self.assertEqual(context["delta_files"], [REPO])
+        self.assertIn("+  fun load() = 29", diff)
+
+    def test_git_that_cannot_merge_the_trees_falls_back_to_the_whole_difference(self) -> None:
+        real = review._git
+
+        def old_git(cwd: Path, *args: str, **kwargs: object) -> object:
+            if args[0] == "merge-tree":
+                return subprocess.CompletedProcess(args, 129, "", "usage")
+            return real(cwd, *args, **kwargs)
+
+        with Project({REPO: self.MINE}) as project, mock.patch.object(review, "_git", side_effect=old_git):
+            _, context, _ = self._round_two(project, {self.OTHERS: "class Others\n"}, "merge",
+                                            self.MINE.replace("= 2", "= 3"))
+        self.assertEqual(sorted(context["delta_files"]), sorted([self.OTHERS, REPO]))
+
+
 def write_profile(worktree: Path) -> None:
     (worktree / ".ai").mkdir(exist_ok=True)
     (worktree / ".ai/project-profile.md").write_text("# Profile\n", encoding="utf-8")

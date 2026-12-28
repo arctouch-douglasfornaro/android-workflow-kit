@@ -134,6 +134,12 @@ device APK build never build in the same checkout at once.
   generic `plan.md`, no `implementation-notes.md`, no Implementer hand-over. A delta round keeps
   `review-spec.json` (no Planner) when the PR title, body and Jira keys did not change. A merged or
   closed PR marks the run completed.
+- **Delta diff** (`delta_start`): the new head against the reviewed head. When the author merged or rebased on a
+  newer base since, against the tree `git merge-tree` writes for the reviewed head with that base merged in: a
+  plain diff listed everyone's merged work as the author's, and the Reviewer reviewed it again. A conflict leaves
+  its markers in that tree, so the diff shows how it was solved. A git too old for `merge-tree --write-tree`
+  falls back to the plain diff: too much to read is safer than too little. Commits of the default branch merged
+  straight into a PR whose base is another branch stay in, since they are new there.
 - **Copied code**: a new source file that is mostly a copy of a file the PR changed or deleted (a
   split, a legacy fork) gets `RUN/copy-diff/<name>.diff` (original at the base vs the new file); the
   Reviewer explains every divergence (intended, or a finding).

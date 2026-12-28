@@ -3918,7 +3918,8 @@ def review_delta(target: Path) -> dict[str, Any]:
         before, head, path = round_state.get("previous_head"), round_state.get("head"), agent_dir / DELTA_FILE
         if int(round_state.get("round") or 1) < 2 or not before or not path.is_file():
             return {"status": "no_previous_review", "next": whole}
-        names = git_lines(target, "diff", "--name-only", str(before), str(head))
+        since = round_state.get("delta_from") or before  # what the file was compared with (`review.delta_start`)
+        names = git_lines(target, "diff", "--name-only", str(since), str(head))
         if names is None:
             return {"status": "unavailable", "reason": f"commit {str(before)[:12]} is not in this repository",
                     "next": whole}

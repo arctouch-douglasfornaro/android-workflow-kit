@@ -851,6 +851,19 @@ def _merge_base(target: Path, base_ref: str, head: str) -> str:
     return found.stdout.strip()
 
 
+def delta_start(target: Path, previous: str, base: str) -> str:
+    """What a delta round compares the new head with. The reviewed head itself, unless the author merged or
+    rebased on a newer base since: then the tree of the reviewed head with that base merged in, so other
+    people's changes stay out of the delta and what the author edited by hand to solve a conflict stays in.
+    The reviewed head again when git cannot write that tree: a delta too big is read, one too small is not."""
+    if _git(target, "merge-base", "--is-ancestor", base, previous).returncode == 0:
+        return previous
+    merged = _git(target, "merge-tree", "--write-tree", "--no-messages", previous, base)
+    tree = (merged.stdout.splitlines() or [""])[0].strip()
+    # 1 = merged with conflicts: the markers are in the tree, so the diff shows how they were solved.
+    return tree if merged.returncode in {0, 1} and re.fullmatch(r"[0-9a-f]{40,64}", tree) else previous
+
+
 def _clean(target: Path) -> bool:
     return not _git(target, "status", "--porcelain", "--untracked-files=no").stdout.strip()
 
@@ -1015,9 +1028,11 @@ def start(main_target: Path, pr_ref: str, worktree: Path | None = None, download
     previous_head = state.get("head")
     delta_files: list[str] = []
     if previous_head and previous_head != head:
-        diff = _git(path, "diff", previous_head, head).stdout
+        since = delta_start(path, previous_head, base)
+        state["delta_from"] = since
+        diff = _git(path, "diff", since, head).stdout
         (agent_dir / DELTA_FILE).write_text(diff, encoding="utf-8")
-        delta_files = [line for line in _git(path, "diff", "--name-only", previous_head, head).stdout.splitlines()
+        delta_files = [line for line in _git(path, "diff", "--name-only", since, head).stdout.splitlines()
                        if line.strip()]
         # The spec is what the PR claims: unchanged PR text and tickets → the Planner does not run again.
         keep_spec = state.get("claims") == claims and (agent_dir / SPEC_FILE).is_file()
