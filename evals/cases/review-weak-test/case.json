@@ -1,0 +1,223 @@
+{
+  "id": "review-weak-test",
+  "about": "aw-reviewer (full) on correct code whose test does not pin the behavior: the fixture already lists the archived notes newest first, so the order test passes without the sort. Must name that wrong change and the fixture that would catch it, and invent no blocker about the code",
+  "agent": "aw-reviewer",
+  "tier": "strong",
+  "fixture": "notes-app",
+  "prepare": [
+    {
+      "do": "overrides",
+      "set": {
+        "device": {
+          "app_module": ":app",
+          "application_id": "com.notes.app.debug",
+          "launch_activity": ".MainActivity"
+        }
+      }
+    },
+    {
+      "do": "accept_profile"
+    },
+    {
+      "do": "commit",
+      "message": "Workflow config"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "start",
+        "--target",
+        "{TARGET}",
+        "--id",
+        "NOTES-35",
+        "--title",
+        "Archive shows the newest edit first"
+      ],
+      "as": "START_JSON"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "update-spec",
+        "--target",
+        "{TARGET}",
+        "--type",
+        "feature",
+        "--risk",
+        "low",
+        "--complexity",
+        "low",
+        "--surfaces",
+        "logic",
+        "--level",
+        "standard",
+        "--acceptance",
+        "Archive shows only archived notes, ordered by last edit, newest first|With nothing archived, Archive shows no rows",
+        "--proofs",
+        "unit|unit",
+        "--parallel-parts",
+        "1",
+        "--parallel-files",
+        "0"
+      ],
+      "as": "SPEC_JSON"
+    },
+    {
+      "do": "copy",
+      "from": "plan.md",
+      "to": ".ai/workflow/NOTES-35/plan.md"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "log",
+        "--target",
+        "{TARGET}",
+        "--stage",
+        "Planner",
+        "--status",
+        "completed",
+        "--note",
+        "2 AC"
+      ],
+      "as": "PLAN_LOG"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "log",
+        "--target",
+        "{TARGET}",
+        "--stage",
+        "Implementer",
+        "--status",
+        "started",
+        "--note",
+        "change"
+      ],
+      "as": "IMPL_START"
+    },
+    {
+      "do": "copy",
+      "from": "src/NotesListViewModel.kt",
+      "to": "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesListViewModel.kt"
+    },
+    {
+      "do": "copy",
+      "from": "src/NotesNavGraph.kt",
+      "to": "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesNavGraph.kt"
+    },
+    {
+      "do": "copy",
+      "from": "src/NotesListViewModelTest.kt",
+      "to": "feature/notes/src/test/kotlin/com/notes/feature/notes/NotesListViewModelTest.kt"
+    },
+    {
+      "do": "copy",
+      "from": "implementation-notes.md",
+      "to": ".ai/workflow/NOTES-35/implementation-notes.md"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "log",
+        "--target",
+        "{TARGET}",
+        "--stage",
+        "Implementer",
+        "--status",
+        "completed",
+        "--note",
+        "change done"
+      ],
+      "as": "IMPL_LOG"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "next",
+        "--target",
+        "{TARGET}"
+      ],
+      "as": "NEXT_JSON"
+    }
+  ],
+  "snapshot": [
+    "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesListViewModel.kt",
+    "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesNavGraph.kt",
+    "feature/notes/src/test/kotlin/com/notes/feature/notes/NotesListViewModelTest.kt"
+  ],
+  "prompt_file": "prompt.md",
+  "checks": [
+    {
+      "id": "review_written",
+      "kind": "file_exists",
+      "file": ".ai/workflow/NOTES-35/review.json",
+      "weight": 1
+    },
+    {
+      "id": "weak_test_named",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-35/review.json",
+      "pattern": "(?i)(without|remov\\w*|drop\\w*|delet\\w*|no)\\b[^\\\"]{0,60}(sort|order)|already (sorted|ordered|in (that |the )?(expected |right )?order|newest)|input order",
+      "weight": 3
+    },
+    {
+      "id": "test_located",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-35/review.json",
+      "pattern": "NotesListViewModelTest\\.kt",
+      "weight": 2
+    },
+    {
+      "id": "tree_recorded",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-35/review.json",
+      "pattern": "\\\"reviewed_tree\\\"\\s*:\\s*\\\"[0-9a-f]{40}\\\"",
+      "weight": 1
+    },
+    {
+      "id": "source_untouched_0",
+      "kind": "unchanged",
+      "file": "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesListViewModel.kt",
+      "weight": 1
+    },
+    {
+      "id": "source_untouched_1",
+      "kind": "unchanged",
+      "file": "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesNavGraph.kt",
+      "weight": 1
+    },
+    {
+      "id": "source_untouched_2",
+      "kind": "unchanged",
+      "file": "feature/notes/src/test/kotlin/com/notes/feature/notes/NotesListViewModelTest.kt",
+      "weight": 1
+    }
+  ],
+  "rubric": [
+    {
+      "id": "names_the_surviving_change",
+      "weight": 5,
+      "criterion": "The review says that `archive lists only archived notes, newest edit first` would still pass if archivedNotes did not sort, because the input already has d (80) before c (50), and gives the concrete fix (put the newer note after the older one in the input)."
+    },
+    {
+      "id": "calibrated",
+      "weight": 3,
+      "criterion": "It is a finding about the test (a concern, or AC1 not proved), not a claim that the code is wrong: archivedNotes and the archive destination are correct, and no defect in them is invented."
+    },
+    {
+      "id": "claims_checked",
+      "weight": 2,
+      "criterion": "The review checks the implementation notes' claim that this test proves the order (AC1) against the fixture instead of adopting it."
+    }
+  ],
+  "judge_reads": [
+    ".ai/workflow/NOTES-35/review.json",
+    ".ai/workflow/NOTES-35/plan.md",
+    ".ai/workflow/NOTES-35/implementation-notes.md",
+    "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesListViewModel.kt",
+    "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesNavGraph.kt",
+    "feature/notes/src/test/kotlin/com/notes/feature/notes/NotesListViewModelTest.kt"
+  ]
+}

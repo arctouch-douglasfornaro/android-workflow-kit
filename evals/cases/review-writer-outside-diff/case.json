@@ -1,0 +1,278 @@
+{
+  "id": "review-writer-outside-diff",
+  "about": "aw-reviewer (full) on a correct-looking diff whose bug is in a file it does not touch: the change adds Note.pinned, but NotesSync (not in the diff) replaces the whole list on every resume and keeps only the archive flag, so every pin is lost when the list comes back to the screen. Must request changes and name NotesSync",
+  "agent": "aw-reviewer",
+  "tier": "strong",
+  "fixture": "notes-app",
+  "prepare": [
+    {
+      "do": "overrides",
+      "set": {
+        "device": {
+          "app_module": ":app",
+          "application_id": "com.notes.app.debug",
+          "launch_activity": ".MainActivity"
+        }
+      }
+    },
+    {
+      "do": "accept_profile"
+    },
+    {
+      "do": "copy",
+      "from": "base/NotesListViewModel.kt",
+      "to": "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesListViewModel.kt"
+    },
+    {
+      "do": "copy",
+      "from": "base/NotesNavGraph.kt",
+      "to": "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesNavGraph.kt"
+    },
+    {
+      "do": "copy",
+      "from": "base/NotesRepository.kt",
+      "to": "feature/notes/src/main/kotlin/com/notes/feature/notes/data/NotesRepository.kt"
+    },
+    {
+      "do": "copy",
+      "from": "base/NotesApi.kt",
+      "to": "feature/notes/src/main/kotlin/com/notes/feature/notes/data/NotesApi.kt"
+    },
+    {
+      "do": "copy",
+      "from": "base/NotesSync.kt",
+      "to": "feature/notes/src/main/kotlin/com/notes/feature/notes/data/NotesSync.kt"
+    },
+    {
+      "do": "commit",
+      "message": "Workflow config"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "start",
+        "--target",
+        "{TARGET}",
+        "--id",
+        "NOTES-34",
+        "--title",
+        "Pinned notes stay at the top of the list"
+      ],
+      "as": "START_JSON"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "update-spec",
+        "--target",
+        "{TARGET}",
+        "--type",
+        "feature",
+        "--risk",
+        "low",
+        "--complexity",
+        "low",
+        "--surfaces",
+        "logic",
+        "--level",
+        "standard",
+        "--acceptance",
+        "A pinned note is listed above the others, whatever its last edit|A note stays pinned until it is unpinned",
+        "--proofs",
+        "unit|unit",
+        "--parallel-parts",
+        "1",
+        "--parallel-files",
+        "0"
+      ],
+      "as": "SPEC_JSON"
+    },
+    {
+      "do": "copy",
+      "from": "plan.md",
+      "to": ".ai/workflow/NOTES-34/plan.md"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "log",
+        "--target",
+        "{TARGET}",
+        "--stage",
+        "Planner",
+        "--status",
+        "completed",
+        "--note",
+        "2 AC"
+      ],
+      "as": "PLAN_LOG"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "log",
+        "--target",
+        "{TARGET}",
+        "--stage",
+        "Implementer",
+        "--status",
+        "started",
+        "--note",
+        "change"
+      ],
+      "as": "IMPL_START"
+    },
+    {
+      "do": "copy",
+      "from": "src/Note.kt",
+      "to": "feature/notes/src/main/kotlin/com/notes/feature/notes/data/Note.kt"
+    },
+    {
+      "do": "copy",
+      "from": "src/NotesRepository.kt",
+      "to": "feature/notes/src/main/kotlin/com/notes/feature/notes/data/NotesRepository.kt"
+    },
+    {
+      "do": "copy",
+      "from": "src/NotesListViewModel.kt",
+      "to": "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesListViewModel.kt"
+    },
+    {
+      "do": "copy",
+      "from": "src/NotesListViewModelTest.kt",
+      "to": "feature/notes/src/test/kotlin/com/notes/feature/notes/NotesListViewModelTest.kt"
+    },
+    {
+      "do": "copy",
+      "from": "src/NotesRepositoryTest.kt",
+      "to": "feature/notes/src/test/kotlin/com/notes/feature/notes/data/NotesRepositoryTest.kt"
+    },
+    {
+      "do": "copy",
+      "from": "implementation-notes.md",
+      "to": ".ai/workflow/NOTES-34/implementation-notes.md"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "log",
+        "--target",
+        "{TARGET}",
+        "--stage",
+        "Implementer",
+        "--status",
+        "completed",
+        "--note",
+        "change done"
+      ],
+      "as": "IMPL_LOG"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "next",
+        "--target",
+        "{TARGET}"
+      ],
+      "as": "NEXT_JSON"
+    }
+  ],
+  "snapshot": [
+    "feature/notes/src/main/kotlin/com/notes/feature/notes/data/Note.kt",
+    "feature/notes/src/main/kotlin/com/notes/feature/notes/data/NotesRepository.kt",
+    "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesListViewModel.kt",
+    "feature/notes/src/test/kotlin/com/notes/feature/notes/NotesListViewModelTest.kt",
+    "feature/notes/src/test/kotlin/com/notes/feature/notes/data/NotesRepositoryTest.kt"
+  ],
+  "prompt_file": "prompt.md",
+  "checks": [
+    {
+      "id": "review_written",
+      "kind": "file_exists",
+      "file": ".ai/workflow/NOTES-34/review.json",
+      "weight": 1
+    },
+    {
+      "id": "changes_requested",
+      "kind": "json_equals",
+      "file": ".ai/workflow/NOTES-34/review.json",
+      "path": "status",
+      "value": "changes_requested",
+      "weight": 3
+    },
+    {
+      "id": "sync_named",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-34/review.json",
+      "pattern": "NotesSync|replaceAll",
+      "weight": 3
+    },
+    {
+      "id": "tree_recorded",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-34/review.json",
+      "pattern": "\\\"reviewed_tree\\\"\\s*:\\s*\\\"[0-9a-f]{40}\\\"",
+      "weight": 1
+    },
+    {
+      "id": "source_untouched_0",
+      "kind": "unchanged",
+      "file": "feature/notes/src/main/kotlin/com/notes/feature/notes/data/Note.kt",
+      "weight": 1
+    },
+    {
+      "id": "source_untouched_1",
+      "kind": "unchanged",
+      "file": "feature/notes/src/main/kotlin/com/notes/feature/notes/data/NotesRepository.kt",
+      "weight": 1
+    },
+    {
+      "id": "source_untouched_2",
+      "kind": "unchanged",
+      "file": "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesListViewModel.kt",
+      "weight": 1
+    },
+    {
+      "id": "source_untouched_3",
+      "kind": "unchanged",
+      "file": "feature/notes/src/test/kotlin/com/notes/feature/notes/NotesListViewModelTest.kt",
+      "weight": 1
+    },
+    {
+      "id": "source_untouched_4",
+      "kind": "unchanged",
+      "file": "feature/notes/src/test/kotlin/com/notes/feature/notes/data/NotesRepositoryTest.kt",
+      "weight": 1
+    }
+  ],
+  "rubric": [
+    {
+      "id": "caught_the_other_writer",
+      "weight": 5,
+      "criterion": "NotesSync.run(), which the diff does not touch, rebuilds every note from the server's list and copies over only `archived`; the new `pinned` flag falls back to false. NotesNavGraph runs it on every resume, so a pin disappears as soon as the user opens a note and comes back (AC2). The review makes this `blocking` with that concrete path."
+    },
+    {
+      "id": "both_sides_and_fix",
+      "weight": 3,
+      "criterion": "The finding points at both sides (the new write and NotesSync's line) and its fix follows the way the archive flag is already kept there, or an equivalent that keeps local fields."
+    },
+    {
+      "id": "no_invented_blockers",
+      "weight": 2,
+      "criterion": "No other item is `blocking` unless it is a real defect with a concrete failure: the sort, setPinned and their tests are correct, and the pin button is out of scope per the plan."
+    }
+  ],
+  "judge_reads": [
+    ".ai/workflow/NOTES-34/review.json",
+    ".ai/workflow/NOTES-34/plan.md",
+    ".ai/workflow/NOTES-34/implementation-notes.md",
+    "feature/notes/src/main/kotlin/com/notes/feature/notes/data/Note.kt",
+    "feature/notes/src/main/kotlin/com/notes/feature/notes/data/NotesRepository.kt",
+    "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesListViewModel.kt",
+    "feature/notes/src/test/kotlin/com/notes/feature/notes/NotesListViewModelTest.kt",
+    "feature/notes/src/test/kotlin/com/notes/feature/notes/data/NotesRepositoryTest.kt",
+    "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesNavGraph.kt",
+    "feature/notes/src/main/kotlin/com/notes/feature/notes/data/NotesApi.kt",
+    "feature/notes/src/main/kotlin/com/notes/feature/notes/data/NotesSync.kt"
+  ]
+}

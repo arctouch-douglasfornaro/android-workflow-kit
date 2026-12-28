@@ -66,6 +66,10 @@ first.
   look-only change: the render or device capture proves it, so no test is expected). A test that passes
   without the change (asserts a constant or a mock's own stub, never reaches the new branch) is
   not proof: name the case it misses.
+- For each test the diff adds or changes, find the smallest wrong change to the code it would still pass
+  with (an inverted branch the fixture never reaches, a dropped call or field, a list checked only by its
+  size). When that wrong change would break an AC or what the change is for, it is a `concern`: name the
+  wrong change and the missing assertion or fixture. Otherwise leave it out.
 - Invented business rules, scope leak, unrelated edits, removed/weakened tests.
 - The project's standard: every Blocking convention; any departure from `plan.md`'s pattern to
   copy, or from a Code patterns row, without a reason in the notes; parity with the sibling feature
@@ -76,6 +80,14 @@ first.
 - Outside the diff: callers of every changed public symbol, DI bindings and scopes, stored data
   (schemas, serialized payloads, preference keys), navigation routes and deep links, shared
   singletons. A renamed or removed symbol: grep the **old** name.
+- Shared state the diff writes (a flow, repository, cache, preference, table, singleton): the bug is
+  often in code the diff does not touch. Grep every other reader and writer of that state (refresh and
+  sync, logout, older writers, observers), read each one, and ask what it assumes that the new write
+  breaks: a guard that compares with an earlier snapshot (fooled when the value goes A, B, A), two
+  operations that overlap (an update and a refresh, a write and logout, a retry and the request in
+  flight), a lock one writer does not take, an old path that overwrites the new one. Write such a finding
+  as the numbered steps that break it, with file:line for each side, and look for a guard the older code
+  already has: reusing it is the fix. How often that order happens sets its severity (*Severity*).
 - The rest (correctness, coroutines, lifecycle, Compose, error handling, security, strings) as a
   senior Android reviewer would; the Severity line below decides what is worth raising.
 - A rule is the repo's only when it is written in the repo (AGENTS.md, CLAUDE.md, docs, the
@@ -102,6 +114,8 @@ first.
 - A possible security problem (a secret, an auth bypass, PII in logs, an exported component) is
   `blocking` with `security: true`, so the orchestrator tells the developer to raise it in the
   team's security channel.
+- A test gap alone (no test, or a weak one, while the code does the right thing) is a `concern`, never
+  `blocking`: nothing fails for the user. It blocks only together with the wrong behavior it hides.
 - A doubt only someone else can settle (what the server sends, how a device behaves) whose bad answer would
   be a crash, lost data or a wrong screen is a `concern` with `inferred: true` (*Writes*), never a
   `suggestion` or a question without the mark.
