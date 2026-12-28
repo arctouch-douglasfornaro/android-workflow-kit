@@ -864,6 +864,24 @@ def delta_start(target: Path, previous: str, base: str) -> str:
     return tree if merged.returncode in {0, 1} and re.fullmatch(r"[0-9a-f]{40,64}", tree) else previous
 
 
+def untrusted_head(target: Path, pr: dict[str, Any], base: str, head: str) -> list[str]:
+    """Why this head is not checked out without the developer's OK: the worktree is built and run on this
+    machine, and a link in it can point an agent at a file outside. Never for the developer's own PR."""
+    if (pr.get("author") or {}).get("login") == pr.get("viewer"):
+        return []
+    why = ["the PR comes from a fork: the review builds and runs its code on this machine"] if pr.get("isCrossRepository") else []
+    # `:<old mode> <new mode> <old> <new> <status>\0<path>\0`
+    raw = _git(target, "diff", "--raw", "--no-renames", "-z", base, head)
+    if raw.returncode != 0:
+        raise ValueError(f"git diff failed: {raw.stderr.strip()[-300:]}")
+    fields = raw.stdout.split("\0")
+    links = [path for row, path in zip(fields[::2], fields[1::2]) if row.split(" ")[1:2] == ["120000"]]
+    if links:
+        why.append("the PR adds or changes a symbolic link, which can point at a file outside the worktree: "
+                   + ", ".join(links[:5]) + (f" and {len(links) - 5} more" if len(links) > 5 else ""))
+    return why
+
+
 def _clean(target: Path) -> bool:
     return not _git(target, "status", "--porcelain", "--untracked-files=no").stdout.strip()
 
@@ -961,9 +979,11 @@ def device_carried(agent_dir: Path, context: dict[str, Any], state: dict[str, An
 
 
 def start(main_target: Path, pr_ref: str, worktree: Path | None = None, download: bool = True,
-          preview_only: bool = False) -> dict[str, Any]:
+          preview_only: bool = False, allow_untrusted: bool = False) -> dict[str, Any]:
     """Worktree at the PR head plus everything the review reads. A second `start` on the same PR
-    (new commits) moves the worktree to the new head and keeps what was posted, for a delta round."""
+    (new commits) moves the worktree to the new head and keeps what was posted, for a delta round.
+    A fork or a new symbolic link is not checked out before the developer's OK (`allow_untrusted`),
+    which covers that head only."""
     from android_workflow.watch import _remote, github_env
 
     main_target = main_target.resolve()
@@ -983,6 +1003,12 @@ def start(main_target: Path, pr_ref: str, worktree: Path | None = None, download
     path = (worktree or main_target.parent / f"wt-review-PR-{number}").resolve()
     body = pr.get("body") or ""
     claims = claims_hash(pr.get("title") or "", body, jira_keys(pr.get("title") or "", body, pr.get("headRefName") or ""))
+
+    untrusted = untrusted_head(main_target, pr, _merge_base(main_target, pr["baseRefName"], head), head)
+    if untrusted and not allow_untrusted and _read(run_dir(path, run_id(number)) / STATE_FILE).get("untrusted_ok") != head:
+        return {"status": "untrusted", "pr": number, "head": head, "why": untrusted,
+                "next": "nothing was checked out: ask the developer, naming each `why`; only on their OK, the same command "
+                        "with --allow-untrusted"}
 
     bootstrap: dict[str, Any] = {}
     if (path / ".git").exists():
@@ -1074,6 +1100,8 @@ def start(main_target: Path, pr_ref: str, worktree: Path | None = None, download
     else:
         state.setdefault("round", 1)
     state["claims"] = claims
+    if untrusted:
+        state["untrusted_ok"] = head
 
     checks_commit, checks = checks_of(pr)
     comments = [node.get("body") or "" for node in ((pr.get("comments") or {}).get("nodes")) or []]
@@ -3693,7 +3721,8 @@ def dispatch(target: Path, args: Any) -> tuple[dict[str, Any], int]:
         if args.dry_run:
             raise ValueError("use review next --dry-run to inspect the next action")
         if args.pr:
-            started = start(target, args.pr, worktree=args.worktree, download=not args.no_media, preview_only=True)
+            started = start(target, args.pr, worktree=args.worktree, download=not args.no_media, preview_only=True,
+                            allow_untrusted=args.allow_untrusted)
             if started["status"] != "ready":
                 return started, 1
             bootstrap = started.get("bootstrap") or {}
@@ -3703,7 +3732,8 @@ def dispatch(target: Path, args: Any) -> tuple[dict[str, Any], int]:
         result = ReviewDriver(target, host=host_for(target, args.agent), no_device=args.no_device).drive()
         return result, 0 if result["status"] in {"drafted", "done", "handoff"} else 1
     if action == "start":
-        result = start(target, args.pr, worktree=args.worktree, download=not args.no_media)
+        result = start(target, args.pr, worktree=args.worktree, download=not args.no_media,
+                       allow_untrusted=args.allow_untrusted)
         return result, 0 if result["status"] == "ready" else 1
     if action == "next":
         from android_workflow.cli import returned_of

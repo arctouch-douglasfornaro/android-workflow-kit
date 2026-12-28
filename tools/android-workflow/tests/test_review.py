@@ -401,6 +401,43 @@ class DeltaAfterANewBaseTests(unittest.TestCase):
         self.assertEqual(sorted(context["delta_files"]), sorted([self.OTHERS, REPO]))
 
 
+class UntrustedHeadTests(unittest.TestCase):
+    def _start(self, project: "Project", allow: bool = False, **fields: object) -> dict:
+        with mock.patch.object(review, "fetch_pr", return_value=fake_pr(project.head, **fields)), \
+                mock.patch.object(review, "signed_media", return_value={}):
+            return review.start(project.main, "7", allow_untrusted=allow)
+
+    def test_a_fork_is_not_checked_out_before_the_ok(self) -> None:
+        with Project({REPO: "x\n"}) as project:
+            asked = self._start(project, isCrossRepository=True)
+            self.assertEqual(asked["status"], "untrusted")
+            self.assertIn("fork", asked["why"][0])
+            self.assertFalse((project.root / "wt-review-PR-7").exists())
+            self.assertEqual(self._start(project, allow=True, isCrossRepository=True)["status"], "ready")
+            # The OK stands for that head only.
+            self.assertEqual(self._start(project, isCrossRepository=True)["status"], "ready")
+            reviewed, project.head = project.head, push_fix(project)
+            self.assertEqual(self._start(project, isCrossRepository=True)["status"], "untrusted")
+            self.assertEqual(git(project.root / "wt-review-PR-7", "rev-parse", "HEAD"), reviewed)
+
+    def test_the_developers_own_fork_needs_no_ok(self) -> None:
+        with Project({REPO: "x\n"}) as project:
+            self.assertEqual(self._start(project, isCrossRepository=True, author={"login": "bob"})["status"], "ready")
+
+    def test_a_new_symbolic_link_is_not_checked_out_before_the_ok(self) -> None:
+        with Project({REPO: "x\n"}) as project:
+            clone = project.root / "linker"
+            subprocess.run(["git", "clone", "-q", str(project.root / "origin.git"), str(clone)], check=True)
+            (clone / "notes file.md").symlink_to("/etc/hosts")
+            git(clone, "add", "-A")
+            git(clone, "-c", "user.email=a@x", "-c", "user.name=A", "commit", "-qm", "link")
+            git(clone, "push", "-qf", "origin", "HEAD:refs/pull/7/head")
+            project.head = git(clone, "rev-parse", "HEAD")
+            asked = self._start(project)
+        self.assertEqual(asked["status"], "untrusted")
+        self.assertIn("notes file.md", asked["why"][0])
+
+
 def write_profile(worktree: Path) -> None:
     (worktree / ".ai").mkdir(exist_ok=True)
     (worktree / ".ai/project-profile.md").write_text("# Profile\n", encoding="utf-8")

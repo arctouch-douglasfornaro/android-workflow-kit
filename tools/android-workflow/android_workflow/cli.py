@@ -5299,6 +5299,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     review_parser.add_argument("--pr", help="start / run / status / launch / finish: PR number, URL or branch name")
     review_parser.add_argument("--worktree", type=Path, help="start / run --pr: where the review worktree goes")
     review_parser.add_argument("--no-media", action="store_true", dest="no_media", help="start / run --pr: do not download PR media")
+    review_parser.add_argument("--allow-untrusted", action="store_true", dest="allow_untrusted",
+                               help="start / run --pr: the developer agreed to check out and build this head (a fork, a new symbolic link)")
     review_parser.add_argument("--no-device", action="store_true", dest="no_device")
     review_parser.add_argument("--stay", action="store_true",
                                help="wait: keep polling here even when the autopilot follows PRs (a question still waits)")

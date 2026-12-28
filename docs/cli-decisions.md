@@ -140,6 +140,11 @@ device APK build never build in the same checkout at once.
   its markers in that tree, so the diff shows how it was solved. A git too old for `merge-tree --write-tree`
   falls back to the plain diff: too much to read is safer than too little. Commits of the default branch merged
   straight into a PR whose base is another branch stay in, since they are new there.
+- **Untrusted head** (`untrusted_head`): the inbox never launched a fork, but `review start` typed by hand built
+  one with no question. It now answers `untrusted` before the checkout for a fork or an added or changed symbolic
+  link (an agent reading the worktree would follow it to a file outside). The developer's OK
+  (`--allow-untrusted`) is kept in `review-state.json` for that head only, so new commits ask again. The
+  developer's own PR is never asked about.
 - **Copied code**: a new source file that is mostly a copy of a file the PR changed or deleted (a
   split, a legacy fork) gets `RUN/copy-diff/<name>.diff` (original at the base vs the new file); the
   Reviewer explains every divergence (intended, or a finding).
