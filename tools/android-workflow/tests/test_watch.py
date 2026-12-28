@@ -1244,3 +1244,23 @@ class RemoteTests(unittest.TestCase):
             subprocess.run(["git", "-C", str(root), "remote", "add", "origin", "https://github.com/org/app.git"], check=True)
             subprocess.run(["git", "-C", str(root), "config", "url.git@github-work:.insteadOf", "https://github.com/"], check=True)
             self.assertEqual(("github.com", "org/app"), watch._remote(root))
+
+    def test_a_company_host_is_watched_when_gh_is_logged_in_there(self) -> None:
+        from android_workflow import hosts
+
+        def gh(args, **_kwargs):
+            return subprocess.CompletedProcess(args, 0 if args[:4] == ["auth", "token", "--hostname", logged] else 1, "t\n", "")
+
+        self.addCleanup(hosts._SEEN.clear)
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(watch, "_gh", side_effect=gh), \
+                mock.patch.object(hosts, "request", return_value=(404, {}, b"")):
+            root = Path(tmp)
+            subprocess.run(["git", "init", "-q", str(root)], check=True)
+            subprocess.run(["git", "-C", str(root), "remote", "add", "origin", "ssh://git@scm.example.test:22/org/app.git"],
+                           check=True)
+            logged = "scm.example.test"
+            self.assertEqual(("scm.example.test", "org/app"), watch._remote(root))
+            hosts._SEEN.clear()
+            logged = None
+            with self.assertRaisesRegex(ValueError, "GitHub only: scm.example.test is not GitHub"):
+                watch._remote(root)

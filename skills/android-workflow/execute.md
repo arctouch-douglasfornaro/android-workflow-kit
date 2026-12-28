@@ -171,7 +171,7 @@ CLI cleanup --target T [--all] [--pr N] [--base] [--dry-run]
      check), offer them as the choices and run the one the developer picks. With `create_avd` (a performance
      ticket and no AVD that renders on the GPU): run its `yes` commands only on the developer's explicit yes;
      a no or no answer → its `no` option (the run measures without frame numbers, never waits); never create an AVD otherwise.
-   - `watch` / `done`: step 5 / the summary in `SKILL.md`, *Done*; run `also` (`CLI emulator --stop`: gives the device
+   - `watch` / `done`: step 5 / the summary in `SKILL.md`, *Done* (`pr.missing`: no PR is open, so give `why` in the PR's place); run `also` (`CLI emulator --stop`: gives the device
      back and closes the emulators the workflow started that no other run is waiting for) first.
 
    When an agent returns, log its `completed` yourself (agents never run `CLI log`; see *Chat log and

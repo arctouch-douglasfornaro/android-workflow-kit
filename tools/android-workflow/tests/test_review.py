@@ -140,6 +140,45 @@ class PureRuleTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             review._fetch("https://evil.example.com/x.png", "token", 10)
 
+    def test_a_company_hosts_attachments_are_its_own_and_the_token_goes_once(self) -> None:
+        host = "scm.example.test"
+        page = f"https://{host}/user-attachments/assets/1a2b-3c"
+        old = f"https://media.{host}/user/5/files/9f-8e"
+        body = f"![a]({page}) {old}?token=x https://github.com/user-attachments/assets/77 https://media.evil.test/user/5/files/1"
+        self.assertEqual(review.media_urls(body, host=host), [page, old])
+        signed = f"https://{host}/storage/9?sig=1"
+        sent = []
+
+        def request(url, token=None, **_kwargs):
+            sent.append((url, token))
+            if url == page:
+                return 302, {"location": signed}, b""
+            return (404, {}, b"") if token else (200, {"content-type": "image/png"}, b"png")
+
+        with mock.patch.object(review.hosts, "request", side_effect=request):
+            self.assertEqual(review._fetch_from(host, page, "t", 10), (b"png", "image/png"))
+            self.assertEqual(sent, [(page, "t"), (signed, None)])
+            for elsewhere in ("https://evil.example.com/x.png", f"http://{host}/x.png", f"https://{host}:8443/x.png"):
+                with self.subTest(elsewhere), self.assertRaises(ValueError):
+                    review._fetch_from(host, elsewhere, "t", 10)
+            sent.clear()
+            review._fetch_from(host, old, "t", 10)
+            self.assertEqual(sent, [(old, None)])
+
+    def test_the_token_is_the_one_of_the_repositorys_host(self) -> None:
+        asked = []
+
+        def gh(args, env=None, **_kwargs):
+            asked.append(args)
+            return subprocess.CompletedProcess(args, 0, "company\n", "")
+
+        with mock.patch("android_workflow.watch._remote", return_value=("scm.example.test", "o/r")), \
+                mock.patch("android_workflow.watch._gh", side_effect=gh), \
+                mock.patch.dict("os.environ", {"GH_TOKEN": "public"}):
+            self.assertEqual(review._gh_token(Path("."), {"GH_HOST": "scm.example.test"}), "company")
+            self.assertEqual(review._gh_token(Path("."), {"GH_ENTERPRISE_TOKEN": "mine"}), "mine")
+        self.assertEqual(asked, [["auth", "token", "--hostname", "scm.example.test"]])
+
     def test_ci_is_trusted_only_when_required_checks_passed_on_the_head(self) -> None:
         context = {"head": "abc"}
         ok = {"name": "build", "outcome": "passed", "required": True}
@@ -1826,6 +1865,12 @@ class SignalTests(unittest.TestCase):
         with mock.patch("android_workflow.watch._gh", side_effect=replies):
             signed = review.signed_media({}, "org/app", 7)
         self.assertEqual(signed, {uuid: f"https://private-user-images.githubusercontent.com/1/2-{uuid}.mov?jwt=a&b=c"})
+        rendered = json.dumps({"body_html": f'<img src="https://media.scm.example.test/user/5/files/{uuid}?token=a&amp;b=c">'
+                                            f'<img src="https://media.evil.test/user/5/files/{uuid}?token=a">'})
+        replies = [subprocess.CompletedProcess([], 0, rendered, ""), subprocess.CompletedProcess([], 0, "[]", "")]
+        with mock.patch("android_workflow.watch._gh", side_effect=replies):
+            signed = review.signed_media({}, "org/app", 7, "scm.example.test")
+        self.assertEqual(signed, {uuid: f"https://media.scm.example.test/user/5/files/{uuid}?token=a&b=c"})
 
 
 def thread(thread_id: str, *comments: tuple[str, str, str], resolved: bool = False) -> dict:

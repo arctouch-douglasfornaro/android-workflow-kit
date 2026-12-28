@@ -260,6 +260,12 @@ def files(agent_dir: Path, rows: list[dict[str, Any]]) -> list[str]:
     return [str(media / row[phase]) for row in rows for phase in ("before", "after") if row[phase]]
 
 
+def fingerprint(agent_dir: Path) -> dict[str, str]:
+    """`{capture: sha256}` of what the run shows now, to tell a round with new captures from one without."""
+    media = agent_dir / "media"
+    return {row[phase]: _sha(media / row[phase]) for row in captures(agent_dir) for phase in ("before", "after") if row[phase]}
+
+
 def unpaired(rows: list[dict[str, Any]]) -> list[str]:
     # A JVM render has no before by design (`render-*`): it is never reported as missing its pair.
     return [f"{row['name']} ({'before' if row['before'] else 'after'} only)"
@@ -273,9 +279,7 @@ def apply(agent_dir: Path, body: str, spec: dict[str, Any],
     rows = captures(agent_dir)
     attach = None
     if upload:
-        media = agent_dir / "media"
-        hashes = {row[phase]: _sha(media / row[phase]) for row in rows for phase in ("before", "after") if row[phase]}
-        attach = {"ledger": ledger(agent_dir), "hashes": hashes}
+        attach = {"ledger": ledger(agent_dir), "hashes": fingerprint(agent_dir)}
     text = fill(body, rows, "ui" in (spec.get("surfaces") or []), attach)
     if not rows:
         return text, None

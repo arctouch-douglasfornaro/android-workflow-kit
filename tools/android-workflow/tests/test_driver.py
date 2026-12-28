@@ -292,6 +292,11 @@ class DriverTest(unittest.TestCase):
         self.assertEqual(implementers[1]["resume"], "s-aw-implementer")
         self.assertIn('ids: ["G1", "R2"]', implementers[1]["prompt"])
 
+    def test_a_delivery_with_no_pr_ends_by_saying_what_is_missing(self) -> None:
+        why = "the change is committed and pushed, and the PR is not open: run `gh auth login`"
+        end = self.drive(Cli([{"next": "done", "why": why, "pr": {"status": "manual", "missing": "run `gh auth login`"}}]), Agents())
+        self.assertEqual((end["status"], end["why"]), ("done", why))
+
     def test_team_slices_are_logged_by_the_driver(self) -> None:
         cli = Cli([
             {"next": "spawn", "agent": "aw-implementer", "stage": "Implementer", "slices": ["S1", "S2"],

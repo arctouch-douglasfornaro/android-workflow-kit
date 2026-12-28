@@ -1032,6 +1032,12 @@ class RunTests(unittest.TestCase):
         (self.rundir / "delivery.json").write_text(json.dumps({"pr": {"url": "u"}}), encoding="utf-8")
         self.assertEqual(self.next()["next"], "watch")
         self.assertEqual(self.next("--no-watch")["next"], "done")
+        missing = "`gh` is not logged in there: run `gh auth login --hostname scm.example.test`"
+        (self.rundir / "delivery.json").write_text(json.dumps({"pr": {"status": "manual", "missing": missing}}), encoding="utf-8")
+        answer = self.next()
+        self.assertEqual(answer["next"], "done")  # nothing to watch
+        self.assertIn(missing, answer["why"])
+        self.assertIn("CLI deliver --target TARGET", answer["then"])
 
     def test_a_dry_run_never_writes_the_run_state(self) -> None:
         self.checked()

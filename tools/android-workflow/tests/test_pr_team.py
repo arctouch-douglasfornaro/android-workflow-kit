@@ -59,6 +59,20 @@ class TeamTests(unittest.TestCase):
         self.assertEqual(gh.edits(), [["pr", "edit", "7", "--add-reviewer", "alice,bob,org/android",
                                        "--add-assignee", "@me"]])  # never the author
 
+    def test_without_an_account_the_calls_still_go_to_the_repositorys_host(self) -> None:
+        config(self.root, {"reviewers": ["alice"]})
+        gh, hosts = FakeGh(READY), []
+
+        def answer(args, env=None, **_kwargs):
+            hosts.append((env or {}).get("GH_HOST"))
+            return gh(args)
+
+        with mock.patch("android_workflow.watch._remote", return_value=("scm.example.test", "team/app")), \
+                mock.patch("android_workflow.watch.github_env", side_effect=ValueError("no login")), \
+                mock.patch("android_workflow.watch._gh", side_effect=answer):
+            pr_team.apply(self.root, 7)
+        self.assertEqual(set(hosts), {"scm.example.test"})
+
     def test_a_draft_gets_nobody(self) -> None:
         config(self.root, {"reviewers": ["alice"]})
         gh = FakeGh({**READY, "isDraft": True})

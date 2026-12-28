@@ -311,6 +311,97 @@ class DeliverTests(unittest.TestCase):
             result = deliver(root)
         self.assertEqual(result["pr"]["status"], "manual")
 
+    def on_company_host(self, root: Path, gh: str, api: tuple = (200, {"x-github-request-id": "a"}, b"")):
+        """`origin` on a company host, pushed to a folder here, and a `gh` that runs the shell lines `gh`."""
+        from android_workflow import hosts
+
+        remote = git(root, "remote", "get-url", "origin")
+        git(root, "remote", "set-url", "origin", "git@scm.example.test:team/app.git")
+        git(root, "remote", "set-url", "--push", "origin", remote)
+        folder = Path(tempfile.mkdtemp(dir=root.parent, prefix="fakebin-"))
+        (folder / "gh").write_text(f'#!/bin/sh\necho "$GH_HOST $*" >> {folder}/calls\n{gh}\n', encoding="utf-8")
+        (folder / "gh").chmod(0o755)
+        hosts._SEEN.clear()
+        self.addCleanup(hosts._SEEN.clear)
+        for patch in (mock.patch.dict("os.environ", {"PATH": f"{folder}:/usr/bin:/bin", "GH_CONFIG_DIR": str(folder)}),
+                      mock.patch.object(hosts, "request", return_value=api)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        return folder / "calls", remote
+
+    LOGGED_IN = """case "$1 $2" in
+"auth status") echo "account dev (keyring)";;
+"auth token") echo t;;
+"api repos/team/app") ;;
+"pr view") [ -e "$GH_CONFIG_DIR/open" ] && echo '{"state": "OPEN", "url": "https://scm.example.test/team/app/pull/7", "body": ""}' || exit 1;;
+"pr create") touch "$GH_CONFIG_DIR/open"; echo https://scm.example.test/team/app/pull/7;;
+esac"""
+
+    def test_a_company_host_with_a_login_gets_its_pr(self) -> None:
+        with AndroidProject() as root:
+            finished_run(root)
+            media = run_dir(root) / "media/after"
+            media.mkdir(parents=True, exist_ok=True)
+            (media / "screen.png").write_bytes(b"png")
+            calls, _ = self.on_company_host(root, self.LOGGED_IN)
+            result = deliver(root)
+            said = calls.read_text(encoding="utf-8")
+            again = deliver(root)
+        self.assertFalse([warning for warning in again["warnings"] if "drag" in warning])  # asked once per capture
+        self.assertEqual((result["pr"]["status"], result["pr"]["url"]),
+                         ("created", "https://scm.example.test/team/app/pull/7"))
+        self.assertNotIn("missing", result["pr"])
+        self.assertNotIn("--attach", said)
+        self.assertTrue(any(line.startswith("scm.example.test pr create") for line in said.splitlines()))
+        self.assertTrue(any("drag them into the PR" in warning for warning in result["warnings"]), result["warnings"])
+
+    def test_a_pr_that_cannot_be_opened_is_named_after_the_push(self) -> None:
+        cases = {"not logged in": ("exit 1", (401, {"x-github-request-id": "a"}, b""), "gh auth login --hostname scm.example.test"),
+                 "not GitHub": ("exit 1", (404, {}, b""), "scm.example.test is not GitHub, so no PR can be opened there"),
+                 "refused": (self.LOGGED_IN.replace("touch", "echo 'Resource not accessible' >&2; exit 1; touch"),
+                             (404, {}, b""), "refused the PR: Resource not accessible")}
+        for name, (gh, api, says) in cases.items():
+            with self.subTest(name), AndroidProject() as root:
+                finished_run(root)
+                _, remote = self.on_company_host(root, gh, api)
+                result = deliver(root, subject="D-1: Show the empty state")
+                pushed = subprocess.run(["git", "-C", remote, "rev-parse", "user/D-1-change"], text=True,
+                                        capture_output=True).stdout.strip()
+                self.assertEqual((result["pr"]["status"], pushed), ("manual", result["sha"]))
+                self.assertIn(says, result["pr"]["missing"])
+                self.assertEqual(read_json(run_dir(root) / "delivery.json")["pr"], result["pr"])
+                self.assertEqual(bool(result["pr"].get("compare_url")), name != "not GitHub")
+
+    def test_the_pr_opens_from_the_pushed_commit_once_the_login_is_there(self) -> None:
+        with AndroidProject() as root:
+            finished_run(root)
+            self.on_company_host(root, "exit 1")
+            first = deliver(root, subject="D-1: Show the empty state")
+            calls, _ = self.on_company_host_again(root)
+            second = deliver(root)
+            said = calls.read_text(encoding="utf-8")
+        self.assertEqual((first["sha"], second["pr"]["status"]), (second["sha"], "created"))
+        self.assertFalse(second["committed"])
+        self.assertIn("D-1: Show the empty state", said)
+
+    def test_an_open_pr_keeps_its_record_when_the_login_ends(self) -> None:
+        with AndroidProject() as root:
+            finished_run(root)
+            calls, _ = self.on_company_host(root, self.LOGGED_IN)
+            url = deliver(root)["pr"]["url"]
+            (calls.parent / "gh").write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+            from android_workflow import hosts
+
+            hosts._SEEN.clear()
+            with self.assertRaisesRegex(ValueError, f"pushed to {url}.*gh auth login --hostname"):
+                deliver(root)
+            self.assertEqual(read_json(run_dir(root) / "delivery.json")["pr"]["url"], url)
+
+    def on_company_host_again(self, root: Path):
+        git(root, "remote", "set-url", "origin", git(root, "remote", "get-url", "--push", "origin"))
+        git(root, "config", "--unset-all", "remote.origin.pushurl")
+        return self.on_company_host(root, self.LOGGED_IN)
+
     def test_the_plans_out_of_scope_becomes_one_follow_up_line(self) -> None:
         plan = "# Steps\n\n- a\n\n## Out of scope\n- Search on the Archive screen.\n- Restoring a note (NOTES-23).\n\n# Verification\n"
         lines = pull_request_disclosures({}, {}, BODY, plan)

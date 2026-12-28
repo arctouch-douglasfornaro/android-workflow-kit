@@ -186,8 +186,8 @@ with a real model, nor in Android Studio. Expect to help it along, and look at w
 | Needed for | What |
 | --- | --- |
 | Always | Python 3.9+ (macOS already has it), `git`, and an Android project that builds with Gradle |
-| Opening the PR | `gh` (GitHub) or `glab` (GitLab), logged in. Without it you get a link to open the PR by hand. With several GitHub accounts logged in, the one that can see the repository is used (no `gh auth switch`) |
-| PR Watcher | `gh`, logged in (GitHub only) |
+| Opening the PR | `gh` (GitHub, also a GitHub Enterprise Server on your company's own host: `gh auth login --hostname HOST`) or `glab` (GitLab), logged in. Without it the change is still committed and pushed, and the run ends by saying what is missing or gives a link to open the PR by hand. With several GitHub accounts logged in, the one that can see the repository is used (no `gh auth switch`) |
+| PR Watcher | `gh`, logged in to the repository's host (GitHub only, GitHub Enterprise Server included) |
 | Device check | A phone or emulator in `adb devices`, or just an emulator created once in Android Studio (Device Manager): the workflow opens it when nothing is connected. Maestro is installed automatically on first use |
 | Jira tickets | A Jira connector (MCP) in your coding tool, so the ticket text is fetched for you |
 | An app behind a login | Test accounts by kind (e.g. `free`, `pro`) and the app's login flow, `.ai/flows/_login.yaml`: `android-workflow accounts init --target .` adds an empty entry per kind for you to fill, in a local file outside the repo. Agents never see the credentials |

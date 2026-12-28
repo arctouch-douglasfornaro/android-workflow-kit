@@ -607,7 +607,8 @@ pr status|wait|reply|rerequest|ci|sync|merge|release --target APP [--pr N] [--st
 - `ci --check NAME --as ours|unrelated|rerun` records a failing check's verdict (`rerun`: GitHub Actions,
   once). `sync [--continue]` merges the PR branch and then the base in and pushes, never rebasing or
   force-pushing.
-- `merge` merges only when a fresh read is ready, at the checked head, never with `--admin`. GitHub only; with
+- `merge` merges only when a fresh read is ready, at the checked head, never with `--admin`. GitHub only, on
+  github.com or a company's own GitHub host (found by the `gh` login or the host's API, never by its name); with
   several `gh` accounts the one that sees the repository is used.
 
 ### review
@@ -621,7 +622,7 @@ review start|next|ci|draft|edit|post|answer|device|wait|release|status --target 
 - `wait`/`release` hand a reviewed PR to the autopilot like `pr wait`/`pr release`;
 - `start --pr N` checks the open PR out in a worktree at its head (`wt-review-PR-<n>`) and writes
   `RUN/pr-context.json` (PR text, files, checks, earlier threads, the template's checklist, the UI-change rule)
-  plus the PR's media in `RUN/media/pr/` (GitHub attachment hosts only, the token never sent elsewhere);
+  plus the PR's media in `RUN/media/pr/` (attachments of the repository's own GitHub host only, the token never sent elsewhere);
 - `next` returns the one thing to do; `ci [--wait]` trusts CI when every required check passed on the head;
 - `draft` writes `RUN/review-draft.md` with the verdict by code and at most `review.max_inline_comments` (10,
   max 15) inline comments;
