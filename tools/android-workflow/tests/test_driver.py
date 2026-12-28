@@ -631,6 +631,19 @@ class DriverTest(unittest.TestCase):
         order = [call[0] if call[0] != "pr" else " ".join(call[:2]) for call in cli.calls]
         self.assertLess(order.index("gate"), [i for i, name in enumerate(order) if name == "pr sync"][-1])
 
+    def test_new_captures_on_the_pr_send_the_watcher_to_check_the_description(self) -> None:
+        (self.run_dir / "pr-feedback.json").write_text(json.dumps(
+            {"changes": [{"id": "c1", "what": "new bar"}], "ask_user": []}), encoding="utf-8")
+        cli = Cli([{"next": "watch", "command": "CLI pr wait --target TARGET"}] * 3,
+                  pr_waits=[{"action": "respond", "items": 1, "ci": []}, {"action": "merged"}],
+                  others={"pr feedback": {"status": "ok", "changes": 1},
+                          "deliver": {"sha": "f00d", "description": {"check": True}}})
+        states = iter([{"finished_fingerprint": "old"}, {"finished_fingerprint": "new"}])
+        with mock.patch("android_workflow.cli.load_state", side_effect=lambda target: next(states, {})):
+            agents = Agents()
+            self.assertEqual(self.drive(cli, agents)["status"], "merged")
+        self.assertEqual(sum("mode: describe" in item["prompt"] for item in agents.launched), 1)
+
     def test_pr_wait_counts_its_new_items_and_the_driver_takes_the_count(self) -> None:
         """`pr wait` prints its compact form: `items` is a count, `ci` a list. The driver crashed on it."""
         (self.run_dir / "pr-feedback.json").write_text(json.dumps({"changes": [], "ask_user": []}), encoding="utf-8")

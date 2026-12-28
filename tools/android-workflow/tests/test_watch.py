@@ -815,6 +815,19 @@ class PrBodySectionTests(unittest.TestCase):
                                        "🤖 Generated with [Claude Code](https://claude.com/claude-code)\n"))
         self.assertEqual(watch.replace_section("", "Notes", "x"), "## Notes\n\nx\n")
 
+    def test_a_replaced_section_keeps_a_persons_image_but_not_the_workflows_rows_or_a_template_tip(self) -> None:
+        asset = "https://github.com/user-attachments/assets/"
+        body = ("### Screenshots\n\nScreen | Before | After\n---|---|---\n"
+                f"home-list | — | ![home-list after]({asset}old)\n"
+                f'home-flow | <video src="{asset}clip" controls></video> | —\n\n'
+                f"![my own shot]({asset}mine)\n\n"
+                '<!-- TIP\n<video src="video url here"/>\n-->\n\n### Notes\nKeep.\n')
+        text = watch.replace_section(body, "### Screenshots", "New UI only.")
+        self.assertIn(f"![my own shot]({asset}mine)", text)
+        for gone in ("home-list", "home-flow", "video url here"):
+            self.assertNotIn(gone, text)
+        self.assertIn("### Notes\nKeep.", text)
+
     def test_the_command_edits_the_live_body_and_the_local_copy(self) -> None:
         with AndroidProject() as root:
             finished_run(root)

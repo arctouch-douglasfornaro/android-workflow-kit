@@ -12,7 +12,7 @@ wrote and decide what to do about it. The developer will see every word you post
 
 ## Inputs
 
-- `TARGET`, `RUN`, CLI (`python3 ~/.ai/bin/android-workflow`), mode `triage`, `reply` or `review`.
+- `TARGET`, `RUN`, CLI (`python3 ~/.ai/bin/android-workflow`), mode `triage`, `reply`, `describe` or `review`.
 - `RUN/pr-inbox.json`: `items` (new comments: `id`, `kind` thread|comment|review, `author`, `bot`,
   `ai` (an AI wrote it: a bot, or a person's account with an AI signature line), `path`/`line`, `body`, the thread's earlier `conversation`) and `ci` (failing checks: `name`,
   `required`, `url`, `log` when there is one).
@@ -122,6 +122,22 @@ re-requested`, run `CLI pr rerequest --target TARGET --reviewer <login>` for eac
 what the PR description says: rewrite only that section, starting from it as it is in
 `RUN/pr-description.md`, into `RUN/pr-section.md`, and run `CLI pr body --target TARGET --section "<its
 heading>" --file RUN/pr-section.md`. Never rewrite the whole body.
+
+## Mode `describe`
+
+New captures are on the PR because the UI changed, and its text was kept. `CLI deliver` already took the
+old captures out of the screenshot table: never edit that section. Read `RUN/pr-description.md` (the PR as
+it is now) against `git diff origin/<base>...HEAD`, `RUN/implementation-notes.md` and
+`RUN/device-report.md`, and rewrite with `CLI pr body` (as in `reply`) each section that:
+
+- describes the UI or behavior of an earlier round, or says twice what changed: one description, of what
+  ships now, in the section that already holds it;
+- reports checks, measurements or test counts of an earlier round: keep only what this round's files
+  show. A `### Performance` table whose flows are not in `RUN/perf-report.md` becomes that report, or one
+  line saying it was not measured again on the new UI.
+
+Keep links, decisions, checkboxes and any text that is still true, word for word. Never add a section.
+Nothing outdated → change nothing. Return the headings you rewrote.
 
 ## Mode `review` (android-review: someone else's PR that we reviewed)
 

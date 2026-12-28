@@ -6,7 +6,8 @@ it and swaps the path for the asset URL. `RUN/media-uploads.json` remembers each
 hash, so the next `deliver` reuses the URL and uploads only a capture that changed. Without uploads
 each cell names the file and the developer drags it into the PR. The section is rebuilt on every
 `deliver`, so it always matches the captures on disk. Rows a person filled (an image URL or tag the
-workflow did not upload) are kept as they are.
+workflow did not upload) are kept as they are; a row the workflow wrote in an earlier round leaves the PR
+once its captures are no longer the current ones, even when the upload ledger was lost with its worktree.
 """
 
 from __future__ import annotations
@@ -20,6 +21,8 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Any
+
+from android_workflow.paths import MANIFEST_NAME
 
 IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp")
 VIDEO_SUFFIXES = (".mp4", ".webm")
@@ -35,11 +38,14 @@ REF = re.compile(r"!?\[((?:\\.|[^\]\\])*)\]\(([^)\s]+)\)")
 # An uploaded clip shown as a player: `<video src="<asset url>" controls></video>`.
 VIDEO_TAG = re.compile(r'<video\s+src="([^"]+)"[^>]*>\s*</video>')
 ASSET_URL = re.compile(r"https://[^\s)\"'<>|]+")
+UPLOADED = "https://github.com/user-attachments/assets/"
+CAPTURE_NAME = re.compile(r"^[A-Za-z0-9._]+(?:-[A-Za-z0-9._]+)+$")  # how the workflow names one: `home-empty-list`
 
 
 def captures(agent_dir: Path) -> list[dict[str, Any]]:
     """One row per capture name and kind: `{name, kind, before, after}` with paths relative to `media/`."""
     media = agent_dir / "media"
+    superseded = _superseded(media)
     found: dict[tuple[str, str], dict[str, Any]] = {}
     for phase in ("before", "after"):
         folder = media / phase
@@ -52,7 +58,19 @@ def captures(agent_dir: Path) -> list[dict[str, Any]]:
             kind = "video" if suffix in VIDEO_SUFFIXES else "image"
             row = found.setdefault((path.stem, kind), {"name": path.stem, "kind": kind, "before": None, "after": None})
             row[phase] = f"{phase}/{path.name}"
-    return [found[key] for key in sorted(found, key=lambda key: (key[0], key[1] != "image"))]
+    return [found[key] for key in sorted(found, key=lambda key: (key[0], key[1] != "image"))
+            if found[key]["after"] or key[0] not in superseded]
+
+
+def _superseded(media: Path) -> set[str]:
+    """Names whose `after` an earlier round took and a later one archived: with no new `after`, the `before`
+    left on disk pairs with a UI that no longer ships."""
+    try:
+        history = json.loads((media / MANIFEST_NAME).read_text(encoding="utf-8")).get("history") or []
+    except (OSError, ValueError, AttributeError):
+        return set()
+    return {str(item.get("name")) for entry in history if isinstance(entry, dict)
+            for item in entry.get("items") or [] if isinstance(item, dict)}
 
 
 def _cells(line: str) -> list[str]:
@@ -112,6 +130,31 @@ def _ours(line: str, urls: set[str]) -> str:
     """`line` without the references the workflow wrote (local `media/` paths and URLs it uploaded)."""
     line = VIDEO_TAG.sub(lambda m: "" if m.group(1) in urls else m.group(0), line)
     return REF.sub(lambda m: "" if m.group(2).startswith("media/") or m.group(2) in urls else m.group(0), line)
+
+
+def capture_row(line: str) -> bool:
+    """A table row the workflow itself wrote, told by its shape when the ledger does not know its URLs: a
+    capture name, then only cells holding `—`, that capture's own reference or an uploaded clip's player."""
+    cells = _cells(line)
+    if len(cells) < 3 or not CAPTURE_NAME.match(cells[0]):
+        return False
+    alts = {_alt(cells[0], phase, kind) for phase in ("before", "after") for kind in ("image", "video")}
+
+    def ours(cell: str) -> bool:
+        ref, clip = REF.fullmatch(cell), VIDEO_TAG.fullmatch(cell)
+        if ref:
+            return ref.group(1) in alts and ref.group(2).startswith((UPLOADED, "media/"))
+        return bool(clip) and clip.group(1).startswith(UPLOADED) and cell == video_tag(clip.group(1))
+
+    filled = [cell for cell in cells[1:] if cell not in {"", "—"}]
+    return bool(filled) and all(ours(cell) for cell in filled)
+
+
+def dropped(before: str, after: str) -> list[str]:
+    """Names of the workflow's capture rows in `before` that `after` no longer has as they were."""
+    left = {line.strip() for line in after.split("\n")}
+    return sorted({_cells(line)[0] for line in before.replace("\r\n", "\n").split("\n")
+                   if capture_row(line) and line.strip() not in left})
 
 
 def _section(lines: list[str]) -> tuple[int, int] | None:
@@ -187,7 +230,8 @@ def fill(body: str, rows: list[dict[str, Any]], ui: bool, attach: dict[str, Any]
         header_index, stop, header = table
         # A row is a person's when it still holds an image after the workflow's own references are taken out.
         urls = {entry["url"] for entry in (attach or {}).get("ledger", {}).values()}
-        filled = [line for line in lines[header_index + 2:stop] if FILLED.search(_ours(line, urls))]
+        filled = [line for line in lines[header_index + 2:stop] if FILLED.search(_ours(line, urls))
+                  and not (attach and capture_row(line))]
         piped = lines[header_index].strip().startswith("|")
         listed = [line for line in lines[header_index + 2:stop]]
         posted = (attach or {}).get("ledger", {})
@@ -201,7 +245,9 @@ def fill(body: str, rows: list[dict[str, Any]], ui: bool, attach: dict[str, Any]
                     and all(path in posted and posted[path].get("sha256") == hashes.get(path) for path in shots))
 
         missing = [row for row in rows if not any(row["name"] in _cells(line) for line in filled) and not removed(row)]
-        lines[header_index + 2:stop] = filled + _rows(header, missing, piped, attach)
+        # Capture rows left below the table by an earlier edit are the workflow's too, never a second table.
+        rest = [line for line in lines[stop:end] if not (attach and capture_row(line))]
+        lines[header_index + 2:end] = filled + _rows(header, missing, piped, attach) + rest
     else:
         built = ["Screen | Before | After", "---|---|---", *_rows(["Screen", "Before", "After"], rows, False, attach)]
         lines[start + 1:start + 1] = ["", *built]

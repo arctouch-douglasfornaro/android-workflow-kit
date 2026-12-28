@@ -232,7 +232,9 @@ CLI cleanup --target T [--all] [--pr N] [--base] [--dry-run]
       asks every reviewer who commented or requested changes without approving to review again). Then resume
       `aw-pr-watcher` mode `reply` with the pushed `sha` and the change IDs (`--keep-body` keeps the
       developer's edits; when the round changes what the description says, the watcher updates that
-      section with `CLI pr body`). A gate or review that stays
+      section with `CLI pr body`). `deliver` answers `description.check` (new captures went up: the UI
+      changed) → first resume `aw-pr-watcher` mode `describe`, in every round, also one that started from
+      the developer's own note. Never add a section about the new UI below the old text. A gate or review that stays
       red after its fix rounds: push nothing, tell the developer what is open, keep watching.
     - `sync` (`behind` or `conflict`): `CLI pr sync --target TARGET`, at once and without asking. A
       conflict comes before open comments and pending questions; a `respond` with `conflict: true` means

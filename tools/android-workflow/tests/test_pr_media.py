@@ -387,6 +387,48 @@ class KeepBodyUploadsNewCapturesTests(unittest.TestCase):
         self.assertFalse(any(line.startswith("pr edit") for line in calls))
         self.assertEqual(body.read_text(encoding="utf-8"), live)
 
+    def stale_table(self) -> str:
+        asset = "https://github.com/user-attachments/assets/"
+        return (self.PROSE + "### Screenshots\n\nScreen | Before | After\n---|---|---\n"
+                f"old-bar | ![old-bar before]({asset}b0) | ![old-bar after]({asset}a0)\n"
+                f'old-flow | — | <video src="{asset}v0" controls></video>\n'
+                f"by hand | — | ![mine]({asset}m0)\n"
+                f"flow | — | {pr_media.video_tag(asset + 'a1')}\n\n"
+                f"old-bar | ![old-bar before]({asset}b0) | —\n\n### Notes\nKeep me.\n")
+
+    def test_captures_of_the_old_ui_leave_the_pr_even_when_the_ledger_does_not_know_them(self) -> None:
+        root = Path(tempfile.mkdtemp(prefix="aw-keep-"))
+        self.uploaded_after(root)  # the ledger knows only `flow`: the worktree was made again
+        result, calls, _ = self.open_pr(root, self.stale_table(), {})
+        sent = (root / "sent.md").read_text(encoding="utf-8")
+        self.assertEqual(result["media_replaced"], ["old-bar", "old-flow"])
+        self.assertNotIn("old-", sent)
+        self.assertIn("by hand | — | ![mine]", sent)
+        self.assertEqual(sent.count("flow | — | <video"), 1)
+        self.assertTrue(sent.startswith(self.PROSE))
+        self.assertIn("### Notes\nKeep me.", sent)
+        self.assertFalse(any("--attach" in line for line in calls))  # nothing new to upload
+
+    def test_a_before_whose_after_was_archived_is_not_evidence_any_more(self) -> None:
+        root = Path(tempfile.mkdtemp(prefix="aw-keep-"))
+        media(root, {"before/old-bar.png": "", "before/removed-screen.png": "", "after/new-bar.png": ""})
+        (root / "media/manifest.json").write_text(__import__("json").dumps(
+            {"items": [], "history": [{"items": [{"name": "old-bar", "phase": "after"}]}]}), encoding="utf-8")
+        self.assertEqual([row["name"] for row in pr_media.captures(root)], ["new-bar", "removed-screen"])
+        media(root, {"after/old-bar.png": ""})
+        self.assertIn("old-bar", [row["name"] for row in pr_media.captures(root)])
+
+    def test_new_captures_ask_for_the_prose_to_be_checked(self) -> None:
+        for refreshed in (True, False):
+            with AndroidProject() as root:
+                finished_run(root, body=self.PROSE)
+                with mock.patch("android_workflow.delivery.remote_host", return_value=("github", "x")), \
+                        mock.patch("android_workflow.delivery.open_pull_request",
+                                   return_value={"status": "updated", "url": "u", "body": "kept",
+                                                 **({"media_refreshed": True} if refreshed else {})}):
+                    result = deliver(root, keep_body=True)
+            self.assertEqual("description" in result, refreshed)
+
     def test_deliver_keep_body_still_hands_the_captures_to_upload(self) -> None:
         with AndroidProject() as root:
             finished_run(root, body=TEMPLATE)

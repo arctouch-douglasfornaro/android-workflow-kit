@@ -237,7 +237,8 @@ def open_pull_request(
     (`media/...`) with `gh --attach`; when that fails before anything went up, the references become file
     names to drag and the PR is opened without them. With uploads, the local body mirrors the PR after.
     `keep_body` keeps the open PR's description, except that `refresh_media` (the live body → the body with
-    its screenshot section rebuilt) still uploads a capture that is new or changed since its last upload."""
+    its screenshot section rebuilt) still uploads a capture that is new or changed since its last upload and
+    takes out the rows of captures that no longer show what ships."""
     cli = {"github": "gh", "gitlab": "glab"}.get(host)
     if not cli or not shutil.which(cli):
         return {"status": "manual", "compare_url": compare_url(remote, branch, base),
@@ -324,8 +325,11 @@ def open_pull_request(
                 result["body"] = "kept"
                 final = live  # kept as it is on the PR, and mirrored locally below
                 refreshed = refresh_media(live) if refresh_media and attach and live.strip() else live
-                if refreshed.strip() != live.strip() and pr_media.pending(agent_dir, refreshed):
+                stale = pr_media.dropped(live, refreshed)
+                if refreshed.strip() != live.strip() and (stale or pr_media.pending(agent_dir, refreshed)):
                     result["media_refreshed"] = True
+                    if stale:
+                        result["media_replaced"] = stale
                     final = publish(refreshed)
             else:
                 # The description on the PR now wins: edits made there after the last post are kept, and only
@@ -432,6 +436,9 @@ def _videos_as_players(target: Path, agent_dir: Path, body_file: Path, branch: s
         return 0
 
 
+DESCRIPTION_CHECK = (
+    "this round put new captures on the PR and kept its text: spawn aw-pr-watcher mode `describe`, which rewrites "
+    "each section that still describes the old UI or its old evidence (`CLI pr body --section`)")
 CHECKBOX = re.compile(r"^(\s*[-*]\s+\[)([ xX])(\]\s+)(.*)$")
 COMMENT = re.compile(r"<!--(.*?)-->")
 STRINGS_FILE = re.compile(r"(^|/)res/values[^/]*/strings[^/]*\.xml$")
@@ -979,6 +986,9 @@ def deliver(
         if keep_body and upload and media else None,
     )
     result["pr"] = pr
+    if keep_body and pr.get("media_refreshed"):
+        # New captures mean the screen changed: the prose kept as it is may still describe the old one.
+        result["description"] = {"check": True, "then": DESCRIPTION_CHECK}
     add_team(target, host, pr, branch, warnings)
     if keep_body and host == "github" and pr.get("status") == "updated" and not pr.get("draft"):
         rerequest_reviewers(target, pr, warnings)

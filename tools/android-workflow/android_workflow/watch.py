@@ -996,6 +996,7 @@ def rerequest_after_push(target: Path, number: int | None = None) -> dict[str, A
 POSTED_BODY_FILE = "pr-body-posted.md"  # the description the workflow last published on the PR
 HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
 FENCE = re.compile(r"^\s*(```|~~~)")
+COMMENT = re.compile(r"<!--.*?-->", re.S)
 IMAGE = re.compile(r"!\[[^\]]*\]\([^)]+\)|<img\s|<video\s|github\.com/user-attachments/", re.I)
 
 
@@ -1020,7 +1021,8 @@ def section_end(lines: list[str], level: int) -> int:
 def replace_section(body: str, heading: str, section: str) -> str:
     """`body` with only the section under `heading` replaced by `section`: from the heading to the next
     heading of the same or a higher level; everything else is kept, and so is an image the developer added
-    inside that section when the new text lacks it.
+    inside that section when the new text lacks it. A capture row the workflow wrote and a tip in an
+    HTML comment are not the developer's: replaced with the section.
 
     `heading` is `## Title` or `Title`; `section` may start with the heading itself. A heading the body
     lacks is added as a new section at the end, above the project's attribution footer when it has one."""
@@ -1057,7 +1059,11 @@ def replace_section(body: str, heading: str, section: str) -> str:
                    len(lines))
         head_line = lines[start]
         # An image the developer dropped into this section stays, unless the new text already has it.
-        images = [line for line in lines[start + 1:end] if IMAGE.search(line) and line.strip() not in text]
+        from android_workflow.pr_media import capture_row
+
+        section_lines = COMMENT.sub("", "\n".join(lines[start + 1:end])).split("\n")
+        images = [line for line in section_lines
+                  if IMAGE.search(line) and line.strip() not in text and not capture_row(line)]
         text = "\n\n".join(part for part in (text, "\n".join(images)) if part)
         new = [head_line, ""] + ([text, ""] if text else [])
         if end == len(lines):

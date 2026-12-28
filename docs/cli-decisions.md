@@ -459,8 +459,15 @@ on the device.
   deliveries write the tag directly.
 - **Feedback rounds.** `deliver --keep-body` keeps the PR's prose, but a capture new or changed since its
   upload (`RUN/media-uploads.json`, by SHA-256) still goes up, or the PR would show the old clip after a
-  fix. When one does, the whole screenshot section is rebuilt, so a hand edit to that section on the PR
-  is lost; the rest of the body is left alone. Nothing new: no `pr edit` at all.
+  fix. When one does, the screenshot table is rebuilt from the current captures; a row a person filled
+  stays, and so does the rest of the body. Nothing new and nothing old: no `pr edit` at all.
+- **The UI changed after the PR opened.** Only the current captures are evidence. A row the workflow wrote
+  earlier leaves the PR when its capture is gone or was archived (`archive_stale_after`), and so does a
+  `before` whose `after` was archived with no new one. The ledger cannot be the only proof that a row is
+  ours: a worktree made again starts without it, and the old rows then passed for a person's. The row's
+  shape (capture name, the alt text or player `pr_media` writes, a GitHub asset URL) tells instead. The
+  prose needs judgment, so `deliver --keep-body` answers `description.check` whenever captures changed and
+  the PR Watcher (mode `describe`) rewrites the sections that still describe the old UI.
 
 ## android-workflow: Performance tickets
 
@@ -741,13 +748,6 @@ instead of blaming a stage. Nothing stops or retries because of a sleep: the run
 - It never blocks: unattended review sessions call `setup` too, and only android-workflow asks.
 
 
-## The workflow never undoes what the developer changed in the PR description
-
-- A capture row deleted from the PR's Before/After table stays deleted: when every capture of that row
-  already went up to this PR unchanged (same hash in `media-uploads.json`) and the row is gone from the
-  table, `pr_media.fill` leaves it out. A new or re-recorded capture for that row brings it back, since
-  that is new evidence.
-- `pr body --section` uses only the section's own text: the file is cut at the next heading of the
 ## A conflict with the base comes before open comments
 
 `assess` used to answer `respond` first, so a comment nobody could close (our own reply after the watch
@@ -757,6 +757,15 @@ checkout, which `sync` never merges over: `respond` with `conflict: true`. A PR 
 answers its comments first. A merge left open by a session that ended is returned as the same `conflict`,
 so the next session resolves it.
 
+## The workflow never undoes what the developer changed in the PR description
+
+- `pr body --section` keeps an image a person added to the section it replaces, never a capture row the
+  workflow wrote or a tip inside an HTML comment: those came back as loose lines under the table.
+- A capture row deleted from the PR's Before/After table stays deleted: when every capture of that row
+  already went up to this PR unchanged (same hash in `media-uploads.json`) and the row is gone from the
+  table, `pr_media.fill` leaves it out. A new or re-recorded capture for that row brings it back, since
+  that is new evidence.
+- `pr body --section` uses only the section's own text: the file is cut at the next heading of the
   section's level or above. An agent that copied the rest of the body after the section would otherwise
   paste every later section a second time. Cutting beats refusing: the section is still updated, and the
   rest of the PR keeps the text that is there now.

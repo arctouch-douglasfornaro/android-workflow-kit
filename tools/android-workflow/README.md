@@ -569,7 +569,8 @@ deliver --target APP [--subject "ID: title"] [--no-commit|--no-push|--no-pr] [--
   2.99+; `"upload_media": false` in `.ai/android-workflow.json` leaves them to drag).
 - `--keep-body`: a PR feedback round leaves the open PR's description as it is, except that a capture new or
   changed since its last upload (`RUN/media-uploads.json`, by content hash) still goes up and the screenshot
-  section is rebuilt; on GitHub, every reviewer who commented or requested changes and has not approved is
+  table is rebuilt with only the current captures (`pr.media_replaced` names the old ones taken out; a row a
+  person filled stays). `description.check` then asks for the PR Watcher's mode `describe`; on GitHub, every reviewer who commented or requested changes and has not approved is
   asked to review again (`pr.rerequested`).
 - With `tickets.links` (a URL per tracker with `{key}`) the bare ticket key in the body becomes a link.
 
@@ -579,9 +580,9 @@ deliver --target APP [--subject "ID: title"] [--no-commit|--no-push|--no-pr] [--
 pr status|wait|reply|rerequest|ci|sync|merge|release --target APP [--pr N] [--stay]
 ```
 
-- PR Watcher. With the autopilot following PRs (`autopilot.follow: supervisor`), `wait` reads once and answers
 - `status` and `wait` answer `sync` for a conflict before any open comment, or `respond` with
   `conflict: true` while the checkout has uncommitted work.
+- PR Watcher. With the autopilot following PRs (`autopilot.follow: supervisor`), `wait` reads once and answers
   `handoff` when there is nothing to do;
 - `release` hands the PR to the supervisor (a tab the autopilot or a listener launched closes, a session
   started by hand stays open);

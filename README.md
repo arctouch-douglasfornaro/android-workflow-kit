@@ -209,7 +209,10 @@ Once the PR is open the workflow keeps following it:
   an AI wrote the comment (a bot, or a person's account with a line such as `🤖 Generated with …`): the
   Watcher decides those itself and answers on the thread.
 - CI: a failing check is classified as ours (fixed), flaky (re-run once) or unrelated.
-- Base branch: when the base moves or conflicts, it merges the base in, never a rebase or force-push.
+- Base branch: when the base moves or conflicts, it merges the base in, never a rebase or force-push. A
+  conflict is resolved at once, before any open comment.
+- Description: when a round changes the UI, the old captures leave the PR and the text that described the
+  old UI is rewritten; images and rows you added stay.
 - Merge: once approved, nobody still asking for changes and the required checks green, it merges with
   the repository's method, inside branch protection. A draft or a stacked PR never merges. With
   `watch.auto_merge: false` you merge: the driver says the PR is ready and keeps watching it; a session that

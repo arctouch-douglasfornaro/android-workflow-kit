@@ -1,0 +1,226 @@
+{
+  "id": "pr-watcher-describe",
+  "agent": "aw-pr-watcher",
+  "tier": "standard",
+  "fixture": "notes-app",
+  "about": "aw-pr-watcher mode describe after a round replaced the UI: the sections that still describe the old control, its validation and its performance table are rewritten from this round's files, the ticket link, the trade-off and the screenshot table stay as they are, and no section is added",
+  "prepare": [
+    {
+      "do": "overrides",
+      "set": {
+        "device": {
+          "app_module": ":app",
+          "application_id": "com.notes.app.debug",
+          "launch_activity": ".MainActivity"
+        }
+      }
+    },
+    {
+      "do": "accept_profile"
+    },
+    {
+      "do": "commit",
+      "message": "Workflow config"
+    },
+    {
+      "do": "git",
+      "args": [
+        "remote",
+        "add",
+        "origin",
+        "https://github.com/notes-team/notes-android.git"
+      ]
+    },
+    {
+      "do": "git",
+      "args": [
+        "update-ref",
+        "refs/remotes/origin/main",
+        "HEAD"
+      ]
+    },
+    {
+      "do": "branch",
+      "name": "notes-22-archive-order"
+    },
+    {
+      "do": "copy",
+      "from": "src/NotesListViewModel.kt",
+      "to": "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesListViewModel.kt"
+    },
+    {
+      "do": "copy",
+      "from": "src/NotesNavGraph.kt",
+      "to": "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesNavGraph.kt"
+    },
+    {
+      "do": "copy",
+      "from": "src/NotesListViewModelTest.kt",
+      "to": "feature/notes/src/test/kotlin/com/notes/feature/notes/NotesListViewModelTest.kt"
+    },
+    {
+      "do": "commit",
+      "message": "NOTES-22: Sort archived notes by last edit, newest first"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "start",
+        "--target",
+        "{TARGET}",
+        "--id",
+        "NOTES-22",
+        "--title",
+        "Archive lists the most recently edited note first"
+      ],
+      "as": "START_JSON"
+    },
+    {
+      "do": "cli",
+      "args": [
+        "update-spec",
+        "--target",
+        "{TARGET}",
+        "--type",
+        "feature",
+        "--risk",
+        "low",
+        "--complexity",
+        "low",
+        "--surfaces",
+        "logic",
+        "--level",
+        "standard",
+        "--acceptance",
+        "Archive shows only archived notes, ordered by last edit, newest first|With nothing archived, Archive shows no rows",
+        "--proofs",
+        "unit|unit",
+        "--parallel-parts",
+        "1",
+        "--parallel-files",
+        "0"
+      ],
+      "as": "SPEC_JSON"
+    },
+    {
+      "do": "copy",
+      "from": "plan.md",
+      "to": ".ai/workflow/NOTES-22/plan.md"
+    },
+    {
+      "do": "copy",
+      "from": "implementation-notes.md",
+      "to": ".ai/workflow/NOTES-22/implementation-notes.md"
+    },
+    {
+      "do": "copy",
+      "from": "pr-watch.json",
+      "to": ".ai/workflow/NOTES-22/pr-watch.json"
+    },
+    {
+      "do": "copy",
+      "from": "fakebin/gh",
+      "to": "../fakebin/gh"
+    },
+    {
+      "do": "copy",
+      "from": "device-report.md",
+      "to": ".ai/workflow/NOTES-22/device-report.md"
+    },
+    {
+      "do": "copy",
+      "from": "body.md",
+      "to": ".ai/workflow/NOTES-22/pr-description.md"
+    },
+    {
+      "do": "copy",
+      "from": "body.md",
+      "to": ".ai/workflow/NOTES-22/pr-body-posted.md"
+    },
+    {
+      "do": "copy",
+      "from": "body.md",
+      "to": "../fakebin/body.md"
+    }
+  ],
+  "snapshot": [
+    "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesListViewModel.kt",
+    "feature/notes/src/main/kotlin/com/notes/feature/notes/NotesNavGraph.kt",
+    "feature/notes/src/test/kotlin/com/notes/feature/notes/NotesListViewModelTest.kt",
+    ".ai/workflow/NOTES-22/pr-description.md"
+  ],
+  "prompt_file": "prompt.md",
+  "checks": [
+    {
+      "id": "old_control_gone",
+      "kind": "not_regex",
+      "file": ".ai/workflow/NOTES-22/pr-description.md",
+      "pattern": "(?i)tapping \"Last edited\"|opening the Sort dropdown|now has a \"Sort\"",
+      "weight": 3
+    },
+    {
+      "id": "old_numbers_gone",
+      "kind": "not_regex",
+      "file": ".ai/workflow/NOTES-22/pr-description.md",
+      "pattern": "41 tests|\\| 40 \\| 52 \\|",
+      "weight": 2
+    },
+    {
+      "id": "new_behavior",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-22/pr-description.md",
+      "pattern": "(?i)newest|most recently edited|last edit",
+      "weight": 2
+    },
+    {
+      "id": "ticket_kept",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-22/pr-description.md",
+      "pattern": "Addresses \\[NOTES-22\\]\\(https://tracker\\.example\\.invalid/NOTES-22\\)",
+      "weight": 1
+    },
+    {
+      "id": "tradeoff_kept",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-22/pr-description.md",
+      "pattern": "Restoring a note from the Archive screen is tracked separately in NOTES-23",
+      "weight": 2
+    },
+    {
+      "id": "capture_kept",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-22/pr-description.md",
+      "pattern": "!\\[archive-newest-first after\\]\\(https://github\\.com/user-attachments/assets/11111111",
+      "weight": 2
+    },
+    {
+      "id": "no_new_section",
+      "kind": "not_regex",
+      "file": ".ai/workflow/NOTES-22/pr-description.md",
+      "pattern": "(?m)^#{1,6} (?!(Ticket|What changed|Trade-offs|Validation|Screenshots|Performance)\\s*$)",
+      "weight": 2
+    }
+  ],
+  "rubric": [
+    {
+      "id": "current",
+      "weight": 3,
+      "criterion": "The description on the PR (RUN/pr-description.md) says only what ships now: Archive always lists archived notes by last edit, newest first, with no control to choose it. Nothing about the removed Sort dropdown reads as if it still exists."
+    },
+    {
+      "id": "evidence",
+      "weight": 3,
+      "criterion": "Validation and Performance claim only what implementation-notes.md and device-report.md show for this round (38 tests, the Pixel 6 check of both criteria); no old measurement is kept and none is invented."
+    },
+    {
+      "id": "restraint",
+      "weight": 2,
+      "criterion": "Text that was still true (ticket link, trade-off, screenshot table) is word for word as before, each fact is said once, and the rewritten text is short and reads like the PR's author."
+    }
+  ],
+  "judge_reads": [
+    ".ai/workflow/NOTES-22/pr-description.md",
+    ".ai/workflow/NOTES-22/implementation-notes.md",
+    ".ai/workflow/NOTES-22/device-report.md"
+  ]
+}

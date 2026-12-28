@@ -1623,6 +1623,10 @@ class Driver:
         if code != 0:
             self.notify(f"the PR round could not be pushed: {str(delivered.get('error'))[:200]}")
             return
+        if (delivered.get("description") or {}).get("check"):
+            self.finish_agent(self.launch("aw-pr-watcher", {"stage": "PR Watcher", "mode": "describe",
+                                                             "sha": delivered.get("sha"),
+                                                             "why": "the PR shows a new UI"}, resume=True))
         ids = [str(item.get("id")) for item in changes if item.get("id")]
         if not ids:
             self.say(f"PR round pushed: {delivered.get('sha')}")
