@@ -274,10 +274,11 @@ run --target APP [--id ID --title T [--description-file FILE] [--type bug --repr
   `RUN/ticket-source.md` (with `--description-file`, that text is the source and no tracker is read) and runs
   `start`.
 - **A ticket given as text**: `run --description-file FILE` works on every host. `--id` is optional: a key the
-  text starts with is its id. With none it answers `status: ask_ticket_number`, the one question for the
+  text starts with is its id, unless it reads as a version or an algorithm (`API-34`, `SHA-256`). With none it answers `status: ask_ticket_number`, the one question for the
   developer; the same command again with `--id <number>` or `--no-id` goes on. `--no-id` makes a local id
   (`LOCAL-<month, day, hour, minute>`). The text is kept whole in `.ai/workflow/pasted-<id>.md` of the main
-  checkout. In a GitHub Copilot chat the `llm` answer carries `id`, `title` and `description_file` for
+  checkout, and a start that ends early answers with the `id` and `description_file` to run again with. In a
+  GitHub Copilot chat the `llm` answer carries `id`, `title` and `description_file` for
   `start`. (`--description TEXT` still works; a shell changes `$` and backticks in it.)
 - `--no-commit` stops before Delivery, `--no-push`/`--no-pr` reach `deliver` through the Delivery agent, and
   any of them means no watch. Then it loops on `next --conductor driver-<pid>` (the claim keeps a session's

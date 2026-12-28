@@ -6042,6 +6042,12 @@ def run_command(args: Any) -> dict[str, Any]:
         started = {"status": "started", "pid": pid}
     else:
         started = {"status": "running", "pid": running}
+    again: dict[str, Any] = {}
+    if args.description_file:
+        # The pasted file now carries the ticket's id in its name: a start that ended early needs both to go again.
+        started.update({"id": args.id, "description_file": str(args.description_file)})
+        again = {"then": "once that is solved, run the same command with this `--id` and this `--description-file`, "
+                         "without --no-id"}
     if args.detach:
         return started
     if not has_run:
@@ -6051,14 +6057,14 @@ def run_command(args: Any) -> dict[str, Any]:
             found = read_json(pointer) if pointer.is_file() else {}
             if found.get("ended"):
                 pointer.unlink(missing_ok=True)
-                return {**started, "event": "ended", "ended": found["ended"], "why": found.get("why")}
+                return {**started, "event": "ended", "ended": found["ended"], "why": found.get("why"), **again}
             if found.get("target"):
                 pointer.unlink(missing_ok=True)
                 target = Path(found["target"])
                 started["target"] = str(target)
                 break
             if not driver._pid_alive(started["pid"]):
-                return {**started, "event": "stopped", "why": "the driver ended before the run started: see "
+                return {**started, **again, "event": "stopped", "why": "the driver ended before the run started: see "
                                                               + str(workflow_root(target) / f"driver-{ticket_slug(args.id)}.log")}
             time.sleep(3)
     if not has_run:

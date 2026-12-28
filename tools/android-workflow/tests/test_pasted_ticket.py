@@ -71,6 +71,14 @@ class NumberTests(PastedCase):
         answer = self.paste(text="## [ABC-12] Sort the archive\n\nNewest first, unlike XYZ-7.")
         self.assertEqual((answer["status"], answer["id"], answer["title"]), ("llm", "ABC-12", "Sort the archive"))
 
+    def test_a_version_written_like_a_key_is_asked_and_stays_in_the_title(self) -> None:
+        text = "API-34 devices crash when the archive opens"
+        self.assertEqual(self.paste(text=text)["question"]["options"], ["API-34 (named in the text)", "No number"])
+        self.assertEqual(self.paste("--no-id", text=text)["title"], text)
+        self.assertEqual(self.paste("--id", "ABC-1", text=text)["title"], text)
+        self.assertEqual(self.paste("--id", "API-34", text=text)["title"], "devices crash when the archive opens")
+        self.assertEqual(pasted_ticket.title_of("UTF-8 names are broken", "LOCAL-1"), "UTF-8 names are broken")
+
     def test_no_number_gives_a_local_id_and_two_tickets_of_the_same_minute_stay_apart(self) -> None:
         first, second = self.paste("--no-id"), self.paste("--no-id", text="Another request")
         for answer in (first, second):
@@ -102,7 +110,7 @@ class NumberTests(PastedCase):
         self.assertNotIn("description_file", answer)
 
     def test_a_long_first_line_is_cut_at_a_word(self) -> None:
-        title = pasted_ticket.title_of("# " + "archive " * 40)
+        title = pasted_ticket.title_of("# " + "archive " * 40, None)
         self.assertLessEqual(len(title), pasted_ticket.TITLE_LIMIT)
         self.assertTrue(title.endswith("archive"))
 
@@ -170,6 +178,31 @@ class WholeTextTests(PastedCase):
         kept = argv[argv.index("--description-file") + 1]
         self.assertRegex(kept, r"pasted-LOCAL-\d+\.md$")
         self.assertRegex(argv[argv.index("--id") + 1], r"^LOCAL-")
+
+    def test_a_start_that_was_blocked_says_how_to_go_again_on_the_same_ticket(self) -> None:
+        launched: list[list[str]] = []
+        popen = subprocess.Popen
+
+        def blocked(argv, *args, **options):
+            if "--serve" not in argv:
+                return popen(argv, *args, **options)
+            launched.append(argv)
+            ticket = argv[argv.index("--id") + 1]
+            (self.folder / f"driver-{ticket}.json").write_text(json.dumps({"ended": "blocked", "why": "Setup"}))
+            return mock.Mock(pid=1)
+
+        claude = {"CLAUDECODE": "1"}
+        with mock.patch("subprocess.Popen", side_effect=blocked):
+            first = self.paste("--no-id", env=claude)
+            self.assertEqual(first["ended"], "blocked")
+            self.assertIn("--description-file", first["then"])
+            with shell(**claude):
+                again = cli("run", "--target", self.target, "--id", first["id"], "--description-file", first["description_file"])
+        self.assertEqual((again["id"], again["description_file"]), (first["id"], first["description_file"]))
+        for flag in ("--id", "--title", "--description-file"):
+            self.assertEqual(*[argv[argv.index(flag) + 1] for argv in launched], flag)
+        with open(first["description_file"], encoding="utf-8") as kept:
+            self.assertEqual(kept.read().strip(), TEXT.strip())
 
 
 if __name__ == "__main__":

@@ -16,6 +16,8 @@ from typing import Any
 from android_workflow.paths import is_local_ticket, ticket_slug, workflow_root
 
 KEY_FIRST = re.compile(r"[\s#*\[(]*([A-Z][A-Z0-9]{1,9}-\d{1,6})\b[\])*:.\s\-–—]*")
+# Written like a key, but in an Android text usually a version or an algorithm ("API-34 devices crash"): asked, never taken.
+MAYBE_KEYS = ("API-", "SDK-", "ANDROID-", "AGP-", "JDK-", "JAVA-", "AES-", "SHA-", "RSA-", "RFC-", "WCAG-")
 TITLE_LIMIT = 72
 SOURCE = {"tracker": None, "how": "the developer gave the ticket's text (RUN/ticket-source.md, whole in ticket-spec.json "
                                   "too): that is the ticket; read no tracker"}
@@ -32,18 +34,20 @@ def read(path: Path) -> str:
 
 
 def key_first(text: str) -> str | None:
-    """The ticket key the text starts with. One further on may be another ticket's."""
+    """The ticket key the text surely starts with. One further on may be another ticket's."""
     from android_workflow.review import jira_keys
 
     found = KEY_FIRST.match(text)
-    return next(iter(jira_keys(found.group(1))), None) if found else None
+    if not found or found.group(1).startswith(MAYBE_KEYS):
+        return None
+    return next(iter(jira_keys(found.group(1))), None)
 
 
-def title_of(text: str) -> str:
-    """The text's first line, without its key and markdown, cut at a word."""
+def title_of(text: str, ticket: str | None) -> str:
+    """The text's first line, without markdown and the ticket's own id, cut at a word. Any other key is part of it."""
     line = next((line for line in text.splitlines() if re.search(r"\w", line)), "")
     key = KEY_FIRST.match(line)
-    rest = line[key.end():] if key else line
+    rest = line[key.end():] if key and key.group(1) == str(ticket or "").upper() else line
     title = re.sub(r"^[\s#>*_\-]+|[\s*_:.]+$", "", rest if re.search(r"\w", rest) else line)
     title = re.sub(r"\s+", " ", title)
     return title if len(title) <= TITLE_LIMIT else title[:TITLE_LIMIT + 1].rsplit(" ", 1)[0][:TITLE_LIMIT].rstrip(" ,;:")
@@ -110,7 +114,7 @@ def settle(target: Path, args: Any) -> dict[str, Any] | None:
             return number_question(target, text)
     main = main_of(target)
     args.id = args.id or new_id(main)
-    args.title = args.title or title_of(text)
+    args.title = args.title or title_of(text, args.id)
     args.description_file, args.description = keep(main, args.id, text, args.description_file), ""
     return None
 
@@ -120,7 +124,7 @@ def complete(run_folder: Path, args: Any) -> None:
     if args.title:
         return
     if args.description_file:
-        args.title = title_of(read(args.description_file))
+        args.title = title_of(read(args.description_file), args.id)
         return
     try:
         known = json.loads((run_folder / "ticket-spec.json").read_text(encoding="utf-8")).get("ticket") or {}

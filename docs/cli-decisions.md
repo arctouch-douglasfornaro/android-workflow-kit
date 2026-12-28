@@ -1242,7 +1242,8 @@ and `run` needed an id. So a model had to improvise, and the easy improvisation 
 
 - **`run` settles it, for every host**, before it chooses between the driver and the chat: the same command, the
   same question. Only a key the text **starts** with is taken as its id. One further on is often another ticket
-  ("like ABC-12 did"), so it is only an option of the question.
+  ("like ABC-12 did"), so it is only an option of the question. So is a first word such as `API-34` or `SDK-35`
+  (`MAYBE_KEYS`), usually a version; `NOT_TICKETS` does not list them, because a tracker can have a project `API`.
 - **One question, and it can be skipped.** The run needs an id for its folder and branch, not a ticket number.
   `--no-id` makes one from the clock, so nothing has to be counted across worktrees. Two in the same minute take
   the next free number.
