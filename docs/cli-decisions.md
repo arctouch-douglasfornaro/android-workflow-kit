@@ -1603,8 +1603,8 @@ a permission rule; files generated at install time are copies, so an edit to the
 - **Not adapted:** `/android-review`, `/android-bug-triage`, the listeners, the autopilot and the cost of a run.
 
 - **No driver.** The driver starts `claude -p` or `codex exec`, which a Copilot user may not have, so
-  `orchestrator.mode: auto` (the default) is `llm` in a Copilot chat. A mode that is set, `--host` and
-  `ANDROID_WORKFLOW_DRIVER_HOST` win.
+  `orchestrator.mode: auto` (the default) is `llm` in a Copilot chat. A mode that is set, `--host`,
+  `ANDROID_WORKFLOW_DRIVER_HOST` and `orchestrator.host` win.
 - **Detection order.** VS Code runs Claude, Codex and Copilot sessions, and `AI_AGENT` can name Copilot in all
   of them. What Claude and Codex set in their own shells is read first, then Copilot's variables, then any
   other `CODEX_*`, which can be the developer's own API key.
