@@ -3135,7 +3135,11 @@ def update_spec(target: Path, args: argparse.Namespace) -> dict[str, Any]:
     # The rules may raise the level (a Planner found a risky surface), never lower it; an express
     # the rules forbid (a bug, an open question, risk above low) is refused.
     apply_level(spec, explicit=getattr(args, "level", None), planner=bool(getattr(args, "level", None)))
-    spec["planner_updated"] = True  # a later `start` of this ticket keeps these decisions
+    reproduction_only = args.reproduction is not None and not any(
+        value is not None for field, value in vars(args).items() if field not in {"command", "target", "reproduction", "gh_args"}
+    )
+    if not reproduction_only:
+        spec["planner_updated"] = True  # a later `start` of this ticket keeps these decisions
     asked = [item.strip() for item in (getattr(args, "question", None) or "").split("|") if item.strip()]
     if asked:
         require_question_defaults(target, asked)
@@ -3150,7 +3154,8 @@ def update_spec(target: Path, args: argparse.Namespace) -> dict[str, Any]:
     if errors:
         raise ValueError("; ".join(errors))
     write_json(agent_dir / "ticket-spec.json", spec)
-    append_stage_log(agent_dir, "T1", "completed", "host", "ticket-spec.json updated by Planner")
+    append_stage_log(agent_dir, "T1", "completed", "host",
+                     "bug reproduction saved" if reproduction_only else "ticket-spec.json updated by Planner")
     with run_lock(target):
         leave_reproduction_gate(target, load_state(target), spec)
     if asked:
@@ -4548,21 +4553,26 @@ def execute_pipeline(target: Path, state: dict[str, Any], spec: dict[str, Any]) 
 
 
 def reproduction_missing(spec: dict[str, Any]) -> bool:
-    return spec.get("type") == "bug" and not str(spec.get("reproduction") or "").strip()
+    reproduction = spec.get("reproduction")
+    return spec.get("type") == "bug" and (not isinstance(reproduction, str) or not reproduction.strip())
 
 
 def leave_reproduction_gate(target: Path, state: dict[str, Any], spec: dict[str, Any], record: bool = True) -> bool:
     """A bug stopped for its reproduction goes on to the Planner once the spec has one (or is no bug any more).
 
     `state` and `spec` change in place, and on disk with `record` (the caller holds `run_lock`)."""
-    if state.get("status") != "escalated" or state.get("current_stage") != "T3" or reproduction_missing(spec):
+    if state.get("status") != "escalated" or state.get("current_stage") != "T3":
+        return False
+    errors = validate_artifact("ticket-spec.json", spec)
+    if errors:
+        raise ValueError("invalid ticket-spec.json: " + "; ".join(errors))
+    if reproduction_missing(spec):
         return False
     agent_dir = run_dir(target)
     stages = state.setdefault("stages", {})
     unplanned = (stages.get("T3") or {}).get("status") == "escalated"
     if unplanned:
-        # `update-spec` marks every spec it writes as the Planner's; the one that only saved the reproduction
-        # is not a plan, and with the mark the run would go to the Implementer with none.
+        # Clear a Planner mark written before this gate opened, including one saved by an older CLI.
         spec.pop("planner_updated", None)
         stages["T3"] = {"status": "completed"}
     if not stages.get("T4"):
@@ -6037,7 +6047,7 @@ def run_command(args: Any) -> dict[str, Any]:
     else:
         has_run = True
     if args.serve:
-        driver.require_host(target, args.host)
+        driver.require_host(target, args.host, serve=True)
         if agent_host() == "copilot":  # a driver asked for in a Copilot chat: its steps are its own host's, not the chat's
             os.environ[HOST_ENV] = driver.host_for(target, args.host).name
         if args.id and not (workflow_root(target) / ticket_slug(args.id) / "run-state.json").is_file():

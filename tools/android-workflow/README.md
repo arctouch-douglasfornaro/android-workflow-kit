@@ -185,7 +185,8 @@ update-spec --target APP --surfaces ui --acceptance "a|b"
   `perf.override`; later refreshes keep it, a reason is required).
 - `--reproduction "…"` saves the steps that show a bug and what happens (`ticket-spec.json` → `reproduction`; an empty
   one is refused). A bug without it waits: `next` asks for it, and goes on to the Planner once it is saved here or by
-  `start --reproduction "…"`. Steps that are only in the ticket's text do not count.
+  `start --reproduction "…"`. Saving or editing the reproduction alone leaves the Planner step pending. If the spec
+  cannot be read, `next` reports the error before advancing. Steps in the ticket's text count once saved in the spec.
 - The answer carries `perf`: the level the new surfaces and AC settle, its reason and, at 1+, `read`.
 
 ### base
@@ -330,7 +331,8 @@ run --target APP [--id ID --title T [--description-file FILE] [--type bug --repr
 - **`claude` or `codex` not on PATH**: with no setting that asks for the driver, `run` answers `status: llm` (`why`
   names the command it looked for, and `note` says what to do when the CLI cannot tell which chat it is in). A driver
   asked for (`--host`, `--serve`, `orchestrator.mode: driver`, `orchestrator.host` or their environment variables) is
-  an error that says how to go on, and nothing is started.
+  an error before anything starts, including in Copilot when an explicit host is configured. To run in the chat,
+  prefix the command with `ANDROID_WORKFLOW_ORCHESTRATOR_MODE=llm` and omit `--serve`.
 
 ### watch
 

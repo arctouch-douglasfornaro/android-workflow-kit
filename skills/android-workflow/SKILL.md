@@ -131,8 +131,9 @@ CLI run --target T --id ID --title "…" [--description-file FILE] [--type bug -
 Pass the developer's flags as given (`--host codex` on Codex). When the developer gave the ticket's text,
 follow *A ticket given as text* above; otherwise the driver reads the tracker itself. Its answer:
 
-- `status: llm` (a GitHub Copilot chat, `orchestrator.mode: llm`, or the driver's `claude` or `codex` is not
-  installed): skip this section and follow `execute.md`; when it has a `note`, do what it says first. On Copilot, "continue" in a new or reopened chat also starts there.
+- `status: llm` (default in Copilot, configured `llm`, or an automatic driver's command is missing): follow
+  `execute.md` and do what the `note` says first if present. On Copilot, "continue" in a new or reopened chat
+  also starts there.
 - Otherwise the driver (a script, `driver.py`) runs everything in `execute.md` by itself, from the workspace
   to the merge: the agents run headless, the CLI decides every step, and no turn of yours is spent on the
   loop. Run the command in the background (Claude Code: `run_in_background`) and end your turn with one line.

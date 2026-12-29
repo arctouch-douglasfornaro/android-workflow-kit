@@ -106,13 +106,14 @@ def config(target: Path) -> dict[str, Any]:
 
 def mode(target: Path, host: str | None = None) -> str:
     """`driver` (this file runs the loop) or `llm` (the session loops on `next`). `auto`, the default, is `llm`
-    in a GitHub Copilot chat, for which there is no driver, unless a driver host was named (`--host`), and
-    where nobody asked for a driver and its host's command is not installed."""
+    in a GitHub Copilot chat unless a driver host was named, and where nobody asked for a driver and its
+    host's command is not installed."""
     from android_workflow import copilot
 
-    chosen = str(os.environ.get(MODE_ENV) or config(target).get("mode") or "auto").lower()
+    configured = config(target)
+    chosen = str(os.environ.get(MODE_ENV) or configured.get("mode") or "auto").lower()
     if chosen == "auto":
-        named = host or os.environ.get(DRIVER_HOST_ENV)
+        named = host or os.environ.get(DRIVER_HOST_ENV) or configured.get("host")
         if copilot.active() and not named:
             return "llm"
         return "driver" if asked_for(target, host) or installed(host_for(target, host)) else "llm"
@@ -135,15 +136,17 @@ def installed(host: Host) -> bool:
     return shutil.which(host.name) is not None
 
 
-def require_host(target: Path, host: str | None = None) -> None:
+def require_host(target: Path, host: str | None = None, *, serve: bool = False) -> None:
     """Refuse a driver somebody asked for whose agents cannot start, before anything runs."""
     chosen = host_for(target, host)
     if installed(chosen):
         return
+    setting = "--serve" if serve else asked_for(target, host) or "auto"
+    retry = "repeat the command without `--serve`" if serve else "repeat the command"
     raise ValueError(
-        f"the driver ({asked_for(target, host) or '--serve'}) runs its agents with `{chosen.name}`, which is not on "
-        f"PATH: nothing was started. Install `{chosen.name}` and log in, or run the ticket in this chat: the same "
-        f"command with `{MODE_ENV}=llm` before it (for the project: `orchestrator.mode: llm` in "
+        f"the driver ({setting}) runs its agents with `{chosen.name}`, which is not on "
+        f"PATH: nothing was started. Install `{chosen.name}` and log in, or run the ticket in this chat: "
+        f"{retry} with `{MODE_ENV}=llm` before it (for the project: `orchestrator.mode: llm` in "
         ".ai/android-workflow.json)")
 
 

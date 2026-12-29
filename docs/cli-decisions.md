@@ -1223,9 +1223,9 @@ session in the checkout: the driver is not that session, and the developer may b
 **A driver nobody asked for never stops a ticket.** `auto` used to start `claude` wherever the chat was not a
 recognized Copilot one, and died with `No such file or directory: 'claude'` where it was not installed. Now `auto` is
 `driver` only when the command of the driver's host is on PATH; without it `CLI run` answers `status: llm` and the
-session goes on. A setting that asks for the driver, or names its host, is not dropped in silence: with the command
-missing it is an error before anything starts. Where `claude` is installed, Cursor, Gemini and an unrecognized chat
-still get the driver.
+session goes on. An explicit driver or host selection also applies in Copilot. A missing command stops the run
+before anything starts. To run it in the chat, set `ANDROID_WORKFLOW_ORCHESTRATOR_MODE=llm` and remove `--serve` if
+present. Where `claude` is installed, Cursor, Gemini and an unrecognized chat still get the driver by default.
 
 `CLI run` returns `office_message`: the session that starts the driver never sees `start`'s output, so it
 could not paste the office link the way the session loop did. Nothing opens a browser by itself; the
@@ -1380,9 +1380,10 @@ them with adb and answers pass or fail per check:
 `start` stops a bug with no `reproduction` (`run-state.json`: `escalated` at the Planner), and `next` read only that
 state, while `update-spec` and a second `start` wrote only `ticket-spec.json`: the question came back forever. The spec
 is now what decides. `next`, `update-spec` and `start` all leave the stop when the reproduction is there, so a run left
-stuck by an older version goes on too. `update-spec` marks any spec it writes as the Planner's, so leaving the stop
-drops that mark unless a Planner did finish: with it the run went to the Implementer with no plan. The rule itself is
-stricter: a blank reproduction no longer counts, and steps found in the ticket's text are never taken as saved.
+stuck by an older version goes on too. Saving only the reproduction leaves planning pending, including on a second
+edit. Leaving the stop clears a stale Planner mark when the Planner never completed. If the spec is missing or
+invalid, `next` reports the error and preserves the spec and run state. A blank reproduction does not count, and
+steps found in the ticket's text count once saved in the spec.
 
 ## A driver bug ends the run as `crashed`, and the session takes it over
 

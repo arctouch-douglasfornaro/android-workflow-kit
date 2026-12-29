@@ -85,6 +85,9 @@ class ModeTests(unittest.TestCase):
         self.assertEqual(self.mode({"mode": "llm"}, CLAUDECODE="1"), "llm")
         self.assertEqual(self.mode(ANDROID_WORKFLOW_ORCHESTRATOR_MODE="driver", **VSCODE), "driver")
         self.assertEqual(self.mode(host="codex", **VSCODE), "driver")
+        self.assertEqual(self.mode({"host": "codex"}, **VSCODE), "driver")
+        self.assertEqual(self.mode({"host": "codex", "mode": "llm"}, **VSCODE), "llm")
+        self.assertEqual(self.mode({"mode": "driver"}, ANDROID_WORKFLOW_ORCHESTRATOR_MODE="auto", **VSCODE), "llm")
         self.assertEqual(self.mode(ANDROID_WORKFLOW_DRIVER_HOST="claude", **VSCODE), "driver")
         with self.assertRaisesRegex(ValueError, "auto, driver or llm"):
             self.mode({"mode": "other"})
@@ -135,7 +138,21 @@ class MissingDriverTests(unittest.TestCase):
             self.assertIn(f"the driver ({asked})", error)
             self.assertIn("not on PATH: nothing was started", error)
             self.assertIn("`ANDROID_WORKFLOW_ORCHESTRATOR_MODE=llm` before it", error)
-        self.assertEqual(self.run_ticket("--host", "codex", ANDROID_WORKFLOW_ORCHESTRATOR_MODE="llm")[1]["status"], "llm")
+            if "--serve" in extra:
+                self.assertIn("without `--serve`", error)
+            retry_args = [arg for arg in extra if arg != "--serve"]
+            code, answer, _ = self.run_ticket(*retry_args, ANDROID_WORKFLOW_ORCHESTRATOR_MODE="llm")
+            self.assertEqual((code, answer["status"]), (0, "llm"))
+        self.assertEqual(self.started(), [])
+
+    def test_a_missing_driver_configured_in_copilot_is_an_error(self) -> None:
+        config = self.root / ".ai" / "android-workflow.json"
+        config.parent.mkdir(exist_ok=True)
+        config.write_text(json.dumps({"orchestrator": {"host": "codex"}}), encoding="utf-8")
+        code, _, error = self.run_ticket(**VSCODE)
+        self.assertEqual(code, 2)
+        self.assertIn("orchestrator.host: codex", error)
+        self.assertIn("`codex`, which is not on PATH", error)
         self.assertEqual(self.started(), [])
 
 

@@ -268,7 +268,27 @@ class RunTests(unittest.TestCase):
         self.assertEqual(self.next()["next"], "ask_user")
         cli("update-spec", "--target", self.target, "--reproduction", "Open the profile: no title")
         self.assertEqual(load_state(self.root)["status"], "awaiting_host")
+        cli("update-spec", "--target", self.target, "--reproduction", "Open the profile from Settings: no title")
+        spec = read_json(self.rundir / "ticket-spec.json")
+        self.assertEqual(spec["reproduction"], "Open the profile from Settings: no title")
+        self.assertFalse(spec.get("planner_updated"))
         self.planned_next()
+
+    def test_an_invalid_spec_cannot_release_the_reproduction_gate(self) -> None:
+        self.bug()
+        path = self.rundir / "ticket-spec.json"
+        state = (self.rundir / "run-state.json").read_bytes()
+        for contents in (None, path.read_bytes().rstrip()[:-1], b"{}"):
+            with self.subTest(contents=contents):
+                if contents is None:
+                    path.unlink()
+                else:
+                    path.write_bytes(contents)
+                with contextlib.redirect_stderr(io.StringIO()) as said:
+                    self.assertEqual(main(["next", "--target", self.target]), 2)
+                self.assertIn("ticket-spec.json", said.getvalue())
+                self.assertEqual(path.read_bytes() if path.exists() else None, contents)
+                self.assertEqual((self.rundir / "run-state.json").read_bytes(), state)
 
     def test_a_reproduction_saved_by_a_second_start_goes_on_to_the_plan(self) -> None:
         self.bug()
@@ -743,6 +763,7 @@ class RunTests(unittest.TestCase):
         self.assertEqual(state["status"], "awaiting_host")
         answer = self.next()
         self.assertEqual((answer["agent"], [item["answer"] for item in answer["answers"]]), ("aw-planner", ["Star", "415"]))
+        cli("update-spec", "--target", self.target, "--acceptance", "Show the Star label for set 415")
         cli("log", "--target", self.target, "--stage", "Planner", "--status", "completed", "--note", "ready", "--tokens", "1")
         self.assertEqual(self.next()["agent"], "aw-implementer")
 
