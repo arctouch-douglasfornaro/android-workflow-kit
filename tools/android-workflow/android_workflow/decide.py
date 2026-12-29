@@ -1606,7 +1606,7 @@ def _late_before(target: Path, agent_dir: Path, spec: dict[str, Any], state: dic
     """The `before` the run could not take while the Implementer worked (no base APK yet, or the
     device was busy): the `after` round saved its flows, so the base APK replays them by code, with
     no agent. Visual changes only, once per run."""
-    from android_workflow import device_jobs
+    from android_workflow import copilot, device_jobs
 
     serial = device_jobs.replaying_before(agent_dir) if state.get("device_before") == "late: replaying" else None
     if serial:
@@ -1643,8 +1643,12 @@ def _late_before(target: Path, agent_dir: Path, spec: dict[str, Any], state: dic
                        + (" (the last base build failed: one rebuild)" if build.get("status") == "failed" else ""),
                        command="CLI prebuild --target TARGET --force --wait", then="CLI next --target TARGET")
     serial, waiting, reason = _device_for(target, agent_dir, record)
-    if waiting is not None and (waiting["why"].startswith(BOOTING) or waiting.get("next") == "ask_user"):
-        return waiting
+    if waiting is not None:
+        if waiting["why"].startswith(BOOTING) or waiting["next"] == "ask_user":
+            return waiting
+        if waiting["next"] == "wait_device" and copilot.active() and not _waited_too_long(target, agent_dir):
+            return waiting
+        reason = reason or waiting.get("reason") or waiting["why"]
     if not serial:
         if record:
             _mark_before(target, f"late: skipped, no device ({reason or 'every device is in use'})")

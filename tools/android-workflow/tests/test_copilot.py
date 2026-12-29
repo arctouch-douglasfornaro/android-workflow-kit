@@ -16,7 +16,7 @@ from unittest import mock
 import test_decide  # first: it sets the throwaway folders every import reads
 
 from android_workflow import copilot, decide, device_jobs, driver, locks
-from android_workflow.cli import agent_host, load_state, read_json, run_lock, save_state
+from android_workflow.cli import agent_host, load_state, read_json, run_lock, save_state, source_fingerprint
 from android_workflow.paths import STATE_HOME_ENV, cache_dir
 
 cli = test_decide.cli
@@ -245,6 +245,27 @@ class DeviceWaitTests(ChatCase):
                 self.assertEqual(cli("emulator", "--target", self.target, "--wait-free")["status"], "busy")
         self.assertEqual(limits, [90, 90, None])
 
+    def test_the_late_before_waits_for_a_busy_device_then_replays(self) -> None:
+        self.start()
+        folder = self.rundir / "media" / "flows"
+        folder.mkdir(parents=True)
+        (folder / "screen.yaml").write_text("appId: com.example.app\n---\n- launchApp\n", encoding="utf-8")
+        spec = {"surfaces": ["ui"]}
+        busy = {"status": "busy", "reason": "the emulator pool is full"}
+        ready = {"status": "ready", "serial": "emu-1"}
+        with self.chat(), mock.patch("android_workflow.prebuild.current_status", return_value={"status": "passed"}), \
+                mock.patch("android_workflow.emulator.claim", side_effect=[busy, ready, busy]):
+            answer = decide._late_before(self.root, self.rundir, spec, load_state(self.root), True)
+            self.assertEqual(answer["next"], "wait_device")
+            self.assertIn("--wait-free --timeout 90", self.answered(answer)["command"])
+            answer = decide._late_before(self.root, self.rundir, spec, load_state(self.root), True)
+            self.assertEqual(answer["next"], "replay_before")
+            self.assertIn("--serial emu-1 --phase before", answer["command"])
+            (self.rundir / decide.DECISIONS_FILE).write_text(
+                json.dumps({"next": "wait_device", "at": time.time() - 3600}) + "\n", encoding="utf-8")
+            self.assertIsNone(decide._late_before(self.root, self.rundir, spec, {}, True))
+            self.assertIn("the emulator pool is full", load_state(self.root)["device_before"])
+
 
 class DeviceJobTests(ChatCase):
     """`device build` with a real process: its build command waits for a file this test writes."""
@@ -259,9 +280,10 @@ class DeviceJobTests(ChatCase):
         folder = cache_dir(self.root)
         folder.mkdir(parents=True, exist_ok=True)
         apk = "app/build/outputs/apk/debug"
+        self.source = self.root / "app/src/main/java/com/example/ProfileScreen.kt"
         (folder / "project-config.json").write_text(json.dumps({"commands": {"build": (
-            f"sh -c 'echo x >> {self.builds}; while [ ! -f {self.go} ]; do sleep 0.1; done; "
-            f"mkdir -p {apk}; echo a > {apk}/a.apk'")}}), encoding="utf-8")
+            f"sh -c 'mkdir -p {apk}; cat {self.source} > {apk}/a.apk; echo x >> {self.builds}; "
+            f"while [ ! -f {self.go} ]; do sleep 0.1; done'")}}), encoding="utf-8")
 
     def tearDown(self) -> None:
         self.finish()  # a build still at work writes in the run's folder
@@ -272,6 +294,7 @@ class DeviceJobTests(ChatCase):
         deadline = time.monotonic() + 30
         while device_jobs._alive(self.record()) and time.monotonic() < deadline:
             time.sleep(0.1)
+        self.assertFalse(device_jobs._alive(self.record()), "device build did not finish")
         return self.record()
 
     def record(self) -> dict:
@@ -280,6 +303,12 @@ class DeviceJobTests(ChatCase):
     def build(self, *extra: str) -> dict:
         return cli("device", "build", "--target", self.target, *extra)
 
+    def completed_build(self) -> dict:
+        with mock.patch.object(copilot, "WAIT_BLOCK", 30):
+            answer = self.build()
+        self.assertNotEqual(answer.get("status"), "running")
+        return answer
+
     def test_a_long_build_answers_in_time_and_the_same_command_follows_it_to_its_result(self) -> None:
         with self.chat():
             first = self.build()
@@ -287,17 +316,30 @@ class DeviceJobTests(ChatCase):
             self.assertIn("same command again", first["then"])
             self.assertEqual(self.build()["status"], "running")
             self.finish()
-            self.assertEqual(self.build()["status"], "passed")
+            self.assertEqual(self.completed_build()["status"], "passed")
             self.assertEqual(self.builds.read_text(encoding="utf-8").count("x"), 1)
-            self.assertTrue(self.build()["cached"])  # a result is handed over once: this one is a new call
+            self.assertTrue(self.completed_build()["cached"])  # a result is handed over once
 
     def test_a_result_nobody_asked_for_is_not_the_answer_of_a_later_source(self) -> None:
         with self.chat():
             self.assertEqual(self.build("--detach")["then"], "go on: it runs by itself")
             self.finish()
-            (self.root / "app/src/main/java/com/example/ProfileScreen.kt").write_text("package com.example\nclass B\n",
-                                                                                      encoding="utf-8")
-            self.assertEqual(self.build()["status"], "passed")
+            self.source.write_text("package com.example\nclass B\n", encoding="utf-8")
+            self.assertEqual(self.completed_build()["status"], "passed")
+        self.assertEqual(self.builds.read_text(encoding="utf-8").count("x"), 2)
+
+    def test_a_build_edited_while_running_is_not_delivered_for_the_new_source(self) -> None:
+        with self.chat():
+            self.assertEqual(self.build("--detach")["status"], "running")
+            deadline = time.monotonic() + 30
+            while not self.builds.is_file() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertTrue(self.builds.is_file(), "the build never read the original source")
+            self.source.write_text("package com.example\nclass C\n", encoding="utf-8")
+            self.finish()
+            answer = self.completed_build()
+        self.assertEqual(answer["fingerprint"], source_fingerprint(self.root))
+        self.assertEqual(Path(answer["apk"]).read_bytes(), self.source.read_bytes())
         self.assertEqual(self.builds.read_text(encoding="utf-8").count("x"), 2)
 
     def test_the_job_knows_the_chats_process_it_no_longer_runs_under(self) -> None:
@@ -315,6 +357,8 @@ class DeviceJobTests(ChatCase):
 
         with self.chat():
             (cache_dir(self.root) / "project-config.json").write_text(json.dumps({"commands": {"build": "false"}}), encoding="utf-8")
+            self.build("--detach")
+            self.finish()
             with mock.patch("builtins.print"):
                 self.assertEqual(main(["device", "build", "--target", self.target]), 1)
             path = self.rundir / device_jobs.FOLDER / "build.json"
@@ -347,6 +391,30 @@ class DeviceJobTests(ChatCase):
         self.assertEqual((answer["next"], "--serial emu-1 --phase before" in answer["command"]), ("replay_before", True))
         device_jobs._write(path, {**record, "code": 0})
         self.assertIsNone(decide._late_before(self.root, self.rundir, {"surfaces": ["ui"]}, state, False))
+
+    def test_editing_a_maestro_helper_invalidates_an_unread_replay_result(self) -> None:
+        from android_workflow.cli import parse_args
+
+        folder = self.rundir / "media" / "flows"
+        folder.mkdir(parents=True)
+        (folder / "screen.yaml").write_text("appId: com.example.app\n---\n- runFlow: _nav.yaml\n", encoding="utf-8")
+        helper = folder / "_nav.yaml"
+        helper.write_text("- tapOn: Open\n", encoding="utf-8")
+        words = ["device", "replay", "--target", self.target]
+        args = parse_args(words)
+        path = self.rundir / device_jobs.FOLDER / "device.json"
+        path.parent.mkdir()
+        spec = json.dumps({key: str(value) for key, value in vars(args).items() if key != "detach"}, sort_keys=True)
+        out = path.with_suffix(".out")
+        out.write_text('{"status":"passed"}', encoding="utf-8")
+        device_jobs._write(path, {"text": spec, "action": "replay", "code": 0, "out": str(out),
+                                  "inputs": device_jobs._inputs(self.root, args)})
+        helper.write_text("- tapOn: Details\n", encoding="utf-8")
+        with mock.patch.object(device_jobs, "_start", return_value={"text": spec, "action": "replay",
+                                                                   "started_at": time.time(), "log": ""}) as start:
+            answer, _ = device_jobs._follow(self.root, path, args, words, detach=True)
+        self.assertEqual(answer["status"], "running")
+        start.assert_called_once()
 
 
 class LeaseTests(unittest.TestCase):

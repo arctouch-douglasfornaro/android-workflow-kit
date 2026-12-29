@@ -447,6 +447,8 @@ device scaffold|build|install|release|again --target APP [--serial S] [--detach]
   answers at once.
 - In a GitHub Copilot chat a `build`, `install`, `replay`, `login` or `scenario` that takes more than about 90
   seconds answers `running` and goes on by itself; the same command again follows it and answers its result.
+  If the source, a replay's flows or helpers, or a scenario's patch changed since the job started, the
+  repeated command runs again for the current inputs.
 - `install`: that APK `adb install`ed inside the device's lease, with its sha256 (Setup's Gradle install task
   only when there is no `build` command or it wrote no APK).
 - `release`: give back this run's device lease (a command still on the device keeps it until it exits). A

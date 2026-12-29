@@ -1571,11 +1571,13 @@ mechanics, not that a real model follows the instructions. Android Studio was ne
   The gate runs in a process of its own (`gate --detach`) and `next --wait --timeout 90` is repeated. `next --wait`
   follows only what already runs, a gate queued for a build slot included. A base build that has to start and a
   device in use keep their own command, with the same limit: `next --wait` starts no build, and answers at once
-  when every emulator the run may open is taken.
+  when every emulator the run may open is taken. A late before capture waits for a busy device up to
+  `device.wait_max_seconds` before recording why it was skipped.
 - **Long device commands are jobs** (`device_jobs.py`). A build, an install, a replay, a login or a forced scenario
   runs in a process of its own; the call answers the result, or `running` after 90 seconds, and the same command
-  again follows it. That is in the command and not in the agents' instructions, which every host shares. A result is
-  handed over once, and never for files that changed after it. A run that a driver conducts has no jobs: the
+  again follows it. The command handles that polling because every host shares the agents' instructions.
+  A result is handed over once and only while the job's starting inputs still match. For a replay that
+  includes Maestro helpers. A run that a driver conducts has no jobs: the
   driver waits by itself. `emulator --wait` and `--wait-free` keep no state, so they are only cut short (`waiting`).
   This was exercised with a scripted model in Copilot CLI only, with an emulator and a stand-in for the Gradle build.
 - **A device goes back with its Copilot process.** The lease keeps the process that the stages keep, so a closed

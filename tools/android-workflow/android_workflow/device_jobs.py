@@ -108,27 +108,34 @@ def _follow(target: Path, path: Path, args: argparse.Namespace, words: list[str]
         with locks.exclusive(path.with_suffix(".lock"), poll=0.1):
             record = _read(path)
             if not _alive(record):
-                if record.get("text") == text and not record.get("delivered") and record.get("inputs") in {None, _inputs(target)}:
-                    _write(path, {**record, "delivered": True})
-                    return _result(record)
+                if record.get("text") == text and not record.get("delivered"):
+                    if "code" not in record or record.get("inputs") == _inputs(target, args):
+                        _write(path, {**record, "delivered": True})
+                        return _result(record)
                 record = _start(path, text, args, words)
         if detach or time.monotonic() >= deadline:
             return _running(record, record["text"] == text, detach), 0
         time.sleep(POLL_SECONDS)
 
 
-def _inputs(target: Path) -> str:
-    """The source and the flows, read when the command ends: a result nobody asked for in time is not the answer
-    of a later call on changed files."""
+def _inputs(target: Path, args: argparse.Namespace) -> dict[str, Any]:
+    """Identify a job's inputs before it starts so later calls can discard an outdated result."""
     from android_workflow.cli import source_fingerprint
-    from android_workflow.replay import _digest, flows
+    from android_workflow.replay import _digest, flow_digest, flows
 
-    return " ".join([source_fingerprint(target), *(_digest(flow) for flow in flows(target))])
+    inputs: dict[str, Any] = {"source": source_fingerprint(target)}
+    if args.action == "replay":
+        inputs["flows"] = {flow.name: flow_digest(flow) for flow in flows(target)}
+    if args.action == "scenario":
+        patch = args.patch.expanduser()
+        inputs["patch"] = _digest(patch) if patch.is_file() else None
+    return inputs
 
 
 def _start(path: Path, text: str, args: argparse.Namespace, words: list[str]) -> dict[str, Any]:
     record = {"text": text, "action": args.action, "phase": args.phase, "serial": args.serial,
-              "started_at": time.time(), "out": str(path.with_suffix(".out")), "log": str(path.with_suffix(".log"))}
+              "inputs": _inputs(args.target.resolve(), args), "started_at": time.time(),
+              "out": str(path.with_suffix(".out")), "log": str(path.with_suffix(".log"))}
     _write(path, record)
     code = "import sys; sys.path.insert(0, sys.argv[1]); from android_workflow.device_jobs import work; work(sys.argv[2], sys.argv[3:])"
     env = {**os.environ, copilot.JOB_ENV: json.dumps(copilot._runtime_process() if copilot.active() else None)}
@@ -146,14 +153,14 @@ def _start(path: Path, text: str, args: argparse.Namespace, words: list[str]) ->
 
 def work(path_text: str, words: list[str]) -> None:
     """The process of its own: the command as the chat gave it, then its exit code in the record."""
-    from android_workflow.cli import main, parse_args
+    from android_workflow.cli import main
 
     path = Path(path_text)
     record = {**_read(path), "pid": os.getpid(), "name": (locks._process(os.getpid()) or (0, None))[1]}
     _write(path, record)
     code = main(words)
     sys.stdout.flush()
-    _write(path, {**record, "code": code, "inputs": _inputs(parse_args(words).target.resolve())})
+    _write(path, {**record, "code": code})
 
 
 def _tail(path: str) -> str:
