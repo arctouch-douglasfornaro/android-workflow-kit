@@ -708,7 +708,113 @@ class DriverTest(unittest.TestCase):
         agents = Agents()
         self.assertEqual(self.drive(cli, agents)["status"], "merged")
         self.assertEqual(agents.names().count("aw-pr-watcher"), driver.MAX_SAME_RESUME)
-        self.assertEqual(sum("waiting for new feedback" in line for line in self.notices), 1)
+        self.assertEqual(sum("How should the workflow go on" in line for line in self.notices), 1)
+
+    def test_the_answer_about_stuck_comments_goes_to_the_watcher_and_starts_rounds_again(self) -> None:
+        (self.run_dir / "pr-inbox.json").write_text(json.dumps({"items": [{"id": "c1"}], "ci": []}), encoding="utf-8")
+        cli = Cli([{"next": "watch", "command": "CLI pr wait --target TARGET"}],
+                  pr_waits=[{"action": "respond", "items": 1, "ci": []}] * 6 + [{"action": "merged"}],
+                  others={"pr feedback": {"status": "ok", "changes": 0}})
+        agents = Agents()
+        self.answers = ["keep the old name"]
+        self.assertEqual(self.drive(cli, agents)["status"], "merged")
+        decided = [i for i, item in enumerate(agents.launched)
+                   if "decided on ['c1']: keep the old name" in item["prompt"]]
+        self.assertEqual(len(decided), 1)
+        self.assertGreater(len(agents.launched), decided[0] + 1, "the same comments get a new round")
+
+    def test_a_note_with_pr_feedback_still_open_does_both_and_replies(self) -> None:
+        (self.run_dir / "pr-feedback.json").write_text(json.dumps({"changes": [
+            {"id": "PR-1", "items": ["c1"], "what": "rename the flag"},
+            {"id": "PR-2", "items": ["c2"], "what": "already answered"},
+            {"id": "PR-3", "items": ["ci:abc:lint"], "what": "a check"}]}), encoding="utf-8")
+        (self.run_dir / "pr-watch.json").write_text(json.dumps({"handled": {"c2": {}}}), encoding="utf-8")
+        self.tell("log the search too")
+        cli = Cli([{"next": "watch"}, {"next": "watch"}], pr_waits=[{"action": "merged"}],
+                  others={"deliver": {"sha": "f00d"}})
+        states = iter([{}, {"stages": {"T4": {"status": "completed"}}}, {"finished_fingerprint": "old"},
+                       {"finished_fingerprint": "new"}])
+        agents = Agents()
+        made = self.driver(cli, agents)
+        with mock.patch("android_workflow.cli.load_state", side_effect=lambda target: next(states, {})), \
+                mock.patch.object(driver, "permission_mode", return_value="auto"), \
+                mock.patch.object(made, "implemented", return_value=True):
+            next(states)
+            next(states)
+            with self.assertRaises(driver.Stop):
+                made.watch()
+        self.assertEqual(agents.names(), ["aw-implementer", "aw-pr-watcher"])
+        self.assertIn("log the search too", agents.launched[0]["prompt"])
+        self.assertIn("PR-1", agents.launched[0]["prompt"])
+        self.assertNotIn("PR-2", agents.launched[0]["prompt"])
+        self.assertIn("mode: reply", agents.launched[1]["prompt"])
+        self.assertIn("rename the flag", cli.named("deliver")[0][cli.named("deliver")[0].index("--subject") + 1])
+
+    def ask_open(self) -> Path:
+        folder = self.run_dir / driver.FOLDER
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / driver.QUESTION_FILE).write_text(json.dumps({"id": "q1", "question": "Which cap?"}), encoding="utf-8")
+        return folder
+
+    def test_an_answered_question_is_not_handed_out_again(self) -> None:
+        """The driver takes an answer up to a poll later; a wait started in between asked the developer twice."""
+        self.ask_open()
+        with mock.patch.object(driver, "alive", return_value=1):
+            wait = lambda: driver.await_event(self.target, limit=0, sleep=lambda _: None)["event"]  # noqa: E731
+            self.assertEqual(wait(), "question")
+            driver.answer(self.target, "ok")
+            self.assertEqual(wait(), "timeout")
+
+    def test_answer_waits_for_the_next_event(self) -> None:
+        from android_workflow.cli import parse_args, run_command
+
+        def run(text: str) -> dict[str, Any]:
+            return run_command(parse_args(
+                ["run", "--target", str(self.target), "--answer", text, "--limit", "0"]))
+
+        self.assertEqual(run("ok")["status"], "no_question")
+        self.ask_open()
+        with mock.patch.object(driver, "alive", return_value=1):
+            got = run("ok")
+        self.assertEqual((got["answered"]["status"], got["event"]), ("answered", "timeout"))
+
+    def test_a_wait_reports_the_merge_after_the_worktree_is_gone(self) -> None:
+        from android_workflow.live_feed import Feed
+
+        gone = self.target / "wt-gone"
+        with self.assertRaises(FileNotFoundError):
+            driver.pending(gone)
+        feed = Feed(TICKET, gone, pid=os.getpid())
+        feed.emit("start", "", "PR Watcher")
+        self.assertEqual(driver.pending(gone)["driver"], "running", "its end is not written yet")
+        feed.emit("finish", "merged: the PR is merged")
+        got = driver.await_event(gone, sleep=lambda _: None)
+        self.assertEqual((got["event"], got["ended"], got["why"]), ("ended", "merged", "the PR is merged"))
+
+    def test_a_kit_update_reloads_the_watching_driver_once_it_settles(self) -> None:
+        made = self.driver(Cli([]), Agents(), owner=os.getpid())
+        made.deliver_flags = ["--no-pr"]
+        with mock.patch.object(made, "_exec") as execute, \
+                mock.patch.object(driver, "code_version", return_value="new"):
+            made.reload()
+            execute.assert_not_called()  # the first look at new code: it may be half written
+            made.reload()
+            argv = execute.call_args[0][0]
+            self.assertIn("--serve", argv)
+            self.assertIn("--no-pr", argv)
+            self.assertEqual(argv[argv.index("--owner") + 1], str(os.getpid()))
+            self.assertNotIn("--id", argv, "an id would start the ticket over")
+            made.reload()
+            self.assertEqual(execute.call_count, 1)
+
+    def test_a_broken_kit_update_keeps_the_loaded_code(self) -> None:
+        made = self.driver(Cli([]), Agents())
+        with mock.patch.object(made, "_exec") as execute, mock.patch.object(made, "cli", return_value=(1, {})), \
+                mock.patch.object(driver, "code_version", return_value="broken"):
+            for _ in range(3):
+                made.reload()
+            execute.assert_not_called()
+            self.assertEqual(made.cli.call_count, 1)
 
     def test_the_watcher_starts_with_the_authors_go_ahead(self) -> None:
         from android_workflow.watch import AUTHOR_OK

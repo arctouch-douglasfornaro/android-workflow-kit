@@ -512,6 +512,18 @@ def host_for(target: Path, name: str | None = None) -> Host:
 # ---------------------------------------------------------------- the driver
 
 
+def code_version() -> str:
+    """The driver's code on disk: this package's files. A run is watched for hours, and its process keeps the
+    code it started with."""
+    import hashlib
+
+    digest = hashlib.sha1()
+    for path in sorted(Path(__file__).resolve().parent.glob("*.py")):
+        with contextlib.suppress(OSError):
+            digest.update(path.name.encode() + b"\0" + path.read_bytes())
+    return digest.hexdigest()
+
+
 class Driver:
     """Carries `next`'s answers out until the run is merged, closed or blocked.
 
@@ -550,6 +562,8 @@ class Driver:
         self.notes_seen = 0  # lines of RUN/driver/notes.jsonl already acted on
         self.interrupted: dict[str, str] = {}  # agent key → the note it was stopped for, resumed with it
         self.questions = 0
+        self.code = code_version()
+        self.code_seen = self.code  # the version found at the last look: a reload waits for two equal looks
         self._feed: Any = None
         self._tails: dict[str, Any] = {}  # agent key → the tail of its output stream (`live.follow`)
         import threading
@@ -681,6 +695,39 @@ class Driver:
         if self.owner and not _pid_alive(self.owner):
             self.cancel("the developer's session that started the run was closed")
 
+    def reload_args(self) -> list[str]:
+        """The command that continues this run in a new driver process."""
+        flags = [flag for flag, on in (("--no-device", self.no_device), ("--no-commit", self.no_commit),
+                                       ("--no-watch", self.no_watch)) if on]
+        return [sys.executable, str(cli_script()), "run", "--target", str(self.target), "--serve",
+                "--host", self.host.name, *flags, *self.deliver_flags,
+                *(["--owner", str(self.owner)] if self.owner else [])]
+
+    def reload(self) -> None:
+        """Go on with the kit's current code when it changed under a run being watched: same process id, session
+        and claim. Only between rounds (nothing running, no open question), and only onto code that two looks
+        found unchanged and that starts."""
+        found = code_version()
+        settled, self.code_seen = found == self.code_seen, found
+        if found == self.code or not settled or any(proc.alive() for proc in self.procs.values()):
+            return
+        try:
+            for path in Path(__file__).resolve().parent.glob("*.py"):
+                compile(path.read_bytes(), str(path), "exec")
+            code, _ = self.cli("run", "--target", str(self.target), "--status", timeout=60)
+        except (OSError, SyntaxError, ValueError):
+            code = 1
+        self.code = found  # broken code is tried once, not at every look
+        if code != 0:
+            self.say("the kit changed, but its new code does not start: going on with the code already loaded")
+            return
+        self.say("the kit changed: the driver goes on with its new code")
+        self.save()
+        self._exec(self.reload_args())
+
+    def _exec(self, argv: list[str]) -> None:
+        os.execv(argv[0], argv)
+
     def cancel(self, why: str) -> None:
         """Stop every agent and command of this run, give the device back, end resumable (`CLI run` again)."""
         for proc in list(self.procs.values()):
@@ -750,10 +797,11 @@ class Driver:
             return False
         return (stages.get("T4") or {}).get("status") == "completed"
 
-    def note_round(self) -> dict[str, Any] | None:
+    def note_round(self, changes: list[dict[str, Any]] | None = None) -> dict[str, Any] | None:
         """A note once the code is written: one more Implementer round with it, logged as the Implementer's,
         then `next` (a new gate and review for the new source). Before the code, the note waits in every
-        agent's prompt (`prompt`), so the Planner and the Implementer start from it."""
+        agent's prompt (`prompt`), so the Planner and the Implementer start from it. `changes`: PR feedback with
+        no reply yet, done in the same round so its reviewers get their replies."""
         if not self.notes() or any(proc.alive() for proc in self.procs.values()):
             return None
         text = self.take_notes()
@@ -761,7 +809,12 @@ class Driver:
             self.say(f"Developer note (the next agents read it): {text[:200]}")
             return None
         self.say(f"Developer note → Implementer: {text[:200]}")
-        return self.implementer_round({"why": "the developer added a note"}, "a note from the developer",
+        ids = [str(change["id"]) for change in changes or [] if change.get("id")]
+        answer = {"why": "the developer added a note"}
+        if ids:
+            answer = {"why": "the developer added a note, and PR feedback is still open: do both", "ids": ids,
+                      "read": ["pr-feedback.json"]}
+        return self.implementer_round(answer, "a note from the developer" + (f" and {', '.join(ids)}" if ids else ""),
                                       extra=note_prompt(text, "aw-implementer"))
 
     def implementer_round(self, answer: dict[str, Any], note: str, extra: str = "") -> dict[str, Any]:
@@ -1037,8 +1090,8 @@ class Driver:
             return None
         if value.get("id") not in (qid, None):
             return None
+        self.clear_question()  # before the answer goes: `pending` would hand the question out again in between
         path.unlink(missing_ok=True)
-        self.clear_question()
         self.say(f"answer {qid}: {str(value.get('answer'))[:200]}", kind="answer",
                  text=str(value.get('answer'))[:200])
         return str(value.get("answer") or "")
@@ -1546,15 +1599,21 @@ class Driver:
         ready_notified = False
         while True:
             self.check_owner()
-            noted = self.note_round()
+            still_open = self.open_changes()
+            noted = self.note_round(still_open)
             if noted is not None:
-                self.pr_round(noted, f"{self.run.name}: a note from the developer")
+                self.pr_round(noted, "" if still_open else f"{self.run.name}: a note from the developer",
+                              changes=still_open)
                 continue
+            if current is None and not queue:
+                self.reload()
             if current is not None:
                 reply = self.answer_for(current[0])
                 if reply is not None:
                     item, current = current[1], None
                     self.decided(item, reply)
+                    if item.get("stuck"):  # the developer said how to go on: the same comments get new rounds
+                        batch, repeats = [], 0
             if current is None and queue:
                 item = queue.pop(0)
                 current = (str(self.ask(item["question"], item.get("options"), "PR feedback", block=False)), item)
@@ -1579,8 +1638,11 @@ class Driver:
                     # Its rounds change nothing: another one only spends tokens. New feedback starts it again.
                     if repeats == MAX_SAME_RESUME:
                         self.anomaly("same_feedback", ", ".join(ids)[:200])
-                        self.notify(f"{repeats} PR rounds left the same {len(ids)} item(s) open; waiting for new feedback")
-                    self.sleep(SAME_FEEDBACK_SECONDS)
+                        queue.append({"stuck": True, "items": ids, "question":
+                                      f"{repeats} PR rounds left the same {len(ids)} comment(s) or check(s) open. "
+                                      "How should the workflow go on with them?"})
+                        continue
+                    self.pause_for_answer(current[0] if current else None)
                     continue
                 queue.extend(self.respond(decision))
                 continue
@@ -1613,6 +1675,13 @@ class Driver:
             self.say(f"pr wait answered `{action}`: one step of the cheap model")
             self.anomaly("no_handler", f"pr wait {action}")
             self.step({"next": "pr_" + action, **decision})
+
+    def pause_for_answer(self, qid: str | None) -> None:
+        """`SAME_FEEDBACK_SECONDS` between looks at a stuck PR, cut short by the answer to `qid` or a note."""
+        for _ in range(int(SAME_FEEDBACK_SECONDS / IDLE_POLL_SECONDS)):
+            if self.notes() or (qid and _read_json(self.folder / ANSWER_FILE).get("id") == qid):
+                return
+            self.sleep(IDLE_POLL_SECONDS)
 
     def respond(self, decision: dict[str, Any]) -> list[dict[str, Any]]:
         """New comments or failing checks: the watcher triages, the changes become a fix round, and the
@@ -1733,6 +1802,12 @@ class Driver:
         except (OSError, ValueError):
             return []
         return [item for item in feedback.get("changes") or [] if isinstance(item, dict)]
+
+    def open_changes(self) -> list[dict[str, Any]]:
+        """The recorded changes with a comment nobody replied to yet (a check, `ci:…`, gets no reply)."""
+        handled = set(_read_json(self.run / "pr-watch.json").get("handled") or {})
+        return [change for change in self.changes()
+                if {str(item) for item in change.get("items") or [] if not str(item).startswith("ci:")} - handled]
 
     def sync(self) -> None:
         code, synced = self.cli("pr", "sync", "--target", str(self.target), timeout=1800)
@@ -2147,14 +2222,39 @@ def answer(target: Path, text: str, qid: str | None = None) -> dict[str, Any]:
     return {"status": "answered", "question": question.get("question"), "id": qid or question.get("id")}
 
 
-def pending(target: Path, pid: int | None = None) -> dict[str, Any]:
-    from android_workflow.paths import run_dir
+def outcome(target: Path) -> dict[str, Any] | None:
+    """How a run ended whose files are gone: `pr finish` removes a merged PR's worktree with RUN in it, and the
+    live feed (outside the worktree) keeps the end."""
+    from android_workflow.live_feed import live_dir, read_status
 
+    where = Path(target).resolve()
+    found = [status for status in map(read_status, live_dir().glob("*.json"))
+             if status.get("target") and Path(status["target"]).resolve() == where]
+    if not found:
+        return None
+    last = max(found, key=lambda status: float(status.get("at") or 0))
+    if last.get("state") == "ended":
+        ended, _, why = str(last.get("ended") or "").partition(": ")
+        return {"driver": "ended", "pid": None, "ended": ended, "why": why, "ticket": last.get("ticket")}
+    if _pid_alive(last.get("pid")):  # it removed the worktree and is about to write its end
+        return {"driver": "running", "pid": last.get("pid"), "ticket": last.get("ticket")}
+    return {"driver": "stopped", "pid": None, "ticket": last.get("ticket")}
+
+
+def pending(target: Path, pid: int | None = None) -> dict[str, Any]:
+    from android_workflow.paths import current_ticket_id, run_dir
+
+    if current_ticket_id(target) is None:
+        gone = outcome(target)
+        if gone is not None:
+            return gone
     folder = run_dir(target) / FOLDER
     state = driver_state(target)
     question = {}
     with contextlib.suppress(OSError, ValueError):
         question = json.loads((folder / QUESTION_FILE).read_text(encoding="utf-8"))
+    if question and _read_json(folder / ANSWER_FILE).get("id") == question.get("id"):
+        question = {}  # answered, and the driver takes it at its next look: never ask the developer again
     pid = alive(target) or (pid if pid and _pid_alive(pid) and not state.get("ended") else None)
     result: dict[str, Any] = {"driver": "running" if pid else ("ended" if state.get("ended") else "stopped"),
                               "pid": pid, "run": str(run_dir(target))}

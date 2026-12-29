@@ -5225,7 +5225,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     run_parser.add_argument("--host", choices=("claude", "codex"), help="the host the agents run on (default claude)")
     run_parser.add_argument("--serve", action="store_true", help="run the loop in this process (what --detach starts)")
     run_parser.add_argument("--detach", action="store_true", help="start the driver in the background and return")
-    run_parser.add_argument("--answer", help="the developer's answer to the driver's open question")
+    run_parser.add_argument("--answer", help="the developer's answer to the driver's open question; then "
+                                             "waits for the next event, as --await")
     run_parser.add_argument("--question", help="--answer: the question id (default the open one)")
     run_parser.add_argument("--status", action="store_true", help="the driver's state and its open question")
     run_parser.add_argument("--await", action="store_true", dest="await_event",
@@ -6057,8 +6058,8 @@ def run_command(args: Any) -> dict[str, Any]:
         return driver.tell(target, args.tell)
     if args.answer is not None:
         answered = driver.answer(target, args.answer, args.question)
-        if not args.await_event:
-            return answered
+        if answered["status"] != "answered" and not args.await_event:
+            return answered  # nothing was asked: there is no answer to wait on
         return {"answered": answered, **driver.await_event(target, seen=answered.get("id"), limit=args.limit,
                                                              since=args.since)}
     if args.await_event:

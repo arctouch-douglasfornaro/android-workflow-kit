@@ -1202,7 +1202,16 @@ process runs the watch to the merge. Three choices shaped it:
 - **The developer through a file.** A question goes to `RUN/driver/question.json` with a notification and
   waits for `CLI run --answer`. The session that started the driver runs `CLI run` in the background and is
   woken only by a question or the end, so a run with no question costs the session two turns. In the watch,
-  questions wait while `pr wait --stay` goes on, as the skill already required.
+  questions wait while `pr wait --stay` goes on, as the skill already required. The driver takes an answer up
+  to a poll later, so `pending` hides a question whose answer is already on disk: a wait started in between
+  asked the developer the same thing twice. `--answer` goes on waiting by itself.
+- **The end outlives the worktree.** `pr finish` removes a merged PR's worktree with `RUN` in it before the
+  driver writes its end there. A wait then failed with "no active workflow run", so `pending` reads the end
+  from the live feed, which is outside the worktree.
+- **A long watch follows the kit.** Each CLI command runs the code on disk while the driver kept the code it
+  started with, so a fix to the driver never reached the run that needed it. In the watch it replaces its own
+  process (`execv`) when the package changed. Two equal looks, a compile and one `--status` come first,
+  because the kit is edited in place on `main`.
 - **A spawn for an agent that is still running waits for it.** `next` reads the run's files, not the driver's
   processes. A `missing_artifact` note stays until `completed` is logged, so `next` asks for the same
   resume while the resumed agent is still working. A driver that relaunches the Planner on every such
@@ -1509,7 +1518,8 @@ A run followed the app's rule to treat every non-bot comment as human and asked 
 address these?". `pr wait` then returned the same comments at once, and the driver resumed the watcher
 over a hundred times in an hour. So `pr feedback` refuses that question, a comment already asked about
 (`asked` in `pr-watch.json`) leaves the inbox and holds the merge until it is answered, and the driver
-stops starting rounds when the same items come back `MAX_SAME_RESUME` times.
+stops starting rounds when the same items come back `MAX_SAME_RESUME` times. It then asks the developer: a
+notification alone woke no session, and the PR sat still until somebody asked for its status.
 
 The role file already said the app's rule was met. In the eval, Codex still ranked the app's `AGENTS.md`
 above a role file it had read and returned without triaging. The author's go-ahead therefore goes in the
