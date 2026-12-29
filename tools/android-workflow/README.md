@@ -648,6 +648,9 @@ review start|next|ci|draft|edit|post|answer|device|wait|release|status --target 
   plus the PR's media in `RUN/media/pr/` (attachments of the repository's own GitHub host only, the token never sent elsewhere);
 - `start` answers `untrusted` and checks nothing out when the PR comes from a fork or adds or changes a symbolic
   link (never for your own PR); `--allow-untrusted` goes on after the developer's OK, for that head only;
+- `start` again on the same head goes on with the review. In a GitHub Copilot chat it hands out again what a
+  closed chat was working on (`handed_out_again`); `--take-over` also what another chat may still be working on,
+  once the developer says it is stopped;
 - on new commits `start` writes `RUN/review-delta.diff`: what the author changed since the reviewed head, without
   what a merge or a rebase brought from the base;
 - `next` returns the one thing to do; `ci [--wait]` trusts CI when every required check passed on the head;

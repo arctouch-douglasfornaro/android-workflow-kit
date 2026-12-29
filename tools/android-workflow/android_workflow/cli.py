@@ -5372,6 +5372,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                                help="next: run the mechanical steps (draft, a post the rules allow, giving the device back) "
                                     "and answer only what needs the agent")
     review_parser.add_argument("--dry-run", action="store_true", dest="dry_run")
+    review_parser.add_argument("--take-over", action="store_true", dest="take_over",
+                               help="start: hand out again what another chat was working on; only once it is stopped (GitHub Copilot)")
     review_parser.add_argument("--agent", choices=("claude", "codex"),
                                help="run: agent provider; launch: the agent the tab runs (default: review.inbox.agent)")
     review_parser.add_argument("--detach", action="store_true",
