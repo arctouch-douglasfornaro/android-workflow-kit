@@ -1,7 +1,7 @@
 # Android Workflow Kit
 
 A tool-agnostic kit for running Android tickets end to end with coding agents
-(Claude Code, Codex, Cursor, Gemini CLI, GitHub Copilot as an experiment, and any
+(Claude Code, Codex, Cursor, Gemini CLI, GitHub Copilot, and any
 [Agent Skills](https://agentskills.io) host). The agent writes the code; a
 standard-library Python CLI detects the project, localizes the change, runs the
 quality gate and device checks, and refuses to finish without a real source diff.
@@ -147,27 +147,31 @@ if [ -L "$HOME/.ai" ]; then rm "$HOME/.ai"; fi
 ### Hosts
 
 Each agent has a tier. On Claude Code: strong is opus, standard is sonnet, fast is haiku. Codex uses the
-model and reasoning effort in `.codex/agents/aw-*.toml`. Cursor and Gemini use the session's model. More in the
-CLI reference → [Hosts and models](tools/android-workflow/README.md#hosts-and-models).
+model and reasoning effort in `.codex/agents/aw-*.toml`. More in the CLI reference →
+[Hosts and models](tools/android-workflow/README.md#hosts-and-models).
 
-#### GitHub Copilot (experimental)
+**Cursor and Gemini:** by default the ticket's agents run on Claude Code, so `claude` must be installed and logged
+in: `android-workflow run`, which `/android-workflow` calls, starts it. To keep the ticket in the session, on the
+session's model, set `"orchestrator": {"mode": "llm"}` in the project's `.ai/android-workflow.json`.
 
-**What was tested:** only the mechanics, with a scripted model in VS Code and in Copilot CLI. It was never run
-with a real model, nor in Android Studio. Expect to help it along, and look at what it did before you merge.
+#### GitHub Copilot
+
+In Copilot CLI, VS Code and Android Studio, the chat runs tickets through checks and opens PRs, one agent at a time.
+[What was verified in each host](docs/cli-decisions.md#github-copilot-the-chat-drives-and-nothing-depends-on-it-staying-open).
 
 - **Start** in the agent mode of a Copilot chat: `/android-workflow <ID> <title>`, or `/android-workflow` and the
-  ticket's text pasted after it. No configuration is needed:
-  the chat itself runs the ticket, one agent at a time. An `orchestrator.mode` you set still wins.
+  ticket's text pasted after it.
 - **The chat or the editor closed halfway?** Open the project again and send "continue" with the ticket's ID.
-  A stage that was in the middle of its work is done again. If another chat may still be working on the ticket,
-  it asks you first: never let two chats work on one ticket.
-- **Device check:** the chat waits in blocks of about 90 seconds. A longer build, install or replay goes on by
-  itself, and the chat repeats the command until it answers the result. If a late before capture needs a busy
-  device, the chat waits up to the configured device wait limit. `--no-device` skips the device check.
-- **After the PR opens** the chat reads the PR once and stops. Send `/android-workflow <ID> --watch` to have it
-  read new comments and checks.
-- **Models:** each agent names two Claude models in `~/.copilot/agents/aw-*.md`, and VS Code uses the first one
-  your plan has. With neither, the agent runs on the chat's model.
+  Never let two chats work on one ticket.
+- **After the PR opens** the chat checks for work and ends the turn when there is nothing to do. Send
+  `/android-workflow <ID> --watch` to check again and act on new comments or failing checks. With automatic
+  merge enabled, the watch can merge once the required checks and reviews are satisfied.
+  [PR Watcher settings](tools/android-workflow/README.md#autonomy).
+- **Models:** each agent names two Claude models in `~/.copilot/agents/aw-*.md`. By default Copilot CLI and VS Code
+  use the first one your plan has. If neither is available, the agent runs on the chat's model.
+- **`Auto` in Copilot CLI:** subagents inherit the model Copilot picked for the chat. Choose a session model
+  with `/model` to let the workflow's model preferences apply.
+  [Copilot CLI command reference](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference).
 - **Approvals in VS Code:** to stop it asking about every command of the kit, add this to your user settings. It
   covers only the kit's commands; Gradle, git and file edits keep asking as you configured.
 
@@ -177,10 +181,15 @@ with a real model, nor in Android Studio. Expect to help it along, and look at w
 }
 ```
 
-- **Android Studio:** if the chat answers that a driver was started, the kit did not recognize Copilot there. Set
-  `"orchestrator": {"mode": "llm"}` in the project's `.ai/android-workflow.json` and
-  `ANDROID_WORKFLOW_HOST=copilot` in the environment that opens Android Studio.
-- **Not adapted yet:** `/android-review`, `/android-bug-triage`, the autopilot and the cost of a run.
+- **Subagents in Android Studio:** the workflow needs them. In the settings of GitHub Copilot, under **Chat**, check
+  that [**Enable Subagent**](https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/use-copilot-agents/use-subagents?tool=jetbrains)
+  is on.
+- **If the chat in Android Studio answers that a driver was started**, set `"orchestrator": {"mode": "llm"}` in the
+  project's `.ai/android-workflow.json` and `ANDROID_WORKFLOW_HOST=copilot` in the environment that opens Android
+  Studio.
+- **The listeners and the autopilot need Claude Code or Codex.** The listeners (`/android-workflow` or
+  `/android-review` with nothing after it) open Claude Code tabs, or Codex ones if you set `review.inbox.agent`.
+  Start the autopilot with `--agent claude` or `--agent codex`.
 
 ## Use
 
@@ -191,7 +200,7 @@ with a real model, nor in Android Studio. Expect to help it along, and look at w
 | Always | Python 3.9+ (macOS already has it), `git`, and an Android project that builds with Gradle |
 | Opening the PR | `gh` (GitHub, also a GitHub Enterprise Server on your company's own host: `gh auth login --hostname HOST`) or `glab` (GitLab), logged in. Without it the change is still committed and pushed, and the run ends by saying what is missing or gives a link to open the PR by hand. With several GitHub accounts logged in, the one that can see the repository is used (no `gh auth switch`) |
 | PR Watcher | `gh`, logged in to the repository's host (GitHub only, GitHub Enterprise Server included) |
-| Device check | A phone or emulator in `adb devices`, or just an emulator created once in Android Studio (Device Manager): the workflow opens it when nothing is connected. Maestro is installed automatically on first use |
+| Device check | An emulator created once in Android Studio (Device Manager): the workflow opens it by itself. It does not use your phone or an emulator you opened, unless you set `"device": {"dedicated": false}` in `.ai/android-workflow.json`. Maestro is installed automatically on first use |
 | Jira tickets | A Jira connector (MCP) in your coding tool, so the ticket text is fetched for you |
 | An app behind a login | Test accounts by kind (e.g. `free`, `pro`) and the app's login flow, `.ai/flows/_login.yaml`: `android-workflow accounts init --target .` adds an empty entry per kind for you to fill, in a local file outside the repo. Agents never see the credentials |
 | A state no account reaches | Nothing: the Device tries other data and accounts, then forces the state with a small patch that never enters the PR and that the PR discloses |

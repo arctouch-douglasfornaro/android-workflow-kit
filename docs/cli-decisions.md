@@ -1552,8 +1552,14 @@ a permission rule; files generated at install time are copies, so an edit to the
 
 ## GitHub Copilot: the chat drives, and nothing depends on it staying open
 
-Experimental. All of it was exercised with a scripted model, in VS Code and in Copilot CLI: that shows the
-mechanics, not that a real model follows the instructions. Android Studio was never tried.
+- **Copilot CLI and VS Code:** a scripted model, from the plan to the commit, and going on after a closed chat. That
+  shows the mechanics, not that a real model follows the instructions.
+- **Android Studio:** a real model took one ticket from the start to the open PR, without the device check.
+- **Device checks:** a scripted Copilot CLI session exercised job waits and device leases with a stand-in build.
+  A separate smoke test selected the Copilot host through the CLI environment, built a real APK, waited for a
+  competing device lease, and used Maestro to capture the base and changed builds on an isolated emulator.
+- **Still to verify in a real Copilot session:** the full device check and PR merge.
+- **Not adapted:** `/android-review`, `/android-bug-triage`, the listeners, the autopilot and the cost of a run.
 
 - **No driver.** The driver starts `claude -p` or `codex exec`, which a Copilot user may not have, so
   `orchestrator.mode: auto` (the default) is `llm` in a Copilot chat. A mode that is set, `--host` and
@@ -1564,9 +1570,17 @@ mechanics, not that a real model follows the instructions. Android Studio was ne
 - **Agents are copies, skills are links.** Copilot's Android Studio plugin has an open bug with linked agent
   files. A copy only points at `~/.ai`, so it goes out of date only when its model or description changes. VS Code also reads
   `~/.claude/agents` and offers those nine agents a second time under generated names: they point at the same files.
-- **Two models per agent.** An editor takes the first one the plan has. Opus 5.6 is left out: GitHub's page
-  of supported models says that Anthropic keeps prompts and outputs with it, unless the company has an
-  agreement for zero data retention.
+- **Two models per agent.** Copilot CLI and VS Code take the first one the plan has. The CLI reference
+  documents lists under `models`. Copilot CLI 1.0.129 also accepted a list under `model` with a stand-in provider.
+  With the chat on `Auto`, a CLI subagent inherits the session model.
+  [Copilot CLI command reference](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference).
+  For Android Studio, delegated model selection remains unverified. The plugin's 1.22.0 release notes describe
+  preferred models for custom agents in Local and Copilot agent chats. GitHub's subagent guide describes
+  inheritance from the main session.
+  [JetBrains plugin changelog](https://github.com/microsoft/copilot-intellij-feedback/blob/main/CHANGELOG.md)
+  and [GitHub's subagent guide](https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/use-copilot-agents/use-subagents?tool=jetbrains).
+  Opus 5.6 is omitted because GitHub's page of supported models says Anthropic keeps its prompts and outputs
+  unless the company has a zero data retention agreement.
 - **Waits of 90 seconds.** A Copilot command has a time limit that differs by editor, and its end wakes nobody.
   The gate runs in a process of its own (`gate --detach`) and `next --wait --timeout 90` is repeated. `next --wait`
   follows only what already runs, a gate queued for a build slot included. A base build that has to start and a
@@ -1579,7 +1593,6 @@ mechanics, not that a real model follows the instructions. Android Studio was ne
   A result is handed over once and only while the job's starting inputs still match. For a replay that
   includes Maestro helpers. A run that a driver conducts has no jobs: the
   driver waits by itself. `emulator --wait` and `--wait-free` keep no state, so they are only cut short (`waiting`).
-  This was exercised with a scripted model in Copilot CLI only, with an emulator and a stand-in for the Gradle build.
 - **A device goes back with its Copilot process.** The lease keeps the process that the stages keep, so a closed
   editor frees the device at once instead of after three hours. That process is one per editor: closing one chat
   of an open editor frees nothing. A job outlives the chat's commands, so it is told that process
