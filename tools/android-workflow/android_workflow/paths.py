@@ -84,6 +84,20 @@ def run_dir(target: Path, ticket_id: str | None = None) -> Path:
     raise FileNotFoundError("no active workflow run; call start first")
 
 
+RUN_ID_PATTERN = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+
+
+def development_run_id(run: Path) -> str | None:
+    if any((run / name).is_file() for name in ("review-state.json", "triage-state.json")):
+        return None
+    try:
+        state = json.loads((run / "run-state.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    value = state.get("run_id") if isinstance(state, dict) else None
+    return value if isinstance(value, str) and re.fullmatch(RUN_ID_PATTERN, value) else None
+
+
 def media_dir(target: Path, ticket_id: str | None = None) -> Path:
     return run_dir(target, ticket_id) / MEDIA_NAME
 

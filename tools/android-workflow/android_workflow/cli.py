@@ -3345,11 +3345,12 @@ def measured_tokens(target: Path, agent_dir: Path, stage: str, slice_id: str | N
 
 
 @contextlib.contextmanager
-def run_lock(target: Path):
+def run_lock(target: Path, agent_dir: Path | None = None):
     """One writer at a time for a run's state files: parallel agents log at the same moment, and a
     read-modify-write without it loses one of the updates."""
-    path = run_dir(target) / ".state.lock"
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path = (agent_dir if agent_dir is not None else run_dir(target)) / ".state.lock"
+    if agent_dir is None:
+        path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a+") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
         try:
@@ -4660,6 +4661,8 @@ def mark_moved_copies(target: Path, ticket_id: str) -> list[str]:
 
 def run(target: Path, ticket: dict[str, Any], take_over: bool = False,
         review_files: list[str] | None = None, no_device: bool = False, autonomy: str | None = None) -> dict[str, Any]:
+    from android_workflow.codex_usage import bind_thread
+
     started = time.monotonic()
     ensure_gitignore(target)
     bootstrap(target)
@@ -4728,8 +4731,11 @@ def run(target: Path, ticket: dict[str, Any], take_over: bool = False,
     if question:
         state.update({"status": "paused", "pending_question": question})
         write_json(agent_dir / "run-state.json", state)
+        bind_thread(agent_dir)
         return state
-    return execute_pipeline(target, state, spec)
+    result = execute_pipeline(target, state, spec)
+    bind_thread(agent_dir)
+    return result
 
 
 PLANNER_FIELDS = ("surfaces", "acceptance_criteria", "type", "risk", "complexity", "reproduction")
@@ -4822,6 +4828,11 @@ def resume_run(target: Path, agent_dir: Path, ticket: dict[str, Any], no_device:
         refresh_toolkit_fingerprint(agent_dir, "T1")
         append_stage_log(agent_dir, "T1", "resumed", "cli",
                          f"start again: the run continues ({kept} AC kept" + (", " + ", ".join(notes) if notes else "") + ")")
+    from android_workflow.codex_usage import bind_thread
+    from android_workflow.retro import checkpoint_cost
+
+    bind_thread(agent_dir)
+    checkpoint_cost(target, agent_dir)
     return {**state, "resumed": True, "acceptance_kept": kept, "acceptance_added": added}
 
 
@@ -5304,6 +5315,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     dashboard_parser.add_argument("--format", choices=("html", "md", "json"), default="html")
     dashboard_parser.add_argument("--out", type=Path, help="where to write it (default the state folder: ~/.cache/android-workflow/dashboard/)")
     dashboard_parser.add_argument("--no-open", action="store_true", help="html: do not open it in the browser")
+    dashboard_parser.add_argument("--live", action="store_true",
+                                  help="open HTML that reads the latest report saved by the workflow")
     dashboard_parser.add_argument("--codex-usd-per-credit", type=float,
                                   help="replace the Codex USD benchmark with a supplied USD-per-credit rate")
     dashboard_parser.add_argument("--share", action="store_true",
@@ -5503,6 +5516,10 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
     if args.command == "office" and not args.target:
         return _office(args)
     if args.command == "dashboard":  # reads the retro records and the office index, never an app's run
+        if args.live:
+            from android_workflow.dashboard_live import run as run_live_dashboard
+
+            return run_live_dashboard(args)
         from android_workflow.dashboard import run as run_dashboard
 
         return run_dashboard(args)
@@ -5532,6 +5549,18 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
         refused = refusal(target)
         if refused:
             raise ValueError(refused)
+    pr_action = getattr(args, "action", None) if args.command == "pr" else None
+    if args.command in {"next", "resume", "finish", "deliver"} or pr_action in {"wait", "finish"}:
+        from android_workflow.codex_usage import bind_thread
+
+        ticket = current_ticket_id(target)
+        if ticket:
+            folder = run_dir(target, ticket)
+            number = getattr(args, "pr", None) if pr_action else None
+            with contextlib.suppress(OSError, ValueError):
+                watch = read_json(folder / "pr-watch.json") if number else {}
+                if not number or (watch.get("pr") or {}).get("number") == number:
+                    bind_thread(folder)
     if args.command == "start":
         from android_workflow import pasted_ticket
 
@@ -5571,7 +5600,12 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
             return conductors.hand_back(target, args.handback, args.why), 0
         return (conductors.release(target) if args.release else conductors.status(target)), 0
     if args.command == "resume":
-        return resume(target, args.question_id, args.answer, correct=args.correct), 0
+        from android_workflow.retro import checkpoint_cost, detect_workflow
+
+        result = resume(target, args.question_id, args.answer, correct=args.correct)
+        if detect_workflow(run_dir(target)) == "development":
+            checkpoint_cost(target)
+        return result, 0
     if args.command == "log":
         if getattr(args, "no_code", None):
             if resolve_stage(args.stage)[0] not in {"T4", "T4L"} or args.status != "completed":

@@ -1,13 +1,17 @@
 """Run-attributed Codex usage and Standard credit estimates from local rollout logs."""
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import re
 import time
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from itertools import chain
 from pathlib import Path
+
+from android_workflow.paths import RUN_ID_PATTERN, development_run_id, state_home
 
 
 # Credits per million non-cached input, cached input and output tokens, respectively.
@@ -51,6 +55,8 @@ TOKEN_KEYS = ("input_tokens", "cached_input_tokens", "output_tokens")
 MODEL = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 INVOCATION = re.compile(r"(?<![\w/-])[/\$]android-(?:workflow|review|bug-triage)(?![\w-])", re.I)
 DRIVER_RUN = re.compile(r"^RUN=(.+)$", re.M)
+DRIVER_ID = re.compile(rf"^AW_RUN_ID=({RUN_ID_PATTERN})$", re.M)
+RUN_ID = re.compile(RUN_ID_PATTERN)
 DRIVER = re.compile(r"^AW_DRIVER=(?:1|step)$", re.M)
 TOOL_COMMAND = re.compile(r"android-workflow\s+(?:review\s+(?:start|next|wait|post)|"
                           r"triage\s+(?:start|next)|pr\s+(?:wait|finish)|start|run|next|finish|deliver)\b")
@@ -63,11 +69,14 @@ class Rollout:
     ident: str
     parent: str | None
     explicit: set[Path] = field(default_factory=set)
+    run_ids: set[str] = field(default_factory=set)
+    bindings: set[str] = field(default_factory=set)
     mentions: set[Path] = field(default_factory=set)
     invoked: bool = False
     automated: bool = False
     stage: str | None = None
     entries: list[tuple[str, tuple[int, int, int], tuple[str, str | None] | None]] = field(default_factory=list)
+    started_at: int = 0
 
 
 def estimate(models: dict[str, dict[str, int]], rates: dict[str, tuple[float, float, float]]) -> float | None:
@@ -81,7 +90,31 @@ def _usage(data: dict) -> tuple[int, int, int]:
     return tuple(int(data.get(key) or 0) for key in TOKEN_KEYS)
 
 
-def _read(path: Path, roots: set[Path], since: float, deadline: float) -> Rollout | None:
+def bind_thread(run: Path) -> None:
+    """Remember the Codex thread that issued a workflow command for this run."""
+    thread = os.environ.get("CODEX_THREAD_ID") or ""
+    if os.environ.get("ANDROID_WORKFLOW_NO_USAGE") or not RUN_ID.fullmatch(thread):
+        return
+    if ident := development_run_id(run):
+        folder = state_home() / "cost-threads" / thread
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / ident).touch()
+        except OSError:
+            pass
+
+
+def _bindings(thread: str | None) -> set[str]:
+    if not thread or not RUN_ID.fullmatch(thread):
+        return set()
+    folder = state_home() / "cost-threads" / thread
+    try:
+        return {p.name for p in folder.iterdir() if RUN_ID.fullmatch(p.name)}
+    except OSError:
+        return set()
+
+
+def _read(path: Path, roots: set[Path], since: float, deadline: float, run_id: str | None = None) -> Rollout | None:
     from android_workflow.usage import ATTEMPT, _epoch, _marker, _text, run_mentions, stage_of
 
     with path.open("rb") as stream:
@@ -91,15 +124,18 @@ def _read(path: Path, roots: set[Path], since: float, deadline: float) -> Rollou
         meta = first.get("payload") or {}
         if first.get("type") != "session_meta" or not isinstance(meta, dict) or not (meta.get("id") and meta.get("cwd")):
             return None
-        cwd = Path(meta["cwd"])
-        if cwd not in roots:
-            return None
+        ident = str(meta["id"])
         source = meta.get("source")
         subagent = (source.get("subagent") or {}) if isinstance(source, dict) else {}
         spawn = subagent.get("thread_spawn") if isinstance(subagent, dict) else None
         if subagent and not isinstance(spawn, dict):
             return None
-        item = Rollout(meta["id"], spawn.get("parent_thread_id") if spawn else None)
+        parent = spawn.get("parent_thread_id") if spawn else None
+        cwd = Path(meta["cwd"])
+        bindings = _bindings(ident)
+        if cwd not in roots and run_id not in bindings and (not run_id or run_id not in _bindings(parent)):
+            return None
+        item = Rollout(ident, parent, bindings=bindings)
         if spawn:
             item.stage = stage_of(spawn.get("agent_type") or spawn.get("agent_nickname"))
         first_own = meta.get("subagent_history_start_ordinal") or 0
@@ -142,15 +178,21 @@ def _read(path: Path, roots: set[Path], since: float, deadline: float) -> Rollou
                     input_tokens, cached, output = delta
                     cached = min(input_tokens, cached)
                     item.entries.append((model, (input_tokens - cached, cached, output), attempt))
+                    if not item.started_at:
+                        item.started_at = int(stamp)
             elif kind == "response_item":
                 if event == "message" and payload.get("role") == "user":
                     text = _text(payload.get("content"))
                     if text.startswith(("# AGENTS.md", "<environment_context>", "<skill>")):
                         continue
-                    found = DRIVER_RUN.search(text) if DRIVER.search(text) else None
+                    driver = bool(DRIVER.search(text))
+                    ident = DRIVER_ID.search(text)
+                    found = DRIVER_RUN.search(text) if driver or ident else None
                     if found:
                         item.explicit.add(Path(found[1].strip()))
-                        item.automated = True
+                        if ident:
+                            item.run_ids.add(ident[1])
+                        item.automated |= driver
                         item.stage = _marker(text)[0] or item.stage or (
                             "orchestrator" if "AW_DRIVER=step" in text else None)
                         marker = ATTEMPT.search(text)
@@ -167,17 +209,20 @@ def _read(path: Path, roots: set[Path], since: float, deadline: float) -> Rollou
                         found = DRIVER_RUN.search(text)
                         if found:
                             item.explicit.add(Path(found[1].strip()))
+                            if ident := DRIVER_ID.search(text):
+                                item.run_ids.add(ident[1])
                             item.stage = _marker(text)[0] or item.stage
                 elif event != "message" or payload.get("role") != "assistant":
                     continue
                 for base, name in run_mentions(raw.decode("utf-8", "replace")):
                     resolved = Path(base) if base else cwd
                     if resolved in roots and not name.startswith("_"):
-                        item.mentions.add(resolved / ".ai" / "workflow" / name)
+                        item.mentions.add(resolved / ".ai" / "workflow" / name.rstrip("."))
     return item
 
 
 def measure(target: Path, run: Path, since: float, deadline: float) -> dict | None:
+    from android_workflow import hub
     from android_workflow.retro import STAGE_NAMES
     from android_workflow.usage import PRE_START_SECONDS, _codex_home
     from android_workflow.review_rules import main_checkout
@@ -185,6 +230,11 @@ def measure(target: Path, run: Path, since: float, deadline: float) -> dict | No
     roots = {target, run.parent.parent.parent}
     if target.exists():
         roots.add(Path(main_checkout(target)))
+    apps = hub._json(hub.hub_dir() / hub.INDEX_JSON).get("apps") or {}
+    root_names = {str(path) for path in roots}
+    projects = {a["project"] for a in apps.values() if a.get("path") in root_names and a.get("project")}
+    roots.update(Path(a["path"]) for a in apps.values() if a.get("project") in projects and a.get("path"))
+    run_id = development_run_id(run)
     earliest = since - PRE_START_SECONDS
     session_dir = _codex_home() / "sessions"
     paths = chain(session_dir.glob("????/??/??/rollout-*.jsonl"),
@@ -198,7 +248,7 @@ def measure(target: Path, run: Path, since: float, deadline: float) -> dict | No
         try:
             if path.stat().st_mtime < earliest:
                 continue
-            item = _read(path, roots, earliest, deadline)
+            item = _read(path, roots, earliest, deadline, run_id)
         except TimeoutError:
             partial = True
             break
@@ -207,20 +257,23 @@ def measure(target: Path, run: Path, since: float, deadline: float) -> dict | No
         if item and (item.ident not in found or len(item.entries) > len(found[item.ident].entries)):
             found[item.ident] = item
 
-    def owner(item: Rollout, seen: set[str]) -> Path | None:
+    def attribution(item: Rollout, seen: set[str]) -> tuple[bool, bool]:
         if item.ident in seen:
-            return None
+            return False, False
+        if item.run_ids:
+            return run_id in item.run_ids, len(item.run_ids) > 1
         if item.explicit:
-            return next(iter(item.explicit)) if len(item.explicit) == 1 else None
+            return run in item.explicit, len(item.explicit) > 1
+        if item.bindings:
+            return run_id in item.bindings, len(item.bindings) > 1
         if item.parent in found:
-            return owner(found[item.parent], seen | {item.ident})
-        if item.invoked and len(item.mentions) == 1:
-            return next(iter(item.mentions))
-        return None
+            return attribution(found[item.parent], seen | {item.ident})
+        return item.invoked and run in item.mentions, len(item.mentions) > 1
 
     groups: dict[str, dict] = {}
     stages: dict[str, dict] = {}
     attempts: dict[str, dict] = {}
+    coordination: dict[str, dict] = {}
 
     def add(group: dict, model: str, counts: tuple[int, int, int]) -> None:
         group.setdefault("models", defaultdict(Counter))[model].update(dict(zip(KINDS, counts)))
@@ -232,7 +285,15 @@ def measure(target: Path, run: Path, since: float, deadline: float) -> dict | No
 
     interactive = False
     for item in found.values():
-        if owner(item, set()) != run:
+        belongs, shared = attribution(item, set())
+        if not belongs or not item.entries:
+            continue
+        if shared:
+            counts: dict = {}
+            for model, tokens, _ in item.entries:
+                add(counts, model, tokens)
+            key = hashlib.sha256(item.ident.encode()).hexdigest()[:16]
+            coordination[key] = {**measured(counts), "at": item.started_at}
             continue
         interactive |= not item.automated
         stage = STAGE_NAMES.get(item.stage, item.stage) or (
@@ -243,8 +304,10 @@ def measure(target: Path, run: Path, since: float, deadline: float) -> dict | No
             if attempt:
                 ident, head = attempt
                 add(attempts.setdefault(ident, {"stage": stage, "head": head}), model, counts)
-    if not groups:
+    if not groups and not coordination:
         return None
-    return {**measured(groups), "stages": {key: measured(value) for key, value in stages.items()},
+    collected = measured(groups) if groups else {"tokens": {}, "requests": 0, "models": {}, "credits": None}
+    return {**collected, "stages": {key: measured(value) for key, value in stages.items()},
             **({"attempts": {key: measured(value) for key, value in attempts.items()}} if attempts else {}),
-            "partial": partial or interactive}
+            **({"coordination": coordination} if coordination else {}),
+            "partial": partial or interactive or bool(coordination)}

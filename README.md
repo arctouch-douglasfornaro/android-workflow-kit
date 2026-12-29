@@ -267,11 +267,12 @@ runs on one laptop, keep 2 build slots or fewer (`execution.max_parallel_builds`
 - Before/after evidence in `.ai/workflow/<TICKET>/media/`, with the PR template's Before/After table
   filled in. `gh` 2.99 or later uploads them into the PR (`upload_media: false` keeps them off GitHub); with an
   older one, drag the files in.
-- A log in `.ai/workflow/<TICKET>/stage-log.md`, with time and tokens per stage in `stage-metrics.json`, and what the run cost (US$ and tokens per stage, orchestrator included) under its `cost` once the run ends.
+- A log in `.ai/workflow/<TICKET>/stage-log.md`, with time and tokens per stage in `stage-metrics.json`. Cost snapshots update through PR follow-up. The dashboard shows each run, totals per ticket and shared Codex coordination.
 - `android-workflow dashboard` draws every run of the period on one local page: runs and outcomes, US$
   per workflow, outcome, stage and model, the most expensive runs, tokens, time per stage, fix rounds and a weekly
   trend. Compare estimated dollars for Claude and Codex, and Codex Standard credits, by workflow, stage and run.
   The attempt view shows the model, commit, requests and token breakdown when the driver recorded them.
+  Open with `dashboard --live` to reload the latest captures from a local HTML file in the browser.
   Filter the run table by provider, workflow or ticket. Use `--format md` for a report or `--share` to omit
   ticket and app names.
 

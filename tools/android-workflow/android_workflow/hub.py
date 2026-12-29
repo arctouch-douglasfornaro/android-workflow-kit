@@ -137,7 +137,10 @@ def run_data(target: Path, ticket: str, full_scan: bool = False) -> dict[str, An
 
 
 def _summary(target: Path, data: dict[str, Any]) -> dict[str, Any]:
-    state = _json(workflow_root(target) / str(data["ticket"]) / "run-state.json")
+    from android_workflow.paths import development_run_id
+
+    run = workflow_root(target) / str(data["ticket"])
+    state = _json(run / "run-state.json")
     desks = data.get("desks") or []
     return {
         "key": data["run_key"], "app": app_id(target), "ticket": data["ticket"], "title": data.get("title") or "",
@@ -145,7 +148,7 @@ def _summary(target: Path, data: dict[str, Any]) -> dict[str, Any]:
         "working": [desk["role"] for desk in desks if desk.get("state") == "working"],
         "question": bool(data.get("question") or data.get("needs_you")), "pr": data.get("pr"), "draft": bool(data.get("draft")),
         "created_at": data.get("created_at"), "updated_at": state.get("updated_at") or data.get("created_at") or 0,
-        "src": run_src(data["run_key"]),
+        "src": run_src(data["run_key"]), "development_run_id": development_run_id(run),
     }
 
 

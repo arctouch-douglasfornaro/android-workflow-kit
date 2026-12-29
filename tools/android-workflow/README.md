@@ -794,7 +794,7 @@ pr inbox [--once|--wait] | pr launch --pr N --target APP
 ### dashboard
 
 ```text
-dashboard [--since DAYS] [--workflow development|review|triage] [--app APP] [--format html|md|json] [--codex-usd-per-credit N] [--out PATH] [--no-open] [--share] [--store DIR]
+dashboard [--since DAYS] [--workflow development|review|triage] [--app APP] [--format html|md|json] [--codex-usd-per-credit N] [--out PATH] [--no-open] [--share] [--store DIR] [--live]
 ```
 
 - What the workflows did over a period (`dashboard.py`), from the retro records (`--since 30` by default, `0`
@@ -809,8 +809,12 @@ dashboard [--since DAYS] [--workflow development|review|triage] [--app APP] [--f
 - `--share` leaves them out and writes hashes and counts only. Writes `dashboard.<format>` (or
   `dashboard-share.<format>`) under the state folder's `dashboard/` or at `--out`; HTML is one self-contained
   file with inline SVG and opens in the browser unless `--no-open`.
-- Shows estimated cost by provider and stage, pricing coverage (priced measurements over all measurements),
-  published reviews, and the median, p90 and sample size of finished runs with a full price estimate.
+- With `--live`, the CLI creates a local `index.html` and opens it unless `--no-open`. Each workflow capture
+  updates the report file beside it. Open or reload the HTML to load that report with a loading indicator.
+  The CLI exits after opening the file. The standard HTML, Markdown and JSON exports are snapshots.
+- Shows estimated cost by provider, ticket and stage, pricing coverage (priced measurements over all measurements),
+  published reviews, and the median, p90 and sample size of finished runs with a full price estimate. Ticket
+  totals sum measured runs in the selected period. The run table keeps each launch and its measurement time.
 - The attempt table shows per-launch models, requests, input with and without cache, output and the local
   commit. Uncached input includes the tokens written to the cache.
 - Captured drafts and unfinished runs contribute to spend. Observed US$ per published review divides all priced
@@ -1014,11 +1018,17 @@ this app, and each of its requests goes to the run it named last (the turns just
 the first run it names). A session the driver started is its own: one whose first prompt carries
 `AW_DRIVER=1` counts for the stage its `AW_STAGE=` names, one with `AW_DRIVER=step` for `orchestrator`.
 `cost.codex` keeps attributed Codex tokens, requests, models and estimated Standard credits. The
-collector binds driver prompts to the full run path and uses the parent session for child threads.
-An interactive session needs an identifiable workflow invocation and a single run path. Its
-measurement is marked partial. Forked history and repeated cumulative counters are excluded.
+collector uses the parent session for child threads without their own run ID. Interactive measurements
+remain partial. Forked history and repeated cumulative counters are excluded.
 Models without a known rate still contribute tokens. Claude cost fields and `retro report` keep
 the API dollar estimates. `ANDROID_WORKFLOW_NO_USAGE=1` turns transcript reading off.
+
+Each development start has a run ID. Resuming keeps it. The driver and the Codex PR Watcher carry the ID, and
+workflow commands from an interactive Codex thread associate that thread with the run. Usage from a thread
+shared by multiple runs appears once as coordination outside ticket totals. Older logs still use their paths.
+Retro keeps separate development starts under the same ticket and replaces the old snapshot when it sees the
+same start again. Resumes and actionable PR checks take a short cost snapshot. An open run's costs are partial.
+The merge or close capture includes the latest follow-up, even when its worktree is about to be removed.
 
 The dashboard uses the [Codex Standard credit rates](https://help.openai.com/en/articles/12642688-chatgpt-rate-card-for-plus-pro-and-business).
 The USD benchmark uses the [Enterprise Standard rate card for Codex signed in with ChatGPT](https://help.openai.com/en/articles/20001415-chatgpt-rate-card-for-enterprise-usd-pricing) and requires model totals covering the measured tokens. Both reflect standard token rates. They exclude account fees, discounts and speed multipliers.

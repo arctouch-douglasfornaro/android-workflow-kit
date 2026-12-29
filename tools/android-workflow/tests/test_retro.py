@@ -202,6 +202,22 @@ class CaptureTests(Base):
         self.assertEqual(record["outcome"], "merged")
         self.assertEqual(retro.capture(self.app.root, outcome="not-an-outcome")["outcome"], "pr_open")
 
+    def test_new_starts_keep_distinct_records_and_replace_their_legacy_snapshot(self) -> None:
+        run = self.app.development()
+        legacy = retro.capture(self.app.root)
+        state = retro._read(run / "run-state.json")
+        state["run_id"] = "11111111-1111-1111-1111-111111111111"
+        write(run / "run-state.json", state)
+        first = retro.capture(self.app.root)
+        self.assertEqual(first["key"], retro.capture(self.app.root, outcome="merged")["key"])
+        state.update(run_id="22222222-2222-2222-2222-222222222222", created_at=state["created_at"] + 60)
+        write(run / "run-state.json", state)
+        second = retro.capture(self.app.root)
+        records = {record["key"]: record for record in retro.records()}
+        self.assertEqual({first["key"], second["key"]}, set(records))
+        self.assertEqual({legacy["key"]}, {record["ticket_key"] for record in records.values()})
+        self.assertEqual("merged", records[first["key"]]["outcome"])
+
     def test_disabled_by_env_or_project(self) -> None:
         self.app.development()
         with mock.patch.dict(os.environ, {retro.SWITCH_ENV: "0"}):
