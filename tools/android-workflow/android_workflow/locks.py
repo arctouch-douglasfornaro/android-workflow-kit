@@ -72,6 +72,11 @@ def _process(pid: int) -> tuple[int, str] | None:
 
 def host_process() -> dict[str, Any] | None:
     """The agent session this command runs under (the nearest `claude`, `codex`, … ancestor), or None."""
+    from android_workflow import copilot
+
+    session = copilot._runtime_process() if copilot.active() else None
+    if session:
+        return session
     pid = os.getppid()
     for _ in range(HOST_DEPTH):
         if pid <= 1:
