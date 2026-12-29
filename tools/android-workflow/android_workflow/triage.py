@@ -241,9 +241,33 @@ def _agent_dir(target: Path) -> Path:
     return run_dir(target)
 
 
-def start(target: Path, text: str, no_device: bool = False) -> dict[str, Any]:
+def go_on(target: Path, ticket_id: str | None = None, no_device: bool = False, take_over: bool = False) -> dict[str, Any]:
+    """`triage start` with no report: the triage this checkout already has (or `ticket_id`) goes on from its
+    files. In a GitHub Copilot chat, a stage whose session is over is handed out again (`copilot.release`)."""
+    from android_workflow import cli
+    from android_workflow.paths import current_ticket_id, run_dir
+
+    current = current_ticket_id(target)
+    ticket_id = ticket_id or current
+    agent_dir = run_dir(target, ticket_id) if ticket_id else None
+    bug = _read(agent_dir / BUG_FILE) if agent_dir else {}
+    if not bug:
+        raise ValueError((f"no triage {ticket_id} in this checkout" if ticket_id else "no triage in this checkout")
+                         + ": start one with --input, a ticket key or link, a stack trace or a description")
+    if not cli.resumable(agent_dir):
+        raise ValueError(f"the triage {bug['id']} is over: start another one with --input")
+    state = cli.run(target, {"id": bug["id"], "title": bug["title"], "type": "bug", "acceptance_criteria": [],
+                             "business_questions": []}, no_device=no_device, take_over=take_over and ticket_id == current)
+    if no_device:
+        _write(agent_dir / STATE_FILE, {**_read(agent_dir / STATE_FILE), "no_device": True})
+    return {"status": "ready", "id": bug["id"], "run": str(agent_dir), "source": bug.get("source"),
+            "key": bug.get("key"), "run_status": state.get("status"), "resumed": True}
+
+
+def start(target: Path, text: str, no_device: bool = False, take_over: bool = False) -> dict[str, Any]:
     """Create the bug run from whatever the developer passed and write `RUN/bug-report.json`."""
     from android_workflow import cli
+    from android_workflow.paths import current_ticket_id
     from android_workflow.review import tickets_config
 
     if not (text or "").strip():
@@ -265,7 +289,7 @@ def start(target: Path, text: str, no_device: bool = False) -> dict[str, Any]:
         "explicit": ["type"],
         "business_questions": [],
     }
-    state = cli.run(target, ticket, no_device=no_device)
+    state = cli.run(target, ticket, no_device=no_device, take_over=take_over and ticket_id == current_ticket_id(target))
     agent_dir = _agent_dir(target)
     stack = source.get("stack") or {}
     bug = {
@@ -282,6 +306,10 @@ def start(target: Path, text: str, no_device: bool = False) -> dict[str, Any]:
         "fixed_hints": fixed_hints(target, source.get("key"), stack.get("frames") or []),
         "created_at": int(time.time()),
     }
+    previous = _read(agent_dir / BUG_FILE)
+    if state.get("resumed") and str(previous.get("text") or "").startswith(report_text):
+        # The same report again: what `triage add` and the sources read brought in stays.
+        bug.update({key: previous[key] for key in ("text", "redacted", "stack", "sources", "created_at") if key in previous})
     _write(agent_dir / BUG_FILE, bug)
     existing = _read(agent_dir / STATE_FILE)
     _write(agent_dir / STATE_FILE, {**existing, "started_at": existing.get("started_at") or int(time.time()),
@@ -330,8 +358,8 @@ def _stage(target: Path, stage: str) -> str | None:
         return None
 
 
-def _log_started(target: Path, stage: str, note: str, record: bool) -> None:
-    if not record or _stage(target, {"Device": "T7", "Planner": "T3"}[stage]) in {"started", "running"}:
+def _log_started(target: Path, stage: str, note: str, record: bool, *, retry: bool = False) -> None:
+    if not record or (not retry and _stage(target, {"Device": "T7", "Planner": "T3"}[stage]) in {"started", "running"}):
         return
     from android_workflow.cli import log_stage
 
@@ -373,6 +401,7 @@ def _returned_hint(stage: str, note: str) -> str:
 
 
 def _decide(target: Path, record: bool, no_device: bool) -> dict[str, Any]:
+    from android_workflow import copilot
     from android_workflow.cli import load_state
 
     start_cmd = 'CLI triage start --target TARGET --input "<ticket key, link, stack trace or description>"'
@@ -395,7 +424,8 @@ def _decide(target: Path, record: bool, no_device: bool) -> dict[str, Any]:
         question = run_state["pending_question"]
         return _answer("ask_user", "the Planner needs an answer", question=question,
                        then=f'CLI resume --target TARGET --question-id {question.get("id")} --answer "…", '
-                            "then resume aw-planner (mode triage) with the answer")
+                            + ("then CLI triage next --target TARGET" if copilot.active() else
+                               "then resume aw-planner (mode triage) with the answer"))
 
     # 1. What the report points to: tickets, threads, issues, pages, read by the host into RUN/ticket/.
     sources = _sources(bug)
@@ -656,17 +686,14 @@ def _repro_step(target: Path, agent_dir: Path, state: dict[str, Any], record: bo
     if build.get("status") != "passed":
         skip(f"no base APK (prebuild {build.get('status')}: {build.get('reason') or 'see the prebuild log'})")
         return None
-    serial, waiting, reason = decide._device_for(target, agent_dir, record)
+    serial, waiting, reason = decide.device_to_read(
+        target, agent_dir, record, "CLI triage next --target TARGET", skip='CLI triage repro --target TARGET --skip "<why>"')
     if waiting is not None:
-        waiting["then"] = "CLI triage next --target TARGET"
-        for option, command in list((waiting.get("options") or {}).items()):
-            if "finish" in str(command):
-                waiting["options"][option] = 'CLI triage repro --target TARGET --skip "<why>"'
         return waiting
     if not serial:
         skip(f"no device ({reason})")
         return None
-    _log_started(target, "Device", "reproduce the bug on the base APK", record)
+    _log_started(target, "Device", "reproduce the bug on the base APK", record, retry=bool(state.get("repro_again")))
     if record:
         decide._mark_before(target, "spawned")
         state.pop("repro_again", None)
@@ -893,8 +920,11 @@ def _done(agent_dir: Path, bug: dict[str, Any], state: dict[str, Any]) -> dict[s
 def dispatch(target: Path, args: Any) -> tuple[dict[str, Any], int]:
     action = args.triage_action
     if action == "start":
-        return start(target, args.input or "", no_device=args.no_device), 0
+        if not (args.input or "").strip():
+            return go_on(target, args.id, no_device=args.no_device, take_over=args.take_over), 0
+        return start(target, args.input, no_device=args.no_device, take_over=args.take_over), 0
     if action == "next":
+        from android_workflow import copilot
         from android_workflow.cli import returned_of
         from android_workflow.decide import answer_after
 
@@ -911,7 +941,7 @@ def dispatch(target: Path, args: Any) -> tuple[dict[str, Any], int]:
             from android_workflow.retro import auto_capture
 
             auto_capture(target, workflow="triage")  # local, silent
-        return answer, 0
+        return copilot.foreground(target, answer, copilot.TRIAGE), 0
     if action == "report":
         return report(target), 0
     if action == "approve":

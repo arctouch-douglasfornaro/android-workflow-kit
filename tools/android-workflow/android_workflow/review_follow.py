@@ -145,6 +145,8 @@ def step(main: Path, number: int, now: float | None = None,
     path = state_path(main, number)
     state = _read(path)
     _, review_state = _review_state(main, number)
+    if review_state.get("manual_follow"):
+        return {"action": "stop", "why": "the review is followed from the Copilot chat"}
     posted = [p for p in review_state.get("posted") or [] if isinstance(p, dict) and p.get("event")]
     last = posted[-1] if posted else {}
     pr = (fetch or _fetch)(main, number)

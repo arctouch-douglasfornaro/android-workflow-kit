@@ -1039,6 +1039,13 @@ class DeviceTests(unittest.TestCase):
             log_stage(worktree, "Reviewer", "completed", "done", "host")
             with mock.patch.object(review, "fetch_pr", return_value=fake_pr(project.head)):
                 review.ci(worktree)
+            with mock.patch("android_workflow.emulator.claim", return_value={"status": "failed", "reason": "no boot"}):
+                asked = review.next_action(worktree)
+                self.assertEqual((asked["next"], asked["options"]["retry"]), ("ask_user", "CLI review next --target TARGET"))
+                self.assertIn("CLI review next --target TARGET --no-device", asked["options"]["skip"])
+                # an autonomous run asks nothing, and a review has no draft PR to end in
+                with mock.patch("android_workflow.autonomy.get", return_value="draft"):
+                    self.assertNotIn(review.next_action(worktree, record=False)["next"], {"finish", "ask_user"})
             serial = ("emulator-5554", None, "")
             with mock.patch("android_workflow.decide._device_for", return_value=serial):
                 spawn = review.next_action(worktree)

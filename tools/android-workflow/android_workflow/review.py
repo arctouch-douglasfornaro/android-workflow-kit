@@ -794,6 +794,16 @@ def _panel_step(target: Path, agent_dir: Path, context: dict[str, Any], state: d
         _write(agent_dir / STATE_FILE, state)
         _log_panel(target, rules.summary(merged))
         return None
+    if panel.get("second") in {"queued", "stopped"}:  # GitHub Copilot: its turn came, or its session died
+        failed = rules.remote_failed(agent_dir)
+        entry = _second_entry(target, agent_dir, context, ticket_read, str(panel.get("escalated") or panel.get("reason")),
+                              bool(panel.get("escalated")), write=record)
+        if record:
+            panel["second"] = "started"
+            _write(agent_dir / STATE_FILE, state)
+            if failed:
+                rules.mark_fallback(target, agent_dir)
+        return entry
     if panel.get("size") == 1 and not panel.get("checked") and not delta:
         reason = rules.escalation(_review_json(agent_dir), str(panel.get("mode") or "auto"))
         if not record:
@@ -996,11 +1006,12 @@ def device_carried(agent_dir: Path, context: dict[str, Any], state: dict[str, An
 
 
 def start(main_target: Path, pr_ref: str, worktree: Path | None = None, download: bool = True,
-          preview_only: bool = False, allow_untrusted: bool = False) -> dict[str, Any]:
+          preview_only: bool = False, allow_untrusted: bool = False, take_over: bool = False) -> dict[str, Any]:
     """Worktree at the PR head plus everything the review reads. A second `start` on the same PR
     (new commits) moves the worktree to the new head and keeps what was posted, for a delta round.
     A fork or a new symbolic link is not checked out before the developer's OK (`allow_untrusted`),
-    which covers that head only."""
+    which covers that head only. In a GitHub Copilot chat a second `start` on the same head hands out again
+    what a session that is over (every one, `take_over`) was working on."""
     from android_workflow.watch import _remote, github_env
 
     main_target = main_target.resolve()
@@ -1069,6 +1080,7 @@ def start(main_target: Path, pr_ref: str, worktree: Path | None = None, download
     set_current(path, slug)
     state = _read(agent_dir / STATE_FILE)
     previous_head = state.get("head")
+    released: list[str] = []
     delta_files: list[str] = []
     if previous_head and previous_head != head:
         from android_workflow.panel import forget_request
@@ -1119,6 +1131,7 @@ def start(main_target: Path, pr_ref: str, worktree: Path | None = None, download
             state.pop("planner_answers", None)
     else:
         state.setdefault("round", 1)
+        released = _release(path, agent_dir, state, take_over)
     state["claims"] = claims
     if untrusted:
         state["untrusted_ok"] = head
@@ -1200,8 +1213,37 @@ def start(main_target: Path, pr_ref: str, worktree: Path | None = None, download
         "media": {"found": len(media), "downloaded": downloaded,
                   **({"review_kept": True} if state.get("media_agent") == "kept" else {})},
         "bootstrap": bootstrap or None,
+        **({"handed_out_again": released} if released else {}),
         "next": f"CLI setup --target {path} --source-repo {main_target}, then CLI review next --target {path}",
     }
+
+
+def _release(target: Path, agent_dir: Path, state: dict[str, Any], take_over: bool) -> list[str]:
+    """`copilot.release` for a review: its stages in the run, its media analyst and second Reviewer in `state`
+    (the caller writes it). A Reviewer that was only asked again about its own review is asked that again."""
+    from android_workflow import cli, copilot
+
+    if not copilot.active():
+        return []
+    released: list[str] = []
+    if (agent_dir / "run-state.json").is_file():
+        with cli.run_lock(target):
+            run_state = cli.load_state(target)
+            released = copilot.release(run_state, agent_dir, take_over)
+            again = state.get("reviewer_again") if "Reviewer" in released else None
+            if again and (agent_dir / "review.json").is_file():
+                run_state["stages"]["T6"]["status"] = "completed"
+                if again == "lost":
+                    state.pop("regression_asked", None)
+                else:
+                    state.setdefault("reread", {})["pending"] = True
+            if released:
+                cli.save_state(target, run_state)
+    released += copilot.release(state, agent_dir, take_over)
+    if released:
+        cli.append_stage_log(agent_dir, "T1", "resumed", "cli",
+                             f"{', '.join(released)} stopped with its session: handed out again")
+    return released
 
 
 # --- CI ------------------------------------------------------------------------------------------
@@ -1474,7 +1516,22 @@ def threads_to_resolve(context: dict[str, Any], review: dict[str, Any]) -> list[
 
 
 def _done(state: dict[str, Any], context: dict[str, Any], why: str) -> dict[str, Any]:
+    from android_workflow import copilot
+
     events = [p.get("event") for p in state.get("posted") or [] if isinstance(p, dict) and p.get("event")]
+    if copilot.active():
+        # Nothing follows the PR once the turn ends: no follower was started (`_start_follow`).
+        main, number = state.get("main") or "MAIN", context["number"]
+        approved = bool(events) and events[-1] == "APPROVE"
+        return _answer("done", why, posted=(state.get("posted") or [None])[-1],
+                       also=["CLI emulator --target TARGET --stop"],
+                       then=f"approved: no watch. CLI review finish --target {main} --pr {number} --approved (it removes "
+                            "the review worktree), then end the turn" if approved else
+                            "unless --no-watch, CLI review wait --target TARGET --timeout 0 and do what it "
+                            "returns; with nothing to do, end the turn",
+                       tell=f"PR #{number} approved: stopping here, and its review worktree is removed." if approved else
+                            f"Send /android-review {number} to read PR #{number} again: new commits get a new round, and "
+                            "replies to our comments an answer.")
     if events and events[-1] == "APPROVE":
         # An approval ends our part: the follower removes the worktree and closes a launched session.
         return _answer("done", why, posted=(state.get("posted") or [None])[-1],
@@ -1581,7 +1638,12 @@ def _decide(target: Path, record: bool, no_device: bool, preview_only: bool = Fa
         return _answer("ask_user", "the PR does not say what it should do", question=open_questions,
                        then='CLI review answer --target TARGET --question "<q>" --answer "<a>"')
 
-    # 2. Checks, in parallel: code review, media, CI.
+    # 2. Checks, in parallel: code review, media, CI. A GitHub Copilot chat works on `one` at a time: only the
+    # agent it spawns now is handed out, so a chat that dies leaves nothing marked that never ran.
+    from android_workflow import copilot
+    from android_workflow.panel import detached
+
+    one = copilot.active()
     run: list[dict[str, Any]] = []
     waiting: list[str] = []
     reviewer = _stage_status(target, "T6")
@@ -1597,6 +1659,7 @@ def _decide(target: Path, record: bool, no_device: bool, preview_only: bool = Fa
         # proves it again) before the draft, which refuses such a review. Asked once per head.
         if record:
             state["regression_asked"] = context["head"]
+            state["reviewer_again"] = "lost"
             _write(agent_dir / STATE_FILE, state)
         _log_started(target, "Reviewer", "explain lost AC proof: " + ", ".join(lost), record)
         run.append({"agent": "aw-reviewer", "mode": "pr-delta", "stage": "Reviewer", "tier": "standard",
@@ -1609,6 +1672,7 @@ def _decide(target: Path, record: bool, no_device: bool, preview_only: bool = Fa
         # People commented between the review and the post: the Reviewer checks what they say, once per batch.
         if record:
             state["reread"]["pending"] = False
+            state["reviewer_again"] = "reread"
             _write(agent_dir / STATE_FILE, state)
         _log_started(target, "Reviewer", "read the comments written since the review", record)
         run.append({"agent": "aw-reviewer", "mode": "pr-delta" if delta else "pr", "stage": "Reviewer",
@@ -1623,12 +1687,21 @@ def _decide(target: Path, record: bool, no_device: bool, preview_only: bool = Fa
             waiting.append("aw-reviewer")
         else:
             _log_started(target, "Reviewer", "PR review" + (" (delta)" if delta else ""), record)
+            if record and state.pop("reviewer_again", None):
+                _write(agent_dir / STATE_FILE, state)
             # A delta, or a small first-round diff with no risky area, is reviewed on the standard tier.
             small = (context.get("reviewer") or {}).get("tier") == "standard" and not state.get("device_forced")
             panel = None if delta else _panel_choice(target, agent_dir, context, state, record)
-            if panel and panel["size"] == 2:
+            if one and panel and panel["size"] == 2 and not _second_entry(
+                    target, agent_dir, context, ticket_read, panel["reason"], escalated=False, write=False).get("command"):
+                if record:
+                    state["panel"]["second"] = "queued"  # an agent: `_panel_step` hands it out after this one
+                    _write(agent_dir / STATE_FILE, state)
+            elif panel and panel["size"] == 2:
                 run.append(_second_entry(target, agent_dir, context, ticket_read, panel["reason"], escalated=False,
                                          write=record))
+            elif one and not delta:
+                panel = _current_panel(context, state)  # decided before its session died: same focus and tier
             run.append({"agent": "aw-reviewer", "mode": "pr-delta" if delta else "pr", "stage": "Reviewer",
                         **({"focus": _panel_focus()} if panel and panel["size"] == 2 else {}),
                         **({"tier": "standard"} if delta or (small and not (panel and panel["size"] == 2)) else {}),
@@ -1646,6 +1719,9 @@ def _decide(target: Path, record: bool, no_device: bool, preview_only: bool = Fa
             waiting.append("aw-reviewer (second)")
         elif second:
             run.append(second)
+            if one and record:
+                copilot.stamp(state["panel"], "started")
+                _write(agent_dir / STATE_FILE, state)
     media = [item for item in context.get("media") or [] if item.get("status") == "downloaded"]
     skip_media = media_not_needed(context, spec, state) if media else None
     if skip_media and state.get("media_skipped") != skip_media and record:
@@ -1654,9 +1730,10 @@ def _decide(target: Path, record: bool, no_device: bool, preview_only: bool = Fa
     if media and not skip_media and not (agent_dir / MEDIA_FILE).is_file():
         if state.get("media_agent") == "started":
             waiting.append("aw-media")
-        else:
+        elif not (one and (run or waiting and not (waiting == ["aw-reviewer (second)"] and detached(agent_dir)))):
             if record:
                 state["media_agent"] = "started"
+                copilot.stamp(state, "started")
                 _write(agent_dir / STATE_FILE, state)
             run.append({"agent": "aw-media", "mode": "pr", "stage": None,
                         "read": [f"RUN/{CONTEXT_FILE}", f"RUN/{SPEC_FILE}", f"RUN/{PR_MEDIA_DIR}/"]})
@@ -1673,8 +1750,10 @@ def _decide(target: Path, record: bool, no_device: bool, preview_only: bool = Fa
     device = _device_needed(agent_dir, context, state) and not no_device
     rendered_only = device and render_decision(target, agent_dir)["mode"] == "render"
     also = ["CLI prebuild --target TARGET", "CLI device build --target TARGET"] if device and run and not rendered_only else []
+    if one and not any(entry.get("stage") for entry in run):
+        also = []  # they went out with the Reviewer
     if run or commands:
-        return _answer("checks", "independent checks, all at once", run=run, commands=commands, also=also,
+        return _answer("checks", "the next independent check" if one else "independent checks, all at once", run=run, commands=commands, also=also,
                        waiting=waiting or None)
     quiet = None if waiting else quiet_round(agent_dir, context, state)
     if quiet and not threads_to_resolve(context, _review_json(agent_dir)):
@@ -1687,14 +1766,11 @@ def _decide(target: Path, record: bool, no_device: bool, preview_only: bool = Fa
             _log_posted(agent_dir, f"no new review: {why}")
         return _done(state, context, why)
     if waiting == ["aw-reviewer (second)"]:
-        from android_workflow.copilot import WAIT_BLOCK
-        from android_workflow.panel import detached
-
         alone = detached(agent_dir)
         if alone:
             return _answer("wait", alone["why"], then="CLI review next --target TARGET" if "command" in alone else None,
                            command=alone.get("command")
-                           or f"CLI review next --target TARGET --wait --timeout {WAIT_BLOCK}")
+                           or f"CLI review next --target TARGET --wait --timeout {copilot.WAIT_BLOCK}")
     if waiting:
         return _answer("wait", "waiting for " + ", ".join(waiting), agents=waiting,
                        if_returned=(decide._returned("Reviewer", "<status>, N blocking", "CLI review next --target TARGET")
@@ -1855,9 +1931,10 @@ def _device_step(target: Path, agent_dir: Path, record: bool,
         if record:
             decide.close_device(target, agent_dir, stop)
         return None
-    serial, waiting, reason = decide._device_for(target, agent_dir, record)
+    serial, waiting, reason = decide.device_to_read(
+        target, agent_dir, record, "CLI review next --target TARGET",
+        skip="CLI review next --target TARGET --no-device, and --no-device on every later one")
     if waiting is not None:
-        waiting["then"] = "CLI review next --target TARGET"
         return waiting
     from android_workflow import render
 
@@ -2964,6 +3041,7 @@ def shown(target: Path, draft_id: str) -> dict[str, Any]:
 
 def post(target: Path, draft_id: str) -> dict[str, Any]:
     """One review, pinned to the reviewed commit, only with the draft the developer approved."""
+    from android_workflow import copilot
     from android_workflow.watch import _gh, _remote, github_env
 
     agent_dir = agent_dir_for(target)
@@ -3044,6 +3122,10 @@ def post(target: Path, draft_id: str) -> dict[str, Any]:
              **({"evidence": len(urls)} if urls else {}),
              **({"evidence_failed": evidence["failed"]} if evidence.get("failed") else {})}
     state.setdefault("posted", []).append(entry)
+    if copilot.active():
+        state["manual_follow"] = True
+    else:
+        state.pop("manual_follow", None)
     _write(agent_dir / STATE_FILE, state)
     resolved, failed = _resolve_threads(env, state, [t["thread"] for t in value.get("resolve") or []])
     _write(agent_dir / STATE_FILE, state)
@@ -3066,7 +3148,12 @@ def post(target: Path, draft_id: str) -> dict[str, Any]:
 
 def _start_follow(target: Path, number: int) -> dict[str, Any]:
     """The detached follower (review_follow.py): new commits after a COMMENT or REQUEST_CHANGES start a
-    new round even when this session stopped; an APPROVE removes the worktree and closes the session."""
+    new round even when this session stopped; an APPROVE removes the worktree and closes the session. None in a
+    GitHub Copilot chat: its rounds open in a tab of another tool."""
+    from android_workflow import copilot
+
+    if copilot.active():
+        return {"status": "off", "pr": number}
     try:
         from android_workflow import review_follow
 
@@ -3767,10 +3854,10 @@ def dispatch(target: Path, args: Any) -> tuple[dict[str, Any], int]:
         return result, 0 if result["status"] in {"drafted", "done", "handoff"} else 1
     if action == "start":
         result = start(target, args.pr, worktree=args.worktree, download=not args.no_media,
-                       allow_untrusted=args.allow_untrusted)
+                       allow_untrusted=args.allow_untrusted, take_over=args.take_over)
         return result, 0 if result["status"] == "ready" else 1
     if action == "next":
-        from android_workflow import panel
+        from android_workflow import copilot, panel
         from android_workflow.cli import returned_of
         from android_workflow.decide import answer_after
 
@@ -3787,6 +3874,8 @@ def dispatch(target: Path, args: Any) -> tuple[dict[str, Any], int]:
             return answer, 0
         if not args.dry_run and getattr(args, "drive", False):
             answer = drive(target, answer, no_device=args.no_device)
+        state = _read(agent_dir_for(target) / STATE_FILE)
+        answer = copilot.foreground(target, answer, copilot.review_flow(state.get("main") or "MAIN", state.get("pr") or "N"))
         return panel.tell(agent_dir_for(target), answer, record=not args.dry_run), 0
     if action == "ci":
         return ci(target), 0
@@ -3812,7 +3901,14 @@ def dispatch(target: Path, args: Any) -> tuple[dict[str, Any], int]:
     if action == "ticket":
         return ticket(target, args.skip), 0
     if action == "wait":
-        return wait(target, timeout=args.timeout, stay=bool(getattr(args, "stay", False))), 0
+        from android_workflow import copilot
+
+        single_read = copilot.active()
+        result = wait(target, timeout=0 if single_read else args.timeout,
+                      stay=single_read or bool(getattr(args, "stay", False)))
+        if single_read and result.get("status") == "timed_out":
+            result["next"] = "nothing to do now: end the turn with the `tell` of `done`"
+        return result, 0
     if action == "follow":
         from android_workflow import review_follow
 

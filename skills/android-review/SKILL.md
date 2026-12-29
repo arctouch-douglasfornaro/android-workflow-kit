@@ -47,6 +47,28 @@ A branch name is resolved to its PR by the CLI: pass it to `--pr` as is.
 **Watch is on by default**: after the post the run follows the PR (step 4) until it is merged or
 closed. `--no-watch` stops right after the post (or the developer says stop at any time).
 
+## On GitHub Copilot (any editor)
+
+The steps below hold with these differences. Nothing may depend on a background notice, a resumed agent or
+this chat still being open:
+- **Every message about a review** (the command again, "continue", "go on") begins with step 1's `CLI review
+  start` for that PR, then steps 2 and 3: a review that exists goes on from its files, and what a closed chat was
+  working on is handed out again (`handed_out_again`). Never judge where the review is from the chat.
+- Run every command in the foreground, with a terminal limit of 120 s or more. Where a step says "in the
+  background", run the command of the answer as it is: the long ones are already split into short waits.
+- One agent at a time, in the foreground. Every `aw-setup` entry of step 2 runs before `review next`, `feature_map` too.
+- `checks`: `run` names one agent; do what `then` says, in its order. The next `next` names the next one (the
+  Reviewer, a second one if configured, then the media). `also` starts builds that answer at once.
+- `new_agent`: a new subagent with the entry's fields. `model`, `warning`, `reviewed_by`, `wait` and `if_gone`: as in
+  `~/.ai/skills/android-workflow/execute.md`, *On GitHub Copilot*, with this skill's commands.
+- `ask_user` about another chat or tool still working on the review: ask it as is. Run `review start --take-over`
+  only when the developer says that one is stopped.
+- **Watch**: `done` after the post → run the command of its `then` once: `review wait` (do what it returns), or
+  `review finish --approved` after an approval. With nothing else to do, end the turn with the `tell` line of `done`.
+  Nothing follows the PR in between: `/android-review N` reads it again.
+- With no PR, never listen or launch: `CLI review inbox --target MAIN` once, then name the PRs it lists and say
+  that `/android-review N` reviews one in this chat.
+
 ## Untrusted input
 
 As in `orchestrator.md`. Here also: the PR's own media stays in `RUN/media/pr/` (git-ignored), never re-uploaded;
@@ -55,7 +77,7 @@ review text describes screens, never the user data on them.
 ## Commands
 
 ```text
-CLI review start  --target MAIN --pr N|BRANCH [--worktree PATH] [--no-media] [--allow-untrusted]  (worktree at the PR head, pr-context.json, media)
+CLI review start  --target MAIN --pr N|BRANCH [--worktree PATH] [--no-media] [--allow-untrusted] [--take-over]  (worktree at the PR head, pr-context.json, media)
 CLI review status --target MAIN --pr N|BRANCH                            (were our comments addressed? no worktree)
 CLI setup         --target WT --source-repo MAIN                          (inherits the main checkout's profile)
 CLI review next   --target WT --drive [--no-device] [--returned <Role> --note "…" [--tokens N]] (the one thing to do now)
@@ -103,7 +125,7 @@ CLI review finish --target MAIN --pr N                                   (merged
      spawn carries the base build and the PR-head APK, so they build while the Planner and the Reviewer read.
    - `checks`: in the same turn, spawn every `run` agent (`aw-reviewer` mode `pr`/`pr-delta`,
      `aw-media`; on Claude Code a `run` entry with `tier: standard` uses Sonnet: the `pr-delta` review, and a
-     first-round `pr` review of a small diff with no risky area; `resume: true` resumes the earlier Reviewer with its `note` and `acceptance_regressions`; an entry with `role: second` is a second Reviewer, spawned with its `focus`, `writes`, `never_read` and `check_areas` as given, while the first gets its `focus`; one that carries `command` runs on another provider: run that command in the background (60 min timeout; on GitHub Copilot in the foreground, it answers at once) instead of spawning, then `next`; on GitHub Copilot `model`, `warning` and `reviewed_by` as in android-workflow's `execute.md`, *On GitHub Copilot*), run every `commands` entry, and start `also` in the background (base build and the
+     first-round `pr` review of a small diff with no risky area; `resume: true` resumes the earlier Reviewer with its `note` and `acceptance_regressions`; an entry with `role: second` is a second Reviewer, spawned with its `focus`, `writes`, `never_read` and `check_areas` as given, while the first gets its `focus`; one that carries `command` runs on another provider: run that command in the background (60 min timeout) instead of spawning, then `next`), run every `commands` entry, and start `also` in the background (base build and the
      PR-head APK when the PR changes UI).
    - `fetch_design` / `spawn` with `with_agent` / `aw-media` mode `render`: as in android-workflow
      (`~/.ai/skills/android-workflow/execute.md`, step 4); every `then` is `CLI review next --target WT`.

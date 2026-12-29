@@ -1644,7 +1644,7 @@ a permission rule; files generated at install time are copies, so an edit to the
   A separate smoke test selected the Copilot host through the CLI environment, built a real APK, waited for a
   competing device lease, and used Maestro to capture the base and changed builds on an isolated emulator.
 - **Still to verify in a real Copilot session:** the full device check and PR merge.
-- **Not adapted:** `/android-review`, `/android-bug-triage`, the listeners, the autopilot and the cost of a run.
+- **Not adapted:** the listeners, the autopilot and the cost of a run.
 
 - **No driver.** The driver starts `claude -p` or `codex exec`, which a Copilot user may not have, so
   `orchestrator.mode: auto` (the default) is `llm` in a Copilot chat. A mode that is set, `--host`,
@@ -1717,6 +1717,17 @@ a permission rule; files generated at install time are copies, so an edit to the
   (another chat of an open editor, a stage started on another host, an editor that was not recognized) may
   still be alive: `next` asks, and only `start --take-over` releases it. Other hosts never release a stage
   this way.
+- **A PR review and a bug triage follow the same rules** (`copilot.Flow`: each one's own `next` and `start`).
+  `review next` used to name the Reviewer, the second one and the media analyst at once, all marked as started. A
+  chat that spawns one at a time and dies left the others marked with nobody at work, so in Copilot each call hands
+  out one and marks only that one. A Reviewer who was only reading new comments is asked that again, not a whole
+  review.
+- **Nothing follows a PR after its review.** The follower opens each new round in a Claude Code or Codex tab, which
+  the developer did not choose, so a review posted from Copilot is excluded from automatic follow-up.
+  `review wait` reads the PR once in Copilot and leaves follow-up in the chat. `/android-review N` reads it again.
+- **`triage start` with no report goes on.** The chat that comes back does not have the report's words, and asking
+  for them again could start another triage. The checkout's triage answers for them on every host. `--take-over`
+  only applies to the current triage. A reproduction retry belongs to the chat that starts it.
 - **An interrupted fix round is not a fix round.** Without a mark (`round_restarted_at`), the round of the dead
   session would count as one that ended with no change, and the run would end in a draft.
 - **The watch ends the turn.** An endless loop of 90-second waits would spend the developer's credits.

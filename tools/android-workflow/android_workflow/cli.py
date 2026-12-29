@@ -5378,6 +5378,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                                help="next: run the mechanical steps (draft, a post the rules allow, giving the device back) "
                                     "and answer only what needs the agent")
     review_parser.add_argument("--dry-run", action="store_true", dest="dry_run")
+    review_parser.add_argument("--take-over", action="store_true", dest="take_over",
+                               help="start: hand out again what another chat was working on; only once it is stopped (GitHub Copilot)")
     review_parser.add_argument("--agent", choices=("claude", "codex"),
                                help="run: agent provider; launch: the agent the tab runs (default: review.inbox.agent)")
     review_parser.add_argument("--detach", action="store_true",
@@ -5419,6 +5421,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     triage_parser.add_argument("--target", required=True, type=Path)
     triage_parser.add_argument("--input", help="start / add: anything that reports the bug: a ticket key or link, a "
                                                 "Slack thread, any other link, a stack trace, a description, or a mix")
+    triage_parser.add_argument("--id", help="start with no --input: the triage to go on with (default: this checkout's)")
+    triage_parser.add_argument("--take-over", action="store_true", dest="take_over",
+                               help="start: hand out the current triage's stage again once its chat is stopped")
     triage_parser.add_argument("--source", help="ticket: the source id (from fetch_sources) to go on without")
     triage_parser.add_argument("--accept-thin", action="store_true", dest="accept_thin",
                                help="add: reproduce from the thin report as it is")

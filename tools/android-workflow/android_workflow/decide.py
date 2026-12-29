@@ -1493,6 +1493,23 @@ def _device_for(target: Path, agent_dir: Path, record: bool) -> tuple[str | None
     return None, None, str(current.get("reason") or state or "no device")
 
 
+def device_to_read(target: Path, agent_dir: Path, record: bool, next_command: str,
+                   skip: str) -> tuple[str | None, dict[str, Any] | None, str]:
+    """`_device_for` for a PR review or a bug triage, which ship nothing: its answers name `next_command`, and
+    `skip` where a ticket goes on without the device. Where a ticket would end in a draft PR, they go on without it."""
+    serial, waiting, reason = _device_for(target, agent_dir, record)
+    if waiting is None:
+        return serial, None, reason
+    if waiting.get("next") == "finish":
+        return None, None, str(waiting["draft"])
+    waiting["then"] = next_command
+    if waiting.get("options"):
+        waiting["options"] = {option: skip if "CLI finish" in str(command) else
+                              str(command).replace("CLI next --target TARGET", next_command)
+                              for option, command in waiting["options"].items()}
+    return None, waiting, ""
+
+
 def _avd_offer(target: Path, agent_dir: Path, current: dict[str, Any], record: bool) -> dict[str, Any] | None:
     """A performance ticket on a device whose frames count for nothing, and no AVD on the machine fits:
     the one question this flow asks, since a yes downloads and creates an AVD on the developer's machine.

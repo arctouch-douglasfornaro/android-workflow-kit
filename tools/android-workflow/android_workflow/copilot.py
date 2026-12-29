@@ -1,4 +1,4 @@
-"""What is different when a GitHub Copilot chat drives a ticket (docs/cli-decisions.md → GitHub Copilot).
+"""What is different when a GitHub Copilot chat drives a ticket, a PR review or a bug triage (docs/cli-decisions.md → GitHub Copilot).
 
 The chat follows `next` itself, and nothing may depend on a background notice, on resuming an
 agent or on the chat staying open: `foreground` words each answer for that, and `release` hands a stage out
@@ -13,7 +13,7 @@ import re
 import subprocess
 import time
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Iterator, NamedTuple
 
 from android_workflow import locks
 
@@ -22,7 +22,22 @@ WAIT_BLOCK = 90  # seconds of one foreground wait: under the shell limit of ever
 SESSION_ENV = "COPILOT_AGENT_SESSION_ID"
 JOB_ENV = "ANDROID_WORKFLOW_COPILOT_JOB"  # set in a device job (`device_jobs`): the chat's process, as JSON
 BUILD = "CLI device build --target TARGET"
-CONTINUE = "CLI start --target TARGET --id <ID>, then CLI next --target TARGET"
+
+
+class Flow(NamedTuple):
+    """One workflow as its chat drives it: its name, the command that answers the next step and the one a
+    reopened chat runs first."""
+    name: str
+    next: str
+    start: str
+
+
+TICKET = Flow("ticket", "CLI next --target TARGET", "CLI start --target TARGET --id <ID>")
+TRIAGE = Flow("triage", "CLI triage next --target TARGET", "CLI triage start --target TARGET")
+
+
+def review_flow(main: Any, number: Any) -> Flow:
+    return Flow("review", "CLI review next --target TARGET", f"CLI review start --target {main} --pr {number}")
 
 
 def active() -> bool:
@@ -87,12 +102,17 @@ def _over(mark: Any) -> bool:
 
 
 def _handed_out(state: dict[str, Any], agent_dir: Path) -> Iterator[tuple[str, dict[str, Any], str]]:
-    """(name, entry, its status key) of everything an agent is logged as working on."""
+    """(name, entry, its status key) of everything an agent is logged as working on, in a run's state or in
+    the state a PR review keeps beside it."""
     from android_workflow.cli import STAGE_ROLES
     from android_workflow.panel import SECOND_FILE, detached
+    from android_workflow.review import MEDIA_FILE
+    from android_workflow.triage import repro_status
 
     for stage, entry in (state.get("stages") or {}).items():
         entry = entry if isinstance(entry, dict) else {}
+        if stage == "T7" and state.get("mode") == "triage" and repro_status(agent_dir):
+            continue  # a triage never logs the reproduction as completed: its report is the end of it
         for name, item in [(STAGE_ROLES.get(stage, stage), entry),
                            *((f"slice {key}", item) for key, item in (entry.get("slices") or {}).items())]:
             if isinstance(item, dict) and item.get("status") == "started":
@@ -102,6 +122,8 @@ def _handed_out(state: dict[str, Any], agent_dir: Path) -> Iterator[tuple[str, d
     if (state.get("panel") or {}).get("second") == "started" and not (agent_dir / SECOND_FILE).is_file() \
             and not detached(agent_dir):  # a run in a process of its own outlives the chat
         yield "second Reviewer", state["panel"], "second"
+    if state.get("media_agent") == "started" and not (agent_dir / MEDIA_FILE).is_file():
+        yield "Media analyst", state, "media_agent"
 
 
 def release(state: dict[str, Any], agent_dir: Path, take_over: bool = False) -> list[str]:
@@ -124,18 +146,37 @@ def release(state: dict[str, Any], agent_dir: Path, take_over: bool = False) -> 
 def _busy_elsewhere(target: Path) -> list[str]:
     from android_workflow.cli import load_state
     from android_workflow.paths import run_dir
+    from android_workflow.review import STATE_FILE, _read
 
-    return [name for name, entry, _ in _handed_out(load_state(target), run_dir(target)) if not _over(entry.get("session"))]
+    agent_dir = run_dir(target)
+    return [name for state in (load_state(target), _read(agent_dir / STATE_FILE))
+            for name, entry, _ in _handed_out(state, agent_dir) if not _over(entry.get("session"))]
 
 
-def foreground(target: Path, answer: dict[str, Any]) -> dict[str, Any]:
-    """`next`'s answer for a Copilot chat: long commands in a process of their own, waits in short blocks, one
+def _one_check(answer: dict[str, Any], flow: Flow) -> str:
+    """What the chat does with a PR review's `checks`: its commands, then the one agent it names."""
+    steps = ["run each of `commands`"] if answer.get("commands") else []
+    then = flow.next
+    for entry in answer.get("run") or []:
+        if entry.pop("resume", None):
+            entry["new_agent"] = "spawn a new agent with these fields: it reads the run's files"
+        if entry.get("command"):
+            steps.append("run the `command` in `run` (it answers at once)")
+        else:
+            steps.append(f"spawn {entry['agent']} and wait for it")
+            if entry.get("stage"):
+                then += f" --returned {entry['stage']}"
+    return ", then ".join([*steps, then])
+
+
+def foreground(target: Path, answer: dict[str, Any], flow: Flow = TICKET) -> dict[str, Any]:
+    """The answer of `flow`'s `next` for a Copilot chat: long commands in a process of their own, waits in short blocks, one
     agent at a time, and a new agent in place of a resumed one. Unchanged on every other host."""
     from android_workflow.decide import GATE_RUNNING, watchable
 
     if not active():
         return answer
-    wait = f"CLI next --target TARGET --wait --timeout {WAIT_BLOCK}"
+    wait = f"{flow.next} --wait --timeout {WAIT_BLOCK}"
     step = answer.get("next")
     if answer.get("command") == "CLI gate --target TARGET":
         answer["command"] += " --detach"
@@ -146,7 +187,9 @@ def foreground(target: Path, answer: dict[str, Any]) -> dict[str, Any]:
                           + "then CLI next --target TARGET --returned Reviewer" if answer.get("agent") else wait)
     elif str(answer.get("why") or "").startswith(GATE_RUNNING) or step in {"wait_prebuild", "wait_device"} and watchable(answer):
         answer["command"] = wait
-    elif step in {"wait_prebuild", "wait_device"} and "--wait" in str(answer.get("command")):
+    elif step == "checks" and ("run" in answer or "commands" in answer):
+        answer["then"] = _one_check(answer, flow)
+    elif step in {"prebuild", "wait_prebuild", "wait_device"} and "--wait" in str(answer.get("command")):
         # Nothing is at work yet that `next --wait` could follow: this command starts the build or takes the device.
         command = answer["command"]
         timeout = re.search(r" --timeout (\S+)", command)
@@ -154,19 +197,19 @@ def foreground(target: Path, answer: dict[str, Any]) -> dict[str, Any]:
             answer["command"] += f" --timeout {WAIT_BLOCK}"
         elif float(timeout[1]) > WAIT_BLOCK:
             answer["command"] = f"{command[:timeout.start(1)]}{WAIT_BLOCK}{command[timeout.end(1):]}"
-        answer["then"] = "CLI next --target TARGET, also when it answers `running` or `busy`"
+        answer["then"] = f"{flow.next}, also when it answers `running` or `busy`"
     elif step == "replay_before":
         answer["then"] = f"the same command again while it answers `running`, then {answer['then']}"
-    elif step == "wait" and (answer.get("agent") or answer.get("if_returned")):
+    elif step == "wait" and (answer.get("agent") or answer.get("agents") or answer.get("if_returned")):
         busy = _busy_elsewhere(target)
         if busy:
-            return {**({"returned": answer["returned"]} if "returned" in answer else {}), "next": "ask_user",
+            return {**{key: answer[key] for key in ("returned", "drove") if key in answer}, "next": "ask_user",
                     "why": f"{answer['why']}, in another chat or tool that may still be open",
-                    "question": f"The {', '.join(busy)} of this ticket was started in another chat or tool, and that one may "
+                    "question": f"The {', '.join(busy)} of this {flow.name} was started in another chat or tool, and that one may "
                                 "still be working. Is it stopped?",
-                    "options": {"stopped": "CLI start --target TARGET --id <ID> --take-over, then CLI next --target TARGET",
-                                "working": "leave the ticket to it and end this turn"}}
-        answer["if_gone"] = f"no agent of yours is at work: {CONTINUE}"
+                    "options": {"stopped": f"{flow.start} --take-over, then {flow.next}",
+                                "working": f"leave the {flow.name} to it and end this turn"}}
+        answer["if_gone"] = f"no agent of yours is at work: {flow.start}, then {flow.next}"
     elif step == "watch":
         answer["command"] = f"CLI pr wait --target TARGET --timeout {WAIT_BLOCK}"
         answer["then"] = ("do what it returns; with nothing to do, end the turn: the developer sends "

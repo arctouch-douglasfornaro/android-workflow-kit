@@ -221,7 +221,7 @@ def _may_launch(entry: dict[str, Any], now: float, budget: dict[str, int] | None
 
 
 def review_runs(main: Path) -> list[tuple[int, Path, Path]]:
-    """(PR number, worktree, run) of every review run on this machine with a posted review."""
+    """(PR number, worktree, run) of posted reviews the supervisor can follow."""
     shown = subprocess.run(["git", "-C", str(main), "worktree", "list", "--porcelain"], text=True,
                            capture_output=True, check=False).stdout
     paths = [Path(line[len("worktree "):]) for line in shown.splitlines() if line.startswith("worktree ")] or [main]
@@ -233,7 +233,7 @@ def review_runs(main: Path) -> list[tuple[int, Path, Path]]:
         for run in sorted(root.glob("PR-*")):
             state = _read(run / "review-state.json")
             number = state.get("pr")
-            if isinstance(number, int) and state.get("posted"):
+            if isinstance(number, int) and state.get("posted") and not state.get("manual_follow"):
                 found[number] = (number, path, run)
     return [found[n] for n in sorted(found)]
 
