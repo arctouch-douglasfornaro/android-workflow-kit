@@ -107,9 +107,12 @@ def _handed_out(state: dict[str, Any], agent_dir: Path) -> Iterator[tuple[str, d
     from android_workflow.cli import STAGE_ROLES
     from android_workflow.panel import SECOND_FILE, detached
     from android_workflow.review import MEDIA_FILE
+    from android_workflow.triage import repro_status
 
     for stage, entry in (state.get("stages") or {}).items():
         entry = entry if isinstance(entry, dict) else {}
+        if stage == "T7" and state.get("mode") == "triage" and repro_status(agent_dir):
+            continue  # a triage never logs the reproduction as completed: its report is the end of it
         for name, item in [(STAGE_ROLES.get(stage, stage), entry),
                            *((f"slice {key}", item) for key, item in (entry.get("slices") or {}).items())]:
             if isinstance(item, dict) and item.get("status") == "started":

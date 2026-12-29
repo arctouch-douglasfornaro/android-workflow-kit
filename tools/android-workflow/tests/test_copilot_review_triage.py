@@ -1,4 +1,4 @@
-"""A PR review driven from a GitHub Copilot chat: one step at a time, short waits, and what a
+"""A PR review and a bug triage driven from a GitHub Copilot chat: one step at a time, short waits, and what a
 chat that died was working on is handed out again. Every other host keeps its answers."""
 
 from __future__ import annotations
@@ -10,8 +10,9 @@ from unittest import mock
 
 from test_copilot import OTHER_EDITOR, ChatCase, shell  # first: it sets the throwaway folders every import reads
 
-from android_workflow import copilot, panel, review, review_follow
-from android_workflow.cli import log_stage, read_json, write_json
+from android_workflow import copilot, decide, panel, review, review_follow, triage
+from android_workflow.cli import load_state, log_stage, read_json, run_lock, save_state, write_json
+from android_workflow.paths import run_dir
 from test_copilot_reviewers import APPROVED
 from test_decide import cli
 from test_review import REPO, Project, fake_pr, write_profile
@@ -216,6 +217,88 @@ class ReviewDeadSessionTests(ReviewCase):
             self.assertNotIn("resume", asked)
             self.reopen("chat-2")
             self.assertIn("people commented", self.ask()["run"][0]["note"])
+
+
+class TriageCase(ChatCase):
+    def setUp(self) -> None:
+        super().setUp()
+        (self.root / ".ai").mkdir(exist_ok=True)
+        (self.root / ".ai/project-profile.md").write_text("# Profile\n", encoding="utf-8")
+
+    def open(self, *extra: str) -> dict:
+        return cli("triage", "start", "--target", self.target, *extra)
+
+    def ask(self, *extra: str, build: str = "passed", device: tuple = ("emulator-5554", None, "")) -> dict:
+        with mock.patch("android_workflow.prebuild.current_status", return_value={"status": build}), \
+                mock.patch.object(decide, "_device_for", return_value=device):
+            return cli("triage", "next", "--target", self.target, *extra)
+
+    def reproduced(self) -> None:
+        (run_dir(self.root) / triage.REPRO_FILE).write_text("## Status: REPRODUCED\n\nCrashes.\n", encoding="utf-8")
+
+
+class TriageStepTests(TriageCase):
+    REPORT = ("--input", "The save button does nothing on the editor")
+
+    def test_the_base_build_is_waited_for_in_short_blocks(self) -> None:
+        with self.chat():
+            self.open(*self.REPORT)
+            answer = self.ask(build="not_started")
+            self.assertEqual((answer["next"], answer["command"]),
+                             ("prebuild", "CLI prebuild --target TARGET --wait --timeout 90"))
+            self.assertTrue(answer["then"].startswith("CLI triage next --target TARGET, also when it answers `running`"))
+            self.assertEqual(self.ask(build="running")["command"], "CLI prebuild --target TARGET --wait --timeout 90")
+
+    def test_another_host_keeps_its_long_wait(self) -> None:
+        with shell(**CLAUDE):
+            self.open(*self.REPORT)
+            answer = self.ask(build="not_started")
+            self.assertEqual((answer["command"], answer["then"]), (
+                "CLI prebuild --target TARGET --wait --timeout 1800", "CLI triage next --target TARGET"))
+            self.assertEqual(self.ask()["agent"], "aw-device")
+            self.open("--take-over")
+            self.assertNotIn("if_gone", self.ask())
+
+    def test_a_new_chat_goes_on_from_the_agent_that_was_at_work(self) -> None:
+        with self.chat():
+            started = self.open(*self.REPORT)
+            cli("triage", "add", "--target", self.target, "--input", "Only with an empty title")
+            self.assertEqual(self.ask()["agent"], "aw-device")
+            waiting = self.ask()
+            self.assertEqual(waiting["if_gone"], "no agent of yours is at work: CLI triage start --target TARGET, "
+                                                 "then CLI triage next --target TARGET")
+        with self.chat("chat-2"):
+            self.assertEqual(self.ask()["next"], "ask_user")  # the first chat may still be open
+            self.alive.clear()
+            again = self.open()
+            self.assertEqual((again["id"], again["resumed"]), (started["id"], True))
+            self.assertEqual(self.ask()["agent"], "aw-device")
+            self.assertIn("Only with an empty title", read_json(run_dir(self.root) / triage.BUG_FILE)["text"])
+            self.reproduced()
+            self.assertEqual(self.ask()["agent"], "aw-planner")
+        self.alive = {self.editor["pid"], OTHER_EDITOR["pid"]}
+        self.editor = OTHER_EDITOR
+        with self.chat("chat-3"):
+            self.assertIn("The Planner of this triage was started in another chat", self.ask()["question"])
+            self.alive = {OTHER_EDITOR["pid"]}
+            self.open("--id", started["id"])
+            self.assertEqual((self.ask()["agent"], load_state(self.root)["mode"]), ("aw-planner", "triage"))
+
+    def test_with_no_report_and_no_triage_start_says_what_it_needs(self) -> None:
+        with self.assertRaisesRegex(ValueError, "no triage in this checkout: start one with --input"):
+            triage.go_on(self.root)
+        with self.assertRaisesRegex(ValueError, "no triage BUG-1 in this checkout"):
+            triage.go_on(self.root, "BUG-1")
+
+    def test_an_answer_for_the_planner_goes_to_a_new_agent(self) -> None:
+        with self.chat():
+            self.open(*self.REPORT)
+            with run_lock(self.root):
+                save_state(self.root, {**load_state(self.root), "status": "paused",
+                                       "pending_question": {"id": "Q1", "question": "Which one?"}})
+            self.assertTrue(self.ask()["then"].endswith("then CLI triage next --target TARGET"))
+        with shell(**CLAUDE):
+            self.assertIn("resume aw-planner", self.ask()["then"])
 
 
 if __name__ == "__main__":

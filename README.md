@@ -156,8 +156,8 @@ Where it is not, the ticket runs in the session, on the session's model. To alwa
 
 #### GitHub Copilot
 
-In Copilot CLI, VS Code and Android Studio, the chat runs tickets through checks and opens PRs, and reviews PRs,
-one agent at a time.
+In Copilot CLI, VS Code and Android Studio, the chat runs tickets through checks and opens PRs, reviews PRs and
+triages bugs, one agent at a time.
 [What was verified in each host](docs/cli-decisions.md#github-copilot-the-chat-drives-and-nothing-depends-on-it-staying-open).
 
 - **Start** in the agent mode of a Copilot chat: `/android-workflow <ID> <title>`, or `/android-workflow` and the
@@ -170,6 +170,8 @@ one agent at a time.
   [PR Watcher settings](tools/android-workflow/README.md#autonomy).
 - **Review a PR:** `/android-review <PR>`. The same command goes on with a review whose chat was closed. After the
   review is posted it reads the PR again: new commits get a new round, and replies to your comments an answer.
+- **Triage a bug:** `/android-bug-triage <link, stack trace or description>`. If the chat was closed, send
+  `/android-bug-triage continue`.
 - **Models:** every agent, the code reviewer included, runs on the model you selected in the chat, or on the one
   `Auto` picked.
 - **Reviewers:** one by default. For a second one on another model of Copilot, set

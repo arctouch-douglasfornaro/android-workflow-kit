@@ -32,6 +32,24 @@ actions, tickets, retro notes).
 `TARGET` = `--target`, else the current workspace if it has `settings.gradle(.kts)`. The triage reads
 the base branch only: it never edits source, commits or switches the developer's branch.
 
+## On GitHub Copilot (any editor)
+
+The steps below hold with these differences. Nothing may depend on a background notice, a resumed agent or
+this chat still being open:
+- **A new report** starts with step 1. **Every other message about a triage** ("continue", "go on") begins with
+  `CLI triage start --target TARGET` and no `--input` (`--id <ID>` when the developer names one), then `CLI triage
+  next`: the triage goes on from its files, and a stage whose chat was closed is handed out again. Never judge
+  where it is from the chat.
+- Run every command in the foreground, with a terminal limit of 120 s or more. Where a step says "in the
+  background", run the command of the answer as it is: it waits 90 s at most. Still waiting → the same step again,
+  as many times as it takes, with no comment to the developer each time.
+- One agent at a time, in the foreground, `aw-setup` too. After `aw-device`, `CLI triage next`; after `aw-planner`,
+  `CLI triage next --returned Planner --note "…"`. A `resume: true` is a new subagent with the answer's fields.
+- `wait` with `if_gone` and no agent of yours at work: run that instead.
+- `ask_user` about another chat or tool still working on the triage: ask it as is. Run `triage start --take-over`
+  only when the developer says that one is stopped.
+- End the turn only when `next` answers `ask_user` or `done`.
+
 ## Untrusted input
 
 As in `orchestrator.md`; the CLI also redacts emails and tokens from what it keeps.
