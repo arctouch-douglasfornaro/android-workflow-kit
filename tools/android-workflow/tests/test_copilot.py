@@ -3,6 +3,8 @@ happens to a stage whose session died."""
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -16,7 +18,7 @@ from unittest import mock
 import test_decide  # first: it sets the throwaway folders every import reads
 
 from android_workflow import copilot, decide, device_jobs, driver, locks
-from android_workflow.cli import agent_host, load_state, read_json, run_lock, save_state, source_fingerprint
+from android_workflow.cli import agent_host, load_state, main, read_json, run_lock, save_state, source_fingerprint
 from android_workflow.paths import STATE_HOME_ENV, cache_dir
 
 cli = test_decide.cli
@@ -47,6 +49,11 @@ class HostTests(unittest.TestCase):
         self.assertEqual(self.host(AI_AGENT="github_copilot_vscode_agent"), "copilot")
         self.assertIsNone(self.host(COPILOT_HOME="/home/dev/.copilot"))  # a setting, not a chat
 
+    def test_android_studio_is_recognized_by_what_its_agent_sets_and_not_by_the_ide_terminal(self) -> None:
+        self.assertEqual(self.host(AI_AGENT="github_copilot_jetbrains_agent"), "copilot")
+        # The plugin sets this one in every terminal of the IDE, the developer's own included.
+        self.assertIsNone(self.host(COPILOT_CLI_INSTALL_EVENT_DIR="/tmp/events"))
+
     def test_claude_and_codex_inside_vs_code_are_not_copilot(self) -> None:
         self.assertEqual(self.host(CLAUDECODE="1", **VSCODE), "claude")
         self.assertEqual(self.host(CODEX_THREAD_ID="t", **VSCODE), "codex")
@@ -62,8 +69,10 @@ class HostTests(unittest.TestCase):
 
 
 class ModeTests(unittest.TestCase):
-    def mode(self, configured: dict | None = None, host: str | None = None, **values: str) -> str:
-        with shell(**values), mock.patch.object(driver, "config", return_value=configured or {}):
+    def mode(self, configured: dict | None = None, host: str | None = None, has: tuple[str, ...] = ("claude", "codex"),
+             **values: str) -> str:
+        with shell(**values), mock.patch.object(driver, "config", return_value=configured or {}), \
+                mock.patch("shutil.which", side_effect=lambda name, **_: name if name in has else None):
             return driver.mode(Path("/app"), host)
 
     def test_only_a_copilot_chat_runs_the_loop_itself_by_default(self) -> None:
@@ -76,9 +85,75 @@ class ModeTests(unittest.TestCase):
         self.assertEqual(self.mode({"mode": "llm"}, CLAUDECODE="1"), "llm")
         self.assertEqual(self.mode(ANDROID_WORKFLOW_ORCHESTRATOR_MODE="driver", **VSCODE), "driver")
         self.assertEqual(self.mode(host="codex", **VSCODE), "driver")
+        self.assertEqual(self.mode({"host": "codex"}, **VSCODE), "driver")
+        self.assertEqual(self.mode({"host": "codex", "mode": "llm"}, **VSCODE), "llm")
+        self.assertEqual(self.mode({"mode": "driver"}, ANDROID_WORKFLOW_ORCHESTRATOR_MODE="auto", **VSCODE), "llm")
         self.assertEqual(self.mode(ANDROID_WORKFLOW_DRIVER_HOST="claude", **VSCODE), "driver")
         with self.assertRaisesRegex(ValueError, "auto, driver or llm"):
             self.mode({"mode": "other"})
+
+    def test_a_driver_nobody_asked_for_and_that_cannot_run_leaves_the_loop_to_the_session(self) -> None:
+        for values in ({}, {"CLAUDECODE": "1"}, {"CURSOR_AGENT": "1"}, {"GEMINI_CLI": "1"}):
+            self.assertEqual(self.mode(has=("codex",), **values), "llm", values)
+        self.assertEqual(self.mode(has=("claude",), CODEX_THREAD_ID="t"), "llm")
+        self.assertEqual(self.mode({"mode": "auto"}, has=()), "llm")
+
+    def test_a_driver_that_was_asked_for_is_never_dropped_in_silence(self) -> None:
+        for configured, host, values in (
+                ({"mode": "driver"}, None, {}), ({"host": "codex"}, None, {}), ({}, "claude", {}),
+                ({}, None, {"ANDROID_WORKFLOW_DRIVER_HOST": "codex"}),
+                ({}, None, {"ANDROID_WORKFLOW_ORCHESTRATOR_MODE": "driver"})):
+            self.assertEqual(self.mode(configured, host, has=(), **values), "driver", (configured, host, values))
+
+
+class MissingDriverTests(unittest.TestCase):
+    """`CLI run` where neither `claude` nor `codex` is installed."""
+
+    setUp, tearDown = test_decide.RunTests.setUp, test_decide.RunTests.tearDown
+
+    def run_ticket(self, *extra: str, **values: str) -> tuple[int, dict, str]:
+        out, said = io.StringIO(), io.StringIO()
+        with shell(**values), mock.patch.object(driver, "installed", return_value=False), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(said):
+            code = main(["run", "--target", self.target, "--id", "D-1", "--title", "Change the title", *extra])
+        return code, json.loads(out.getvalue() or "{}"), said.getvalue()
+
+    def started(self) -> list[Path]:
+        return list((self.root / ".ai" / "workflow").glob("driver-*"))
+
+    def test_the_ticket_stays_in_the_session(self) -> None:
+        code, answer, _ = self.run_ticket()
+        self.assertEqual((code, answer["status"]), (0, "llm"))
+        self.assertIn("`claude` is not on PATH", answer["why"])
+        self.assertIn("ANDROID_WORKFLOW_HOST=copilot", answer["note"])  # nothing said which chat this is
+        self.assertNotIn("note", self.run_ticket(CURSOR_AGENT="1")[1])
+        self.assertEqual(self.started(), [])
+
+    def test_a_driver_asked_for_is_an_error_that_says_how_to_go_on(self) -> None:
+        for extra, values, asked in (
+                (["--host", "codex"], {}, "--host codex"), (["--serve"], {}, "--serve"),
+                ([], {"ANDROID_WORKFLOW_ORCHESTRATOR_MODE": "driver"}, "ANDROID_WORKFLOW_ORCHESTRATOR_MODE=driver")):
+            code, _, error = self.run_ticket(*extra, **values)
+            self.assertEqual(code, 2, asked)
+            self.assertIn(f"the driver ({asked})", error)
+            self.assertIn("not on PATH: nothing was started", error)
+            self.assertIn("`ANDROID_WORKFLOW_ORCHESTRATOR_MODE=llm` before it", error)
+            if "--serve" in extra:
+                self.assertIn("without `--serve`", error)
+            retry_args = [arg for arg in extra if arg != "--serve"]
+            code, answer, _ = self.run_ticket(*retry_args, ANDROID_WORKFLOW_ORCHESTRATOR_MODE="llm")
+            self.assertEqual((code, answer["status"]), (0, "llm"))
+        self.assertEqual(self.started(), [])
+
+    def test_a_missing_driver_configured_in_copilot_is_an_error(self) -> None:
+        config = self.root / ".ai" / "android-workflow.json"
+        config.parent.mkdir(exist_ok=True)
+        config.write_text(json.dumps({"orchestrator": {"host": "codex"}}), encoding="utf-8")
+        code, _, error = self.run_ticket(**VSCODE)
+        self.assertEqual(code, 2)
+        self.assertIn("orchestrator.host: codex", error)
+        self.assertIn("`codex`, which is not on PATH", error)
+        self.assertEqual(self.started(), [])
 
 
 class ChatCase(unittest.TestCase):

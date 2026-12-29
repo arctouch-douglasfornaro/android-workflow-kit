@@ -1220,6 +1220,13 @@ is resumed with its session id. `pr finish --keep-session` removes the worktree 
 session in the checkout: the driver is not that session, and the developer may be talking in it.
 `orchestrator.mode: llm` keeps the old loop.
 
+**A driver nobody asked for never stops a ticket.** `auto` used to start `claude` wherever the chat was not a
+recognized Copilot one, and died with `No such file or directory: 'claude'` where it was not installed. Now `auto` is
+`driver` only when the command of the driver's host is on PATH; without it `CLI run` answers `status: llm` and the
+session goes on. An explicit driver or host selection also applies in Copilot. A missing command stops the run
+before anything starts. To run it in the chat, set `ANDROID_WORKFLOW_ORCHESTRATOR_MODE=llm` and remove `--serve` if
+present. Where `claude` is installed, Cursor, Gemini and an unrecognized chat still get the driver by default.
+
 `CLI run` returns `office_message`: the session that starts the driver never sees `start`'s output, so it
 could not paste the office link the way the session loop did. Nothing opens a browser by itself; the
 developer opens a page with `/android-workflow office` or `/android-workflow dashboard`, which run
@@ -1367,6 +1374,16 @@ them with adb and answers pass or fail per check:
   change is not there to find.
 - Only one line per check reaches the agent: the full dumps carry other apps' notifications and the
   database carries user data.
+
+## A bug that stopped for its reproduction goes on once the spec has one
+
+`start` stops a bug with no `reproduction` (`run-state.json`: `escalated` at the Planner), and `next` read only that
+state, while `update-spec` and a second `start` wrote only `ticket-spec.json`: the question came back forever. The spec
+is now what decides. `next`, `update-spec` and `start` all leave the stop when the reproduction is there, so a run left
+stuck by an older version goes on too. Saving only the reproduction leaves planning pending, including on a second
+edit. Leaving the stop clears a stale Planner mark when the Planner never completed. If the spec is missing or
+invalid, `next` reports the error and preserves the spec and run state. A blank reproduction does not count, and
+steps found in the ticket's text count once saved in the spec.
 
 ## A driver bug ends the run as `crashed`, and the session takes it over
 
@@ -1570,6 +1587,10 @@ a permission rule; files generated at install time are copies, so an edit to the
 - **Detection order.** VS Code runs Claude, Codex and Copilot sessions, and `AI_AGENT` can name Copilot in all
   of them. What Claude and Codex set in their own shells is read first, then Copilot's variables, then any
   other `CODEX_*`, which can be the developer's own API key.
+- **Android Studio.** The plugin's agent runtime sets `AI_AGENT=github_copilot_jetbrains_agent` (read in the plugin's
+  1.21.0, 1.22.0 and 1.23.1 releases), so it is recognized. The plugin can also run commands in the IDE's own
+  terminal, which sets nothing that names a chat: `COPILOT_CLI_INSTALL_EVENT_DIR` is in every IDE terminal, the
+  developer's own included, so it is not read as one. There `CLI run` says to set `ANDROID_WORKFLOW_HOST=copilot`.
 - **Agents are copies, skills are links.** Copilot's Android Studio plugin has an open bug with linked agent
   files. A copy only points at `~/.ai`, so it goes out of date only when its model or description changes. VS Code also reads
   `~/.claude/agents` and offers those nine agents a second time under generated names: they point at the same files.
