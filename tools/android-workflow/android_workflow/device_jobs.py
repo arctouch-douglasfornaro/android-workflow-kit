@@ -108,33 +108,46 @@ def _follow(target: Path, path: Path, args: argparse.Namespace, words: list[str]
         with locks.exclusive(path.with_suffix(".lock"), poll=0.1):
             record = _read(path)
             if not _alive(record):
+                again = False
                 if record.get("text") == text and not record.get("delivered"):
-                    if "code" not in record or record.get("inputs") == _inputs(target, args):
+                    now = _inputs(target, args)
+                    changed = _changed(record.get("inputs"), now) if "code" in record else []
+                    # Edits after the job ended start a fresh attempt. Changes during a job may come from the
+                    # command itself: retry once, then report stale inputs if it happens again.
+                    while_it_ran = record.get("ended") == now
+                    if not changed or record.get("again") and while_it_ran:
                         _write(path, {**record, "delivered": True})
-                        return _result(record)
-                record = _start(path, text, args, words)
+                        return _result(record, changed)
+                    again = while_it_ran
+                record = _start(path, text, args, words, again)
         if detach or time.monotonic() >= deadline:
             return _running(record, record["text"] == text, detach), 0
         time.sleep(POLL_SECONDS)
 
 
-def _inputs(target: Path, args: argparse.Namespace) -> dict[str, Any]:
-    """Identify a job's inputs before it starts so later calls can discard an outdated result."""
-    from android_workflow.cli import source_fingerprint
+def _inputs(target: Path, args: argparse.Namespace) -> dict[str, str | None]:
+    """The digest of each file a job reads: a result is the answer only for these."""
+    from android_workflow.cli import fingerprint_paths
     from android_workflow.replay import _digest, flow_digest, flows
 
-    inputs: dict[str, Any] = {"source": source_fingerprint(target)}
-    if args.action == "replay":
-        inputs["flows"] = {flow.name: flow_digest(flow) for flow in flows(target)}
+    files = {f"source:{name}": target / name for name in fingerprint_paths(target)}
     if args.action == "scenario":
-        patch = args.patch.expanduser()
-        inputs["patch"] = _digest(patch) if patch.is_file() else None
+        files[f"patch:{args.patch}"] = args.patch.expanduser()
+    inputs = {name: _digest(path) if path.is_file() else None for name, path in files.items()}
+    if args.action == "replay":
+        inputs.update({f"flow:{flow.name}": flow_digest(flow) for flow in flows(target)})
     return inputs
 
 
-def _start(path: Path, text: str, args: argparse.Namespace, words: list[str]) -> dict[str, Any]:
+def _changed(before: dict[str, str | None] | None, now: dict[str, str | None]) -> list[str]:
+    before = before or {}
+    return sorted(name for name in {*before, *now} if before.get(name, "") != now.get(name, ""))
+
+
+def _start(path: Path, text: str, args: argparse.Namespace, words: list[str],
+           again: bool = False) -> dict[str, Any]:
     record = {"text": text, "action": args.action, "phase": args.phase, "serial": args.serial,
-              "inputs": _inputs(args.target.resolve(), args), "started_at": time.time(),
+              "inputs": _inputs(args.target.resolve(), args), "again": again, "started_at": time.time(),
               "out": str(path.with_suffix(".out")), "log": str(path.with_suffix(".log"))}
     _write(path, record)
     code = "import sys; sys.path.insert(0, sys.argv[1]); from android_workflow.device_jobs import work; work(sys.argv[2], sys.argv[3:])"
@@ -153,14 +166,15 @@ def _start(path: Path, text: str, args: argparse.Namespace, words: list[str]) ->
 
 def work(path_text: str, words: list[str]) -> None:
     """The process of its own: the command as the chat gave it, then its exit code in the record."""
-    from android_workflow.cli import main
+    from android_workflow.cli import main, parse_args
 
     path = Path(path_text)
     record = {**_read(path), "pid": os.getpid(), "name": (locks._process(os.getpid()) or (0, None))[1]}
     _write(path, record)
     code = main(words)
     sys.stdout.flush()
-    _write(path, {**record, "code": code})
+    args = parse_args(words)
+    _write(path, {**record, "code": code, "ended": _inputs(args.target.resolve(), args)})
 
 
 def _tail(path: str) -> str:
@@ -170,13 +184,20 @@ def _tail(path: str) -> str:
         return ""
 
 
-def _result(record: dict[str, Any]) -> tuple[dict[str, Any], int]:
+def _result(record: dict[str, Any], changed: list[str]) -> tuple[dict[str, Any], int]:
     if "code" not in record:
         raise ValueError(f"device {record['action']} stopped before it ended: {_tail(record['log'])}")
     answer = _read(Path(record["out"]))
     if not answer:
         raise ValueError(_tail(record["log"]).removeprefix("error: ") or f"device {record['action']} answered nothing")
-    return answer, int(record["code"])
+    code = int(record["code"])
+    if changed and code == 0:
+        return {"status": "stale_inputs", "action": record["action"], "changed_inputs": changed,
+                "reason": "inputs changed during both attempts, so the result may be out of date",
+                "log": answer.get("log") or record["log"],
+                "next": "finish editing before running the command again. If the build writes these inputs, "
+                        "move its writes to generated outputs before retrying"}, 1
+    return answer, code
 
 
 def _running(record: dict[str, Any], mine: bool, detach: bool) -> dict[str, Any]:
