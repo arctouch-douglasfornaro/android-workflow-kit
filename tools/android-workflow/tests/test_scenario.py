@@ -17,10 +17,11 @@ import json
 import subprocess
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from android_workflow import scenario
 from android_workflow.cli import main, run
-from android_workflow.paths import run_dir
+from android_workflow.paths import cache_dir, run_dir
 from tests.test_workflow import AndroidProject, fake_gradle_project
 
 SCREEN = "app/src/main/java/com/example/ProfileScreen.kt"
@@ -88,7 +89,7 @@ class ScenarioTests(unittest.TestCase):
             (run_dir(root) / scenario.APPLIED_FILE).write_text(
                 json.dumps({"name": "forced-state", "patch": str(patch), "before": before}), encoding="utf-8")
             git(root, "apply", str(patch))  # the call died between apply and revert
-            for args in (("next",), ("finish",), ("deliver",), ("gate",)):
+            for args in (("next",), ("finish",), ("deliver",), ("gate",), ("delta",), ("device", "build")):
                 code, out = cli(*args, "--target", str(root))
                 self.assertNotEqual(code, 0, args)
                 self.assertIn("still applied", out, args)
@@ -96,6 +97,96 @@ class ScenarioTests(unittest.TestCase):
             self.assertEqual(code, 0, out)
             self.assertEqual(scenario.tree_state(root), before)
             self.assertIsNone(scenario.refusal(root))
+
+    def left_applied(self, root: Path) -> tuple[Path, str]:
+        """The patch in the code and its marker, as a call that died between apply and revert leaves them."""
+        folder = run_dir(root) / scenario.FOLDER
+        folder.mkdir()
+        before, patch = scenario.tree_state(root), self.patch(root).rename(folder / "forced-state.patch")
+        (run_dir(root) / scenario.APPLIED_FILE).write_text(
+            json.dumps({"name": "forced-state", "patch": str(patch), "before": before}), encoding="utf-8")
+        git(root, "apply", str(patch))
+        return patch, before
+
+    def test_a_patch_left_applied_reaches_neither_the_device_apk_nor_the_review_diff(self) -> None:
+        with AndroidProject() as root:
+            self.prepared(root)
+            patch, _ = self.left_applied(root)
+            for args in (("device", "build"), ("delta",)):
+                code, out = cli(*args, "--target", str(root))
+                self.assertNotEqual(code, 0, args)
+                self.assertIn(str(patch), out, args)
+            self.assertFalse((run_dir(root) / "after-build.json").exists())
+            self.assertFalse((run_dir(root) / "review-delta.diff").exists())
+            self.assertEqual(cli("device", "scenario", "--target", str(root), "--revert")[0], 0)
+            self.assertEqual(cli("device", "build", "--target", str(root))[0], 0)
+            self.assertEqual(cli("delta", "--target", str(root))[0], 0)
+
+    def test_a_patch_left_applied_stops_another_ticket_of_the_checkout_which_can_revert_it(self) -> None:
+        with AndroidProject() as root:
+            self.prepared(root)
+            patch, before = self.left_applied(root)
+            run(root, {"id": "S-2", "title": "Another ticket", "type": "chore", "surfaces": ["ui"]})
+            self.assertEqual(run_dir(root).name, "S-2")
+            for args in (("gate",), ("next",), ("device", "build"), ("delta",)):
+                code, out = cli(*args, "--target", str(root))
+                self.assertNotEqual(code, 0, args)
+                self.assertIn(f"`forced-state` of S-1 is still applied to the checkout (patch: {patch})", out, args)
+            code, out = cli("device", "scenario", "--target", str(root), "--revert")
+            self.assertEqual(code, 0, out)
+            self.assertEqual(scenario.tree_state(root), before)
+            self.assertIsNone(scenario.refusal(root))
+
+    def test_a_deleted_marker_lifts_nothing_while_the_code_has_the_patch(self) -> None:
+        with AndroidProject() as root:
+            self.prepared(root)
+            patch, before = self.left_applied(root)
+            (run_dir(root) / scenario.APPLIED_FILE).unlink()
+            for args in (("gate",), ("next",), ("finish",), ("deliver",), ("delta",), ("device", "build")):
+                code, out = cli(*args, "--target", str(root))
+                self.assertNotEqual(code, 0, args)
+                self.assertIn(str(patch), out, args)
+            code, out = cli("device", "scenario", "--target", str(root), "--revert")
+            self.assertEqual(code, 0, out)
+            self.assertEqual(scenario.tree_state(root), before)
+            self.assertIsNone(scenario.refusal(root))
+
+    def test_the_checkout_marker_survives_a_deleted_ticket_marker_and_changed_context(self) -> None:
+        with AndroidProject() as root:
+            self.prepared(root)
+            with mock.patch.object(scenario, "revert", return_value={"status": "failed", "reason": "interrupted"}):
+                with self.assertRaisesRegex(ValueError, "interrupted"):
+                    scenario.build(root, "forced-state", self.patch(root))
+            (run_dir(root) / scenario.APPLIED_FILE).unlink()
+            screen = root / SCREEN
+            screen.write_text(screen.read_text(encoding="utf-8").replace("// the ticket's change", "// nearby edit"),
+                              encoding="utf-8")
+            self.assertTrue((cache_dir(root) / scenario.CHECKOUT_MARKER).is_file())
+            self.assertIn("`forced-state` of S-1", scenario.refusal(root))
+            self.assertNotEqual(cli("device", "build", "--target", str(root))[0], 0)
+            self.assertNotEqual(cli("device", "scenario", "--target", str(root), "--revert")[0], 0)
+            self.assertIn("val forcedState = true", screen.read_text(encoding="utf-8"))
+
+    def test_a_failed_revert_asks_to_delete_the_marker_only_once_the_patch_is_out(self) -> None:
+        with AndroidProject() as root:
+            self.prepared(root)
+            self.left_applied(root)
+            marker, screen = run_dir(root) / scenario.APPLIED_FILE, root / SCREEN
+            screen.write_text(screen.read_text(encoding="utf-8").replace("// the ticket's change", "// another edit"),
+                              encoding="utf-8")  # next to the patch's line: it does not come off by itself
+            code, out = cli("device", "scenario", "--target", str(root), "--revert")
+            self.assertEqual(code, 1)
+            self.assertIn("may still be in the code", out)
+            self.assertIn(f"Only when none is left, delete {marker}", out)
+            screen.write_text(screen.read_text(encoding="utf-8").replace("// another edit", "// the ticket's change"),
+                              encoding="utf-8")
+            (root / "app/src/main/java/com/example/New.kt").write_text("class New\n", encoding="utf-8")
+            for _ in range(2):  # the patch comes off, and a second call does not take it for one still there
+                code, out = cli("device", "scenario", "--target", str(root), "--revert")
+                self.assertEqual(code, 1)
+                self.assertIn("the patch is out of the code", out)
+                self.assertNotIn("forcedState", screen.read_text(encoding="utf-8"))
+            self.assertIsNotNone(scenario.refusal(root))
 
     def test_a_patch_on_tests_or_one_that_does_not_apply_is_refused(self) -> None:
         with AndroidProject() as root:

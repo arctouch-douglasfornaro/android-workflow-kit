@@ -31,6 +31,7 @@ tune the CLI. The code wins where the two differ.
 - [Setup keeps an accepted profile current by code](#setup-keeps-an-accepted-profile-current-by-code)
 - [Android skills](#android-workflow-android-skills)
 - [New untracked files under `src/` are the change](#new-untracked-files-under-src-are-the-change)
+- [A build that writes the change's files runs away from them](#a-build-that-writes-the-changes-files-runs-away-from-them)
 
 **Gate, builds and concurrency**
 
@@ -933,10 +934,19 @@ Device writes the smallest patch at the seam that decides it, and `device scenar
 the APK and reverts it in one call that holds the checkout's build lock. A throwaway worktree would never
 dirty the run's checkout, but it would rebuild the app from cold every time. The in-place call costs one
 incremental build, and the tree check (tracked diff plus untracked bytes, before against after) proves
-the checkout came back. A call that dies midway leaves `scenario-applied.json`, and every command that
-checks, decides or commits refuses until `--revert`, so the patch cannot reach a commit. The APK is kept
+the checkout came back. A call that dies midway leaves the ticket marker and the checkout's own marker.
+The checkout marker keeps blocking commands after the ticket marker is deleted, even when a nearby edit
+prevents the patch from reversing cleanly. Older runs without a checkout marker can still be recognized when
+their patch reverses cleanly. `--revert` names the markers to delete only after explaining how to verify that
+the patch is gone. A change that is meant to have the
+patch's very lines is stopped too: its way out is to delete that `.patch`. The APK is kept
 per source fingerprint: after a code change it has to be built again. Its replay writes its own
 `replay-scenario-<name>.json`, so the run's own `replay.json` (the plain build's evidence) stays as it was.
+
+The tree check fails when the build itself writes a file git tracks. In a repository whose build was seen doing
+that, the patch goes to the [base checkout](#a-build-that-writes-the-changes-files-runs-away-from-them), which
+the device build can warm up. A scenario whose isolated compilation fails reports the error there. The same build
+does not run again in the ticket's checkout.
 
 An AC that no rung of the ladder reached (other data, new data, another account, a forced scenario, a
 render) but that unit tests of this change prove (`ACn: state unreachable: …; unit tests: …`, each named
@@ -1241,12 +1251,22 @@ is resumed with its session id. `pr finish --keep-session` removes the worktree 
 session in the checkout: the driver is not that session, and the developer may be talking in it.
 `orchestrator.mode: llm` keeps the old loop.
 
-**A driver nobody asked for never stops a ticket.** `auto` used to start `claude` wherever the chat was not a
-recognized Copilot one, and died with `No such file or directory: 'claude'` where it was not installed. Now `auto` is
-`driver` only when the command of the driver's host is on PATH; without it `CLI run` answers `status: llm` and the
-session goes on. An explicit driver or host selection also applies in Copilot. A missing command stops the run
-before anything starts. To run it in the chat, set `ANDROID_WORKFLOW_ORCHESTRATOR_MODE=llm` and remove `--serve` if
-present. Where `claude` is installed, Cursor, Gemini and an unrecognized chat still get the driver by default.
+**The tool that opens the agents uses its own models.** `auto` used to start `claude` wherever the chat was not a
+recognized Copilot one: a ticket sent from Cursor or Gemini ran on another product, its models and its bill, and died
+with `No such file or directory: 'claude'` where that was not installed. Now `auto` is `driver` only in a Claude Code
+or Codex chat, on that chat's own command. Any other session gets `status: llm`, whatever is on PATH, and so does a
+Claude Code or Codex one whose command is missing. An explicit driver or host selection still wins in every session,
+Copilot included. A missing command then stops the run before anything starts. To run it in the chat, set
+`ANDROID_WORKFLOW_ORCHESTRATOR_MODE=llm` and remove `--serve` if present.
+
+- **A run keeps the driver it was given.** `RUN/driver/state.json` records `asked`, so `CLI run --target T` without the
+  flag resumes a driver that was asked for, on the same host. A driver another session started is followed while it is
+  alive: `next` would refuse the session anyway. A driver that reloads itself names its `--host`, so it passes the
+  hidden `--by-default` when nobody asked for it.
+- **A person at a terminal is not told apart from an unnamed chat.** Both have no agent variable, and a TTY proves
+  nothing: Copilot in Android Studio can run commands in the IDE's own terminal, which has one. So both get
+  `status: llm`, and its `terminal` field says that `--host claude` or `--host codex` starts the driver. Guessing
+  wrong the other way starts a paid agent nobody asked for.
 
 `CLI run` returns `office_message`: the session that starts the driver never sees `start`'s output, so it
 could not paste the office link the way the session loop did. Nothing opens a browser by itself; the
@@ -1269,7 +1289,7 @@ with the read's own reason and the `--description` way out). Planning from the t
 the Planner's "what does the ticket ask?" with the question's own default under
 `autonomy.questions=default`, and deliver a PR with tests and no change.
 
-The agents run on the agent that started `CLI run` unless `--host`, `ANDROID_WORKFLOW_DRIVER_HOST` or
+The driver's agents run on the agent that started `CLI run` unless `--host`, `ANDROID_WORKFLOW_DRIVER_HOST` or
 `orchestrator.host` says otherwise: a ticket started from Codex fell back to Claude when the session forgot
 `--host codex`. On Codex the sandbox is set with `-c sandbox_mode="workspace-write"`, not a flag:
 codex-cli 0.179 dropped `--full-auto`, which made the driver fall back to the session loop, and
@@ -1470,6 +1490,29 @@ A new untracked file under a `src/` folder (a journey, a resource in a new folde
 in `fingerprint_paths`, as `deliver` already staged it: before, `next` saw "no diff" and sent the
 Implementer back for a round with nothing to do.
 
+## A build that writes the change's files runs away from them
+
+Some builds write a file git tracks: a version number, a build stamp, a generated source. The device build runs
+after the gate and the review, so its write ended both, and each new build ended them again.
+
+- **The kit does not guess who wrote a file.** The build and a person who edits the same file, even the same line,
+  meanwhile leave the same trace, and a stamp is different in every build, so building twice to compare proves
+  nothing. Taking known files or lines out of the fingerprint would let an edit there skip the gate and the review.
+- **So the build moves, not the rule.** Once a build of the repository was seen writing such files
+  (`build_writes.py`), `device build` runs in the base checkout, from a snapshot of the ticket's files (tracked and
+  new), with the ticket's own commit as HEAD. Whatever changes in the ticket's checkout is then an edit, and ends
+  the gate and the review as before.
+- **Nothing the device build writes reaches the commit or the PR**, and nothing is put back in the ticket: its files
+  keep what was reviewed. `device build` and the stage log name the files the build writes. The isolated build clears
+  previous APK output before compiling, so a successful command that produces no APK cannot reuse another
+  snapshot's APK. The copy must match the ticket fingerprint before the build starts.
+- **Seen how.** A base build runs where nobody edits, so what it writes is its own. With no base build yet (an
+  express ticket), the first device build that finds a change asks for the gate and the review once, and the next
+  one runs in the base checkout. That first sight is a guess: a build there that writes nothing drops it.
+- **Only for those repositories.** The first build of the base checkout is cold, and it shares the base's lock. A
+  build that cannot run there (a file git ignores, edits inside a submodule) runs in the ticket's checkout, with the
+  reason. A repository not seen writing files for 30 days goes back to the ticket's checkout.
+
 ## `device again` instead of a spawn in an option
 
 The partial-device question's `again` option said "spawn aw-device …": a session could follow it, but the
@@ -1604,8 +1647,8 @@ a permission rule; files generated at install time are copies, so an edit to the
 - **Not adapted:** the listeners, the autopilot and the cost of a run.
 
 - **No driver.** The driver starts `claude -p` or `codex exec`, which a Copilot user may not have, so
-  `orchestrator.mode: auto` (the default) is `llm` in a Copilot chat. A mode that is set, `--host` and
-  `ANDROID_WORKFLOW_DRIVER_HOST` win.
+  `orchestrator.mode: auto` (the default) is `llm` in a Copilot chat. A mode that is set, `--host`,
+  `ANDROID_WORKFLOW_DRIVER_HOST` and `orchestrator.host` win.
 - **Detection order.** VS Code runs Claude, Codex and Copilot sessions, and `AI_AGENT` can name Copilot in all
   of them. What Claude and Codex set in their own shells is read first, then Copilot's variables, then any
   other `CODEX_*`, which can be the developer's own API key.
@@ -1657,7 +1700,8 @@ a permission rule; files generated at install time are copies, so an edit to the
   again follows it. The command handles that polling because every host shares the agents' instructions.
   A result is handed over once and only while the job's starting inputs still match. Repository files, replay
   flows (including Maestro helpers) and scenario patches have separate keys. Input changes during the job give
-  it one retry, since a build may rewrite a tracked input itself. If inputs change again, the command exits with
+  it one retry, since a build may rewrite a tracked input itself (a `build` then runs its retry in the
+  [base checkout](#a-build-that-writes-the-changes-files-runs-away-from-them)). If inputs change again, the command exits with
   `stale_inputs` and names the affected inputs. A change after the job ended starts a fresh attempt.
   A run that a driver conducts has no jobs: the
   driver waits by itself. `emulator --wait` and `--wait-free` keep no state, so they are only cut short (`waiting`).
