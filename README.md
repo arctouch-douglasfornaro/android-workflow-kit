@@ -167,11 +167,12 @@ In Copilot CLI, VS Code and Android Studio, the chat runs tickets through checks
   `/android-workflow <ID> --watch` to check again and act on new comments or failing checks. With automatic
   merge enabled, the watch can merge once the required checks and reviews are satisfied.
   [PR Watcher settings](tools/android-workflow/README.md#autonomy).
-- **Models:** each agent names two Claude models in `~/.copilot/agents/aw-*.md`. By default Copilot CLI and VS Code
-  use the first one your plan has. If neither is available, the agent runs on the chat's model.
-- **`Auto` in Copilot CLI:** subagents inherit the model Copilot picked for the chat. Choose a session model
-  with `/model` to let the workflow's model preferences apply.
-  [Copilot CLI command reference](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference).
+- **Models:** every agent, the code reviewer included, runs on the model you selected in the chat, or on the one
+  `Auto` picked.
+- **Reviewers:** one by default. For a second one on another model of Copilot, set
+  `"review": {"second_model": "<model>"}` in the project's `.ai/android-workflow.json`, with the name your editor
+  uses. For one in another tool you have installed, set `"review": {"second_engine": "codex"}` (or `"claude"`). If
+  that model or tool cannot run, the chat says so and who reviewed instead.
 - **Approvals in VS Code:** to stop it asking about every command of the kit, add this to your user settings. It
   covers only the kit's commands; Gradle, git and file edits keep asking as you configured.
 
@@ -244,7 +245,7 @@ command only to change one of them:
 4. Planner: reads the code and writes verifiable acceptance criteria. The unchanged app builds in the background in its own checkout, so the device can capture the before state.
 5. Implementer: writes the change and the unit tests that prove it, following the Android skills the ticket needs (your app's own first). When the plan has independent parts, a Tech Lead splits it and up to 3 Implementers build the slices at once.
 6. Quality gate: formatter, compile, unit tests, detekt and lint for the touched modules. Failures go back to the Implementer, up to 2 times.
-7. Code reviewer: an independent review of the diff (bugs, side effects, callers, duplication, project conventions), in parallel with the gate. A risky diff gets two reviewers that never see each other's work (`review.panel`), on two providers if you set `review.second_engine: other`. Blocking findings go back once.
+7. Code reviewer: an independent review of the diff (bugs, side effects, callers, duplication, project conventions), in parallel with the gate. A risky diff gets two reviewers that never see each other's work (`review.panel`), on two providers if you set `review.second_engine: other`; in GitHub Copilot one reviews, unless you set `review.second_model` or `review.second_engine`. Blocking findings go back once.
 8. Device check: installs the app, reaches the change with Maestro flows and captures the evidence, paired with the before: a video for anything that happens over time, a screenshot for the look of one state, the filtered logcat for an analytics event or a sound, and a system check for what the app leaves behind (a notification, a database row). A check that left a criterion unverified is PARTIAL: the CLI decides whether the PR is ready or a draft, and asks you only when the change is critical or `autonomy` says so. Static UI can be proved by a [JVM render](tools/android-workflow/README.md#jvm-renders) in 1 to 3 minutes instead.
    Performance is measured only when it matters: nothing for a ticket with no Compose change, cheap recomposition checks for an ordinary one, frames measured base against change when the ticket or the diff is about jank, scrolling or lists. A regression is reported in the PR and never blocks it. Details: [The device check and the reviewers](tools/android-workflow/README.md#the-device-check-and-the-reviewers).
 9. PR: commits only app code, pushes and opens the PR.
@@ -375,7 +376,7 @@ and the CLI reference in [`tools/android-workflow/README.md`](tools/android-work
 ```
 
 Checks the PR out in its own worktree, derives what it claims (PR body, Jira, the PR template's
-checked items), reviews the code (architecture, side effects; two reviewers on a risky diff, as above), reads the attached screenshots and
+checked items), reviews the code (architecture, side effects; as many reviewers as above), reads the attached screenshots and
 videos, shows the PR's CI status (read once; it never changes the verdict) and, when the PR changes UI,
 runs the device on the base APK and on the PR head. Then it shows the review it would post
 (verdict, at most 10 inline comments, `nit:` for non-blocking ones) and posts it by itself when it

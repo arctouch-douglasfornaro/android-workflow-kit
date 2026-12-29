@@ -257,7 +257,7 @@ class SecondEngineTests(unittest.TestCase):
             fallback = panel.remote(self.target, self.run, self.entry(), host="claude")
         self.assertEqual(fallback["agent"], "aw-reviewer")  # the host's own subagent now
         self.assertIn("failed", fallback["note"])
-        panel.mark_fallback(self.run)
+        panel.mark_fallback(self.target, self.run)
         self.assertFalse(panel.remote_failed(self.run))
         self.assertEqual(panel.run_second(self.target, self.run / "missing")["status"], "error")
 
