@@ -304,7 +304,6 @@ class HostDrivenTests(unittest.TestCase):
         models = {"strong": "opus", "standard": "sonnet", "fast": "haiku"}
         efforts = {"strong": "high", "standard": "medium", "fast": "low"}
         codex_models = {"strong": "gpt-6.2-sol", "standard": "gpt-6.1-terra", "fast": "gpt-6-luna"}
-        copilot_models = {"strong": "claude-opus-", "standard": "claude-sonnet-", "fast": "claude-haiku-"}
         for host in (".claude", ".cursor", ".gemini", ".copilot"):
             self.assertEqual({path.stem for path in (KIT_ROOT / host / "agents").glob("*.md")}, set(roles), host)
         self.assertEqual({path.stem for path in (KIT_ROOT / ".codex/agents").glob("*.toml")}, set(roles))
@@ -318,10 +317,9 @@ class HostDrivenTests(unittest.TestCase):
             claude = (KIT_ROOT / ".claude/agents" / f"{name}.md").read_text(encoding="utf-8")
             self.assertIn(f"model: {models[meta['tier']]}\n", claude)
             self.assertIn(f"tools: {meta['tools']}\n", claude)
-            copilot = (KIT_ROOT / ".copilot/agents" / f"{name}.md").read_text(encoding="utf-8")
-            named = json.loads(re.search(r"^model: (.+)$", copilot, re.M).group(1))
-            self.assertGreaterEqual(len(named), 2, name)  # the second one is for a plan without the first
-            self.assertTrue(all(model.startswith(copilot_models[meta["tier"]]) for model in named), (name, named))
+            for host in (".cursor", ".gemini", ".copilot"):  # no model of its own: the one the session is on
+                text = (KIT_ROOT / host / "agents" / f"{name}.md").read_text(encoding="utf-8")
+                self.assertIsNone(re.search(r"^models?:", text, re.M), (host, name))
             self.assertIn("kind: local", (KIT_ROOT / ".gemini/agents" / f"{name}.md").read_text(encoding="utf-8"))
             codex = load_toml((KIT_ROOT / ".codex/agents" / f"{name}.toml").read_text(encoding="utf-8"))
             self.assertEqual((codex["name"], codex["description"]), (name, meta["description"]))

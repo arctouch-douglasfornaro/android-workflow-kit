@@ -192,7 +192,7 @@ device APK build never build in the same checkout at once.
   (same file, lines ≤3 apart, same problem) becomes one with `raised_by: 2` and the higher severity, one
   only the second raised joins as `R2-<id>`, an AC either proves unmet is unmet. In android-review a
   concern both raised makes the event `COMMENT` even with `approve_with_concerns`. `review.panel`:
-  `auto` (default), `single` (never two, never escalates) or `always`. The stage log records why 1 or 2
+  `auto` (default; GitHub Copilot has its own, see its section), `single` (never two, never escalates) or `always`. The stage log records why 1 or 2
   (`panel` row) and the merge (`merged` row).
 - **Second Reviewer on another provider** (`review.second_engine`): two Reviewers of one model share its
   blind spots, so the second can run on the other provider (`other`: Codex under Claude Code and the
@@ -1657,18 +1657,36 @@ a permission rule; files generated at install time are copies, so an edit to the
   developer's own included, so it is not read as one. There `CLI run` says to set `ANDROID_WORKFLOW_HOST=copilot`.
 - **Agents are copies, skills are links.** Copilot's Android Studio plugin has an open bug with linked agent
   files. A copy only points at `~/.ai`, so it goes out of date only when its model or description changes. VS Code also reads
-  `~/.claude/agents` and offers those nine agents a second time under generated names: they point at the same files.
-- **Two models per agent.** Copilot CLI and VS Code take the first one the plan has. The CLI reference
-  documents lists under `models`. Copilot CLI 1.0.129 also accepted a list under `model` with a stand-in provider.
-  With the chat on `Auto`, a CLI subagent inherits the session model.
+  `~/.claude/agents` and offers those nine agents a second time under generated names: they point at the same
+  files, but name a Claude model, so the chat spawns the ones called `aw-<role>`.
+- **The chat's model for every agent.** The agent files name no model. A list of Claude models used to win over
+  the model the developer had selected, whenever the plan had one of them, which nobody expects from a tool they pay
+  for and chose a model in. What is lost: the Reviewer shares the blind spots of the model that wrote the code
+  (it still starts with a clean context and reads the code before the author's notes), and a light model in the
+  chat also plans and reviews. The list left Opus 5.6 out because GitHub's page of supported models says Anthropic
+  keeps its prompts and outputs unless the company has a zero data retention agreement; now the developer's choice
+  decides. Copilot CLI lets a person give one agent another model (`/subagents`).
   [Copilot CLI command reference](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference).
-  For Android Studio, delegated model selection remains unverified. The plugin's 1.22.0 release notes describe
-  preferred models for custom agents in Local and Copilot agent chats. GitHub's subagent guide describes
-  inheritance from the main session.
-  [JetBrains plugin changelog](https://github.com/microsoft/copilot-intellij-feedback/blob/main/CHANGELOG.md)
-  and [GitHub's subagent guide](https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/use-copilot-agents/use-subagents?tool=jetbrains).
-  Opus 5.6 is omitted because GitHub's page of supported models says Anthropic keeps its prompts and outputs
-  unless the company has a zero data retention agreement.
+  For Android Studio, delegated model selection remains unverified: GitHub's subagent guide describes inheritance
+  from the main session.
+  [GitHub's subagent guide](https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/use-copilot-agents/use-subagents?tool=jetbrains).
+- **One Reviewer, and a second only when configured.** With one model for everything, a second Reviewer costs the
+  developer's credits and adds little. So an unset `review.panel` is `single` in a Copilot chat, whatever the
+  risk score, and an unsure Reviewer calls nobody. `review.second_model` or `review.second_engine` is the
+  developer asking for the second one: then every first full review gets two. An explicit `review.panel` wins.
+- **A second Reviewer never changes in silence.** `second_model` alone is Copilot's own subagent, spawned with that
+  model. Only the subagent tool knows whether it takes it, so the chat reports a refusal (`review second
+  --refused`) and the Reviewer goes out again on the chat's model. The same happens when the other tool is not
+  installed or its run fails. The answer carries a `warning` with the reason and who reviews instead, the
+  stage log keeps it, and `reviewed_by` names both once the reviews are merged. The CLI cannot see which model a
+  subagent ran on: it names the one that was asked for. `other` is Codex, else Claude Code: Copilot is
+  neither, so there is no opposite to pick. Tried in Copilot CLI 1.0.129 with a stand-in provider: the agent
+  without a model follows the chat's, `model` in the call wins, and an unknown one is refused.
+- **The other tool's review leaves the chat.** It can take 60 minutes, more than a Copilot command may, so
+  `review second --detach` runs it like the gate and `next --wait` follows it in blocks of 90 seconds. A chat
+  that comes back waits for the process already recorded for the request. The process writes its own result file
+  and publishes it only while it still owns the request. If the reviewed source tree changed, the workflow requests
+  a second review of the current tree before merging findings.
 - **Waits of 90 seconds.** A Copilot command has a time limit that differs by editor, and its end wakes nobody.
   The gate runs in a process of its own (`gate --detach`) and `next --wait --timeout 90` is repeated. `next --wait`
   follows only what already runs, a gate queued for a build slot included. A base build that has to start and a

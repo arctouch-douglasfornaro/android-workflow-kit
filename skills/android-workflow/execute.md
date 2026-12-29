@@ -21,6 +21,12 @@ Nothing may depend on a background notice, a resumed agent or this chat still be
 - Every `aw-setup` entry that `CLI setup` lists runs in the foreground before `start`, also `feature_map`: once per project.
 - `checks`: run its `command` (`CLI gate --detach`: the gate runs in a process of its own and the call answers
   at once), then spawn the Reviewer, then `CLI next --returned Reviewer`. Never run the gate without `--detach`.
+- `second` with `agent`: spawn it after the first Reviewer returned, with its fields. With `model`, pass that
+  `model` to the subagent tool. If the tool refuses it or takes no model, never retry without it: run the
+  `--refused` command of its `note` and go on as if it had returned.
+- `second` with `command`: run it in the foreground before you spawn the Reviewer (it answers at once).
+- `warning` (the second Reviewer cannot run as the developer configured it) and `reviewed_by` (who reviewed): tell
+  the developer each one as it is, in one line, and go on.
 - `wait`: run its `command` in the foreground with a terminal limit of 120 s or more; still `wait` → the same
   command again, as many times as it takes, with no comment to the developer each time. With `if_gone` and no
   agent of yours at work, run that instead.

@@ -55,8 +55,8 @@ A second Reviewer (`role: second`) and `aw-media` are never logged.
 | PR Watcher | `aw-pr-watcher` | standard | after the PR opens, unless `--no-watch`: triages new comments and failing checks, answers on the PR |
 
 Tier maps to opus/sonnet/haiku on Claude Code; Codex uses the model and effort declared for each role;
-Cursor and Gemini inherit the session model; GitHub Copilot uses the first model of the list in
-`~/.copilot/agents/aw-*.md` that the developer's plan has.
+Cursor, Gemini and GitHub Copilot use the session's model. On Copilot pass `model` to the subagent tool only when
+the answer of `next` carries one.
 
 ## Terms
 
