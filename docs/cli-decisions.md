@@ -1552,17 +1552,14 @@ a permission rule; files generated at install time are copies, so an edit to the
 
 ## GitHub Copilot: the chat drives, and nothing depends on it staying open
 
-The README describes the whole flow; what was proved is kept only here:
-
 - **Copilot CLI and VS Code:** a scripted model, from the plan to the commit, and going on after a closed chat. That
   shows the mechanics, not that a real model follows the instructions.
 - **Android Studio:** a real model took one ticket from the start to the open PR, without the device check.
-- **Device check:** a scripted model in Copilot CLI drove its builds and waits. The before and after captures ran on
-  a real emulator, with the Copilot host set by hand.
-- **Not proved with a real model:** the device check and the merge.
+- **Device checks:** a scripted Copilot CLI session exercised job waits and device leases with a stand-in build.
+  A separate smoke test selected the Copilot host through the CLI environment, built a real APK, waited for a
+  competing device lease, and used Maestro to capture the base and changed builds on an isolated emulator.
+- **Still to verify in a real Copilot session:** the full device check and PR merge.
 - **Not adapted:** `/android-review`, `/android-bug-triage`, the listeners, the autopilot and the cost of a run.
-
-How it works:
 
 - **No driver.** The driver starts `claude -p` or `codex exec`, which a Copilot user may not have, so
   `orchestrator.mode: auto` (the default) is `llm` in a Copilot chat. A mode that is set, `--host` and
@@ -1573,16 +1570,17 @@ How it works:
 - **Agents are copies, skills are links.** Copilot's Android Studio plugin has an open bug with linked agent
   files. A copy only points at `~/.ai`, so it goes out of date only when its model or description changes. VS Code also reads
   `~/.claude/agents` and offers those nine agents a second time under generated names: they point at the same files.
-- **Two models per agent.** Copilot CLI and VS Code take the first one the plan has. GitHub documents a list for
-  the CLI only in the field `models`, but 1.0.129 takes one in `model` too (tried with a stand-in provider). For Android
-  Studio the sources disagree and it was not checked: the plugin's
-  [changelog](https://github.com/microsoft/copilot-intellij-feedback/blob/main/CHANGELOG.md) (1.22.0) says that a
-  custom agent gets the first available model, GitHub's
-  [page on subagents](https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/use-copilot-agents/use-subagents?tool=jetbrains)
-  that a subagent uses the chat's. In the CLI with the chat on `Auto`, a subagent
-  [always runs on the model `Auto` picked](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference). Opus 5.6 is left out: GitHub's page
-  of supported models says that Anthropic keeps prompts and outputs with it, unless the company has an
-  agreement for zero data retention.
+- **Two models per agent.** Copilot CLI and VS Code take the first one the plan has. The CLI reference
+  documents lists under `models`. Copilot CLI 1.0.129 also accepted a list under `model` with a stand-in provider.
+  With the chat on `Auto`, a CLI subagent inherits the session model.
+  [Copilot CLI command reference](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference).
+  For Android Studio, delegated model selection remains unverified. The plugin's 1.22.0 release notes describe
+  preferred models for custom agents in Local and Copilot agent chats. GitHub's subagent guide describes
+  inheritance from the main session.
+  [JetBrains plugin changelog](https://github.com/microsoft/copilot-intellij-feedback/blob/main/CHANGELOG.md)
+  and [GitHub's subagent guide](https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/use-copilot-agents/use-subagents?tool=jetbrains).
+  Opus 5.6 is omitted because GitHub's page of supported models says Anthropic keeps its prompts and outputs
+  unless the company has a zero data retention agreement.
 - **Waits of 90 seconds.** A Copilot command has a time limit that differs by editor, and its end wakes nobody.
   The gate runs in a process of its own (`gate --detach`) and `next --wait --timeout 90` is repeated. `next --wait`
   follows only what already runs, a gate queued for a build slot included. A base build that has to start and a
