@@ -1243,12 +1243,21 @@ is resumed with its session id. `pr finish --keep-session` removes the worktree 
 session in the checkout: the driver is not that session, and the developer may be talking in it.
 `orchestrator.mode: llm` keeps the old loop.
 
-**A driver nobody asked for never stops a ticket.** `auto` used to start `claude` wherever the chat was not a
-recognized Copilot one, and died with `No such file or directory: 'claude'` where it was not installed. Now `auto` is
-`driver` only when the command of the driver's host is on PATH; without it `CLI run` answers `status: llm` and the
-session goes on. An explicit driver or host selection also applies in Copilot. A missing command stops the run
-before anything starts. To run it in the chat, set `ANDROID_WORKFLOW_ORCHESTRATOR_MODE=llm` and remove `--serve` if
-present. Where `claude` is installed, Cursor, Gemini and an unrecognized chat still get the driver by default.
+**The tool that opens the agents uses its own models.** `auto` used to start `claude` wherever the chat was not a
+recognized Copilot one: a ticket sent from Cursor or Gemini ran on another product, its models and its bill, and died
+with `No such file or directory: 'claude'` where that was not installed. Now `auto` is `driver` only in a Claude Code
+or Codex chat, on that chat's own command. Any other session gets `status: llm`, whatever is on PATH, and so does a
+Claude Code or Codex one whose command is missing. An explicit driver or host selection still wins in every session,
+Copilot included. A missing command then stops the run before anything starts. To run it in the chat, set
+`ANDROID_WORKFLOW_ORCHESTRATOR_MODE=llm` and remove `--serve` if present.
+
+- **A run keeps the driver it was given.** `RUN/driver/state.json` records `asked`, so `CLI run --target T` without the
+  flag resumes a driver that was asked for, on the same host. A driver another session started is followed while it is
+  alive: `next` would refuse the session anyway.
+- **A person at a terminal is not told apart from an unnamed chat.** Both have no agent variable, and a TTY proves
+  nothing: Copilot in Android Studio can run commands in the IDE's own terminal, which has one. So both get
+  `status: llm`, and its `terminal` field says that `--host claude` or `--host codex` starts the driver. Guessing
+  wrong the other way starts a paid agent nobody asked for.
 
 `CLI run` returns `office_message`: the session that starts the driver never sees `start`'s output, so it
 could not paste the office link the way the session loop did. Nothing opens a browser by itself; the
@@ -1271,7 +1280,7 @@ with the read's own reason and the `--description` way out). Planning from the t
 the Planner's "what does the ticket ask?" with the question's own default under
 `autonomy.questions=default`, and deliver a PR with tests and no change.
 
-The agents run on the agent that started `CLI run` unless `--host`, `ANDROID_WORKFLOW_DRIVER_HOST` or
+The driver's agents run on the agent that started `CLI run` unless `--host`, `ANDROID_WORKFLOW_DRIVER_HOST` or
 `orchestrator.host` says otherwise: a ticket started from Codex fell back to Claude when the session forgot
 `--host codex`. On Codex the sandbox is set with `-c sandbox_mode="workspace-write"`, not a flag:
 codex-cli 0.179 dropped `--full-auto`, which made the driver fall back to the session loop, and

@@ -147,7 +147,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # The office's sound and the macOS notification when a run waits for the developer.
     "office": {"alerts": {"sound": True, "notify": True}},
     # Who runs a ticket's loop: `driver` (`CLI run`, driver.py: code, headless agents, a cheap model only for
-    # judgment steps), `llm` (the session loops on `next`) or `auto` (llm in a GitHub Copilot chat, else driver).
+    # judgment steps), `llm` (the session loops on `next`) or `auto` (driver in Claude Code and Codex, else llm).
     "orchestrator": {"mode": "auto", "step_model": "sonnet", "permission_mode": "auto",
                      "host": "claude", "progress": "silent"},
     # `autopilot start`: how much runs at once and how often it looks (autopilot.py, DEFAULTS).
@@ -6070,6 +6070,8 @@ def run_command(args: Any) -> dict[str, Any]:
         ask = pasted_ticket.settle(target, args)
         if ask:
             return ask
+        if not args.id or (workflow_root(target) / ticket_slug(args.id) / "run-state.json").is_file():
+            args.host = args.host or driver.resumed_host(target)
         if driver.mode(target, args.host) == "llm":
             answer = {"status": "llm", **driver.session_loop(target)}
             if args.description_file:
@@ -6104,7 +6106,8 @@ def run_command(args: Any) -> dict[str, Any]:
             return {"status": "running", "pid": running, "why": "a driver already drives this run"}
         return driver.Driver(target, host=driver.host_for(target, args.host), no_device=args.no_device,
                              no_watch=args.no_watch, no_commit=args.no_commit, no_push=args.no_push,
-                             no_pr=args.no_pr, owner=args.owner).drive()
+                             no_pr=args.no_pr, owner=args.owner,
+                             asked=bool(driver.asked_for(target, args.host))).drive()
     running = driver.alive(target) if has_run else None
     if not running:
         driver.require_host(target, args.host)
