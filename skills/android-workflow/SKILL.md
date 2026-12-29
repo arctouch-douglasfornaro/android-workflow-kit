@@ -119,7 +119,7 @@ The developer pasted the ticket, or it is in no tracker. No MCP or tracker is ne
 
 The ticket then has an id (a `LOCAL-…` one when it has no number) and goes on as any other.
 
-## The driver (default): the CLI runs the loop
+## The driver: the CLI runs the loop
 
 A ticket run starts with one command, before anything below:
 
@@ -128,10 +128,11 @@ CLI run --target T --id ID --title "…" [--description-file FILE] [--type bug -
     [--autonomy L] [--worktree] [--no-device] [--no-watch] [--no-commit|--no-push|--no-pr] [--host codex]
 ```
 
-Pass the developer's flags as given (`--host codex` on Codex). When the developer gave the ticket's text,
-follow *A ticket given as text* above; otherwise the driver reads the tracker itself. Its answer:
+Pass the developer's flags as given (`--host codex` on Codex; on any other host, `--host` only when the developer
+asked for it). When the developer gave the ticket's text, follow *A ticket given as text* above;
+otherwise the driver reads the tracker itself. Its answer:
 
-- `status: llm` (a GitHub Copilot chat, `orchestrator.mode: llm`, or the driver's `claude` or `codex` is not
+- `status: llm` (any chat but Claude Code and Codex, `orchestrator.mode: llm`, or the chat's own command is not
   installed): skip this section and follow `execute.md`; when it has a `note`, do what it says first. On Copilot, "continue" in a new or reopened chat also starts there.
 - Otherwise the driver (a script, `driver.py`) runs everything in `execute.md` by itself, from the workspace
   to the merge: the agents run headless, the CLI decides every step, and no turn of yours is spent on the

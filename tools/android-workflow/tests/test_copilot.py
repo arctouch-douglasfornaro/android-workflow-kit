@@ -75,10 +75,11 @@ class ModeTests(unittest.TestCase):
                 mock.patch("shutil.which", side_effect=lambda name, **_: name if name in has else None):
             return driver.mode(Path("/app"), host)
 
-    def test_only_a_copilot_chat_runs_the_loop_itself_by_default(self) -> None:
-        self.assertEqual(self.mode(**VSCODE), "llm")
-        for values in ({}, {"CLAUDECODE": "1"}, {"CODEX_THREAD_ID": "t"}, {"CURSOR_AGENT": "1"}):
+    def test_only_claude_code_and_codex_start_a_driver_by_default(self) -> None:
+        for values in ({"CLAUDECODE": "1"}, {"CODEX_THREAD_ID": "t"}):
             self.assertEqual(self.mode(**values), "driver", values)
+        for values in (VSCODE, {"CURSOR_AGENT": "1"}, {"GEMINI_CLI": "1"}, {"ANDROID_WORKFLOW_HOST": "other"}, {}):
+            self.assertEqual(self.mode(**values), "llm", values)
 
     def test_what_the_developer_configured_wins(self) -> None:
         self.assertEqual(self.mode({"mode": "driver"}, **VSCODE), "driver")
@@ -90,8 +91,7 @@ class ModeTests(unittest.TestCase):
             self.mode({"mode": "other"})
 
     def test_a_driver_nobody_asked_for_and_that_cannot_run_leaves_the_loop_to_the_session(self) -> None:
-        for values in ({}, {"CLAUDECODE": "1"}, {"CURSOR_AGENT": "1"}, {"GEMINI_CLI": "1"}):
-            self.assertEqual(self.mode(has=("codex",), **values), "llm", values)
+        self.assertEqual(self.mode(has=("codex",), CLAUDECODE="1"), "llm")
         self.assertEqual(self.mode(has=("claude",), CODEX_THREAD_ID="t"), "llm")
         self.assertEqual(self.mode({"mode": "auto"}, has=()), "llm")
 
@@ -100,31 +100,78 @@ class ModeTests(unittest.TestCase):
                 ({"mode": "driver"}, None, {}), ({"host": "codex"}, None, {}), ({}, "claude", {}),
                 ({}, None, {"ANDROID_WORKFLOW_DRIVER_HOST": "codex"}),
                 ({}, None, {"ANDROID_WORKFLOW_ORCHESTRATOR_MODE": "driver"})):
-            self.assertEqual(self.mode(configured, host, has=(), **values), "driver", (configured, host, values))
+            for session in ({}, {"CURSOR_AGENT": "1"}, {"GEMINI_CLI": "1"}, {"CLAUDECODE": "1"}):
+                self.assertEqual(self.mode(configured, host, has=(), **session, **values), "driver",
+                                 (configured, host, values, session))
 
 
-class MissingDriverTests(unittest.TestCase):
-    """`CLI run` where neither `claude` nor `codex` is installed."""
+class SessionOrDriverTests(unittest.TestCase):
+    """What `CLI run` answers, and starts, in each session."""
 
     setUp, tearDown = test_decide.RunTests.setUp, test_decide.RunTests.tearDown
 
-    def run_ticket(self, *extra: str, **values: str) -> tuple[int, dict, str]:
+    def run_ticket(self, *extra: str, has: bool = False, **values: str) -> tuple[int, dict, str]:
+        return self.command("--id", "D-1", "--title", "Change the title", *extra, has=has, **values)
+
+    def command(self, *args: str, has: bool = False, **values: str) -> tuple[int, dict, str]:
         out, said = io.StringIO(), io.StringIO()
-        with shell(**values), mock.patch.object(driver, "installed", return_value=False), \
+        with shell(**values), mock.patch.object(driver, "installed", return_value=has), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(said):
-            code = main(["run", "--target", self.target, "--id", "D-1", "--title", "Change the title", *extra])
+            code = main(["run", "--target", self.target, *args])
         return code, json.loads(out.getvalue() or "{}"), said.getvalue()
 
     def started(self) -> list[Path]:
         return list((self.root / ".ai" / "workflow").glob("driver-*"))
 
-    def test_the_ticket_stays_in_the_session(self) -> None:
-        code, answer, _ = self.run_ticket()
+    def test_a_session_of_another_tool_keeps_the_ticket_although_claude_is_installed(self) -> None:
+        for values in ({"CURSOR_AGENT": "1"}, {"GEMINI_CLI": "1"}, {}):
+            code, answer, _ = self.run_ticket(has=True, **values)
+            self.assertEqual((code, answer["status"]), (0, "llm"), values)
+            self.assertIn("with its own agents", answer["why"])
+            self.assertEqual("note" in answer, not values)  # only where nothing says which chat this is
+        self.assertIn("ANDROID_WORKFLOW_HOST=copilot", answer["note"])
+        self.assertIn("--host claude", answer["terminal"])
+        self.assertEqual(self.started(), [])
+
+    def test_a_claude_chat_without_its_command_keeps_the_ticket(self) -> None:
+        code, answer, _ = self.run_ticket(CLAUDECODE="1")
         self.assertEqual((code, answer["status"]), (0, "llm"))
         self.assertIn("`claude` is not on PATH", answer["why"])
-        self.assertIn("ANDROID_WORKFLOW_HOST=copilot", answer["note"])  # nothing said which chat this is
-        self.assertNotIn("note", self.run_ticket(CURSOR_AGENT="1")[1])
         self.assertEqual(self.started(), [])
+
+    def driven(self, **state: object) -> None:
+        cli("start", "--target", self.target, "--id", "D-1", "--title", "Change the title")
+        folder = self.root / ".ai" / "workflow" / "D-1" / driver.FOLDER
+        folder.mkdir(exist_ok=True)
+        (folder / driver.STATE_FILE).write_text(json.dumps({"host": "codex", **state}), encoding="utf-8")
+
+    def resumed(self, **values: str) -> tuple[dict, list[str]]:
+        """`CLI run --target T` on the run, with the driver it would start."""
+        with mock.patch.object(driver, "detach", return_value=7) as detach:
+            answer = self.command("--detach", has=True, **values)[1]
+        return answer, detach.call_args.args[1] if detach.called else []
+
+    def test_a_driver_that_was_asked_for_is_resumed_on_its_host_without_the_flag(self) -> None:
+        self.driven(asked=True, pid=None)
+        for values in ({"CURSOR_AGENT": "1"}, {}):
+            answer, argv = self.resumed(**values)
+            self.assertEqual(answer["status"], "started", values)
+            self.assertEqual(argv[argv.index("--host") + 1], "codex")
+        self.driven(asked=False, pid=None)  # the default of a Claude Code or Codex chat, now closed
+        self.assertEqual(self.resumed(CURSOR_AGENT="1")[0]["status"], "llm")
+
+    def test_a_driver_another_session_started_is_followed_while_it_is_alive(self) -> None:
+        self.driven(asked=False, pid=os.getppid())
+        answer, argv = self.resumed(CURSOR_AGENT="1")
+        self.assertEqual((answer["status"], answer["pid"], argv), ("running", os.getppid(), []))
+        self.assertEqual(self.run_ticket("--id", "D-2", has=True, CURSOR_AGENT="1")[1]["status"], "llm")  # another ticket
+
+    def test_the_driver_records_whether_it_was_asked_for(self) -> None:
+        self.driven()
+        for extra, values, asked in ((["--host", "claude"], {}, True), ([], {"CLAUDECODE": "1"}, False)):
+            with mock.patch.object(driver.Driver, "drive", autospec=True, side_effect=lambda one: one.save() or {}):
+                self.command("--serve", *extra, has=True, **values)
+            self.assertIs(driver.driver_state(self.root)["asked"], asked)
 
     def test_a_driver_asked_for_is_an_error_that_says_how_to_go_on(self) -> None:
         for extra, values, asked in (
