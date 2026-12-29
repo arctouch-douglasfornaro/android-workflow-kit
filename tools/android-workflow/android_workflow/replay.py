@@ -431,9 +431,11 @@ def build_current(target: Path, config: dict[str, Any] | None = None) -> dict[st
     source fingerprint: the background build started with the gate is reused, and a second call for the
     same source waits for the first instead of building twice."""
     from android_workflow.base import _run as run_build, find_apks
-    from android_workflow.cli import append_stage_log, read_json, source_fingerprint
+    from android_workflow.cli import append_stage_log, read_json, source_fingerprint, worktree_build_lock
     from android_workflow.locks import PRIORITY_DEVICE, build_slot, exclusive
+    from android_workflow.scenario import require_clear
 
+    require_clear(target)
     if config is None:
         config_path = cache_dir(target) / "project-config.json"
         config = read_json(config_path) if config_path.is_file() else {}
@@ -442,7 +444,8 @@ def build_current(target: Path, config: dict[str, Any] | None = None) -> dict[st
         return {"status": "no_build_command", "reason": "Setup recorded no build command: the install task builds"}
     agent_dir = run_dir(target)
     record_path = agent_dir / AFTER_BUILD_FILE
-    with exclusive(agent_dir / ".after-build.lock"):
+    with exclusive(agent_dir / ".after-build.lock"), worktree_build_lock(target):
+        require_clear(target)
         fingerprint = source_fingerprint(target)
         record = read_json(record_path) if record_path.is_file() else {}
         apk = Path(str(record.get("apk") or ""))
@@ -452,38 +455,54 @@ def build_current(target: Path, config: dict[str, Any] | None = None) -> dict[st
         timeout = int((config.get("execution") or {}).get("command_timeout_seconds") or 900) * 2
         log = agent_dir / "device-build.log"
         asked = time.time()
-        from android_workflow.cli import worktree_build_lock
+        from android_workflow import build_writes
 
-        # After the gate's build in this checkout, never at the same time (Gradle's lock timeouts).
-        with worktree_build_lock(target), build_slot(f"device build ({target.name})", config,
-                                                     on_wait=slot_waiter(target, "the device build"),
-                                                     priority=PRIORITY_DEVICE, owner=target) as slot:
-            started = time.time()  # the build itself: the wait for the checkout and the slot is apart
-            code = run_build(command, target, log, timeout)
-        # An up-to-date build does not write the APK again: then the newest one is this source's.
-        built = _pick_apk(find_apks(target, started), config) or (_pick_apk(find_apks(target, 0.0), config) if code == 0 else None)
+        on_wait = slot_waiter(target, "the device build")
+        apart = build_writes.build_apart(target, command, config, agent_dir / "device-build.apk", log, on_wait,
+                                         fingerprint=fingerprint) if build_writes.known(target) else {}
+        if apart.get("stale"):
+            return {"status": "stale_inputs", "reason": apart["reason"]}
+        files: dict[str, str | None] = {}
+        apart_finished = bool(apart.get("apk")) or apart.get("code") == 0
+        if apart_finished:
+            code, built, started, slot = 0, apart.get("apk"), apart["started"], apart
+        else:
+            # The checkout lock also keeps this build out of a scenario's temporary patch.
+            with build_slot(f"device build ({target.name})", config, on_wait=on_wait,
+                            priority=PRIORITY_DEVICE, owner=target) as slot:
+                files = build_writes.dirty(target)
+                started = time.time()  # the build itself: the wait for the checkout and the slot is apart
+                code = run_build(command, target, log, timeout)
+            # An up-to-date build does not write the APK again: then the newest one is this source's.
+            built = _pick_apk(find_apks(target, started), config) or (_pick_apk(find_apks(target, 0.0), config) if code == 0 else None)
+        changed = source_fingerprint(target) != fingerprint
+        stale = changed and bool(apart.get("apk"))
         result: dict[str, Any] = {
-            "status": "passed" if code == 0 and built else "no_apk" if code == 0 else "failed",
+            "status": "passed" if code == 0 and built else "no_apk" if code == 0 and not apart_finished else "failed",
             "fingerprint": fingerprint, "command": command,
             "build_seconds": round(time.time() - started, 1), "slot_wait_seconds": slot.get("waited_seconds"),
             "waited_seconds": round(started - asked, 1),
             "log": str(log),
         }
-        if built is not None and code == 0:
+        if stale:
+            result.update({"status": "stale_inputs", "reason": "the source changed during the isolated build"})
+        elif built is not None and code == 0:
             result.update({"apk": str(built), "sha256": _digest(built)})
         elif code == 124:
             result["reason"] = f"the build timed out after {timeout}s"
         elif code:
             result["reason"] = f"the build failed (exit {code}): {_tail(log, 5)}"
         else:
-            result["reason"] = "the build passed but wrote no APK under build/outputs/apk: the install task builds"
-        if source_fingerprint(target) != fingerprint:
-            result["note"] = "the source changed during the build: the next install builds again"
+            result["reason"] = (apart.get("reason") if apart.get("code") == 0 else
+                                "the build passed but wrote no APK under build/outputs/apk: the install task builds")
+        note, where = build_writes.told(target, apart, files, changed)
+        if note:
+            result["note"] = note
         record_path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     append_stage_log(agent_dir, "T7", {"passed": "built", "no_apk": "built"}.get(result["status"], "build_failed"), "cli",
                      (f"device APK in {result['build_seconds']}s"
                       + (f" after {int(result['waited_seconds'])}s waiting for a build slot"
-                         if (result.get("waited_seconds") or 0) >= 1 else ""))
+                         if (result.get("waited_seconds") or 0) >= 1 else "") + where)
                      if result["status"] == "passed" else str(result.get("reason")))
     return result
 
@@ -1096,6 +1115,9 @@ def replay(target: Path, serial: str | None = None, phase: str = "after", instal
     rest are `not_run` until it passes, and the round that passes runs them all for the PR. `full` runs
     every flow whatever fails. A flow that fails and then passes with nothing changed is `flaky`, never a
     failure; flaky in `UNSTABLE_FLAKES` replays, it is `unstable` and no longer run."""
+    from android_workflow.scenario import require_clear
+
+    require_clear(target)
     spent = device_budget_stop(target)
     if spent:
         return spent
@@ -1122,7 +1144,9 @@ def replay(target: Path, serial: str | None = None, phase: str = "after", instal
     from android_workflow import shard
 
     # A long replay may run half its flows on a twin emulator: one starts booting now, during the build.
-    warmed = shard.warm(target, serial, run_dir(target), len([flow for flow in flows(target) if flow.suffix != ".sh"]),
+    wanted = {Path(name).stem for name in only or []}
+    batch_size = sum(flow.suffix != ".sh" and (not wanted or flow.stem in wanted) for flow in flows(target))
+    warmed = shard.warm(target, serial, run_dir(target), batch_size,
                         (_read(_config) if _config.is_file() else {}).get("device") or {})
     built: dict[str, Any] = {}
     if phase == "after" and scenario:  # a forced scenario's APK (`CLI device scenario`), never the run's build
@@ -1205,7 +1229,7 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
     device_config = config.get("device") or {}
     flow_timeout = int(device_config.get("flow_timeout_seconds") or FLOW_TIMEOUT_SECONDS)
     budget = int(device_config.get("after_budget_seconds") or AFTER_BUDGET_SECONDS)
-    out = agent_dir / "media" / f"replay-{phase}"
+    out = agent_dir / "media" / (f"replay-scenario-{scenario}" if scenario else f"replay-{phase}")
     out.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
     wall_started = time.time()  # on macOS `monotonic` stops while the Mac sleeps; the wall clock does not
@@ -1249,7 +1273,12 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
     previous_id = str(previous.get("base_apk") or "") if phase == "before" else str(previous.get("sha256") or "")
     # after: `earlier` already means the same source; before: the same base APK
     same_build = build_id == previous_id and (phase == "after" or bool(build_id))
-    kept = _kept_results(saved, earlier, phase, media_dir(target) / phase, only=only, fresh=fresh, same_build=same_build)
+    if scenario and not same_build:
+        earlier = {}  # rebuilding the same named scenario can change its forced state
+    wanted = {Path(name).stem for name in only or []}
+    selected = [flow for flow in saved if not wanted or flow.stem in wanted]
+    kept = _kept_results(selected if scenario else saved, earlier, phase, media_dir(target) / phase,
+                         only=only, fresh=fresh, same_build=same_build)
     tree = snapshot_tree(target) if phase == "after" else None
     # A fix round (a new source after an `after` replay): what failed and what the change touched first.
     subset = phase == "after" and not only and not full and previous.get("phase") == "after" \
@@ -1260,8 +1289,9 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
                        if isinstance(item, dict) and item.get("status") in {"failed", "unstable"}}
         touched = affected(saved, changed_text(target, previous.get("tree"), tree))
         first = [flow.name for flow in saved if flow.name in failed_last or flow.name in touched]
-    order = sorted(saved, key=lambda flow: (flow.name not in first, flow.name))
-    health_path = agent_dir / FLOW_HEALTH_FILE
+    order = sorted((flow for flow in saved if flow in selected or flow.name in kept),
+                   key=lambda flow: (flow.name not in first, flow.name))
+    health_path = agent_dir / (f"flow-health-scenario-{scenario}.json" if scenario else FLOW_HEALTH_FILE)
     health = (read_json(health_path) if health_path.is_file() else {}).get("flows") or {}
     app = str(device_config.get("application_id") or "") or None
     from android_workflow.video import clean_prepared, host_recording
@@ -1287,12 +1317,16 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
         return not why
     clean_prepared(media_dir(target) / "flows")  # a copy an interrupted replay left behind
     for folder in out.iterdir():  # a flow that runs again starts from an empty folder
-        if folder.is_dir() and folder.name not in {Path(name).stem for name in kept}:
+        if folder.is_dir() and (not wanted or folder.name in wanted) and folder.name not in {Path(name).stem for name in kept}:
             shutil.rmtree(folder, ignore_errors=True)
     (out / STATE_DIR).mkdir(exist_ok=True)
     # What a flow may file: the names it declares, plus (older flows) the names the before capture used.
     known = sorted({path.stem for path in before.glob("*") if path.is_file()}) if before.is_dir() else []
-    owned = sorted({name for names in declared.values() for name in names} | (set(known) if phase == "after" else set()))
+    owned = {name for flow in selected for name in declared[flow.name]}
+    if not wanted and phase == "after":
+        owned.update(known)
+    elif wanted:
+        owned.update(name for flow in selected for name in (earlier.get(flow.name) or {}).get("captured") or [])
     keep_names = {name for item in kept.values() for name in item.get("captured") or []}
     _drop_phase(target, phase, [name for name in owned if name not in keep_names])  # what runs again is captured again
 
@@ -1526,14 +1560,13 @@ def _replay(target: Path, serial: str, phase: str, install_base_apk: bool | None
                 item["serial"] = previous["serial"]
         else:
             item.setdefault("serial", serial)
-    expected_after = owned if phase == "after" else sorted({name for names in declared.values() for name in names})
     target_dir = after if phase == "after" else before
     identical = sorted(
         path.stem for path in after.glob("*.png")
         if (before / path.name).is_file() and _digest(before / path.name) == _digest(path)
     ) if phase == "after" and after.is_dir() else []
     duplicates = duplicate_captures(after) if phase == "after" else []
-    missing = sorted(name for name in expected_after if not (target_dir.is_dir() and any(target_dir.glob(name + ".*"))))
+    missing = sorted(name for name in owned if not (target_dir.is_dir() and any(target_dir.glob(name + ".*"))))
     passed = sum(item["status"] == "passed" for item in results)
     if phase == "before":  # before evidence is whatever the base build could show
         passed = sum(item["status"] in {"passed", "partial"} for item in results)

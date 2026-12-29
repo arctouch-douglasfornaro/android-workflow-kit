@@ -335,11 +335,15 @@ run --target APP [--id ID --title T [--description-file FILE] [--type bug --repr
   logged, one that was cut off is resumed.
 - One line per step in `RUN/driver/driver.log`, and the same events plus each agent's actions in the live feed
   `CLI watch` draws. `orchestrator.mode: llm` answers `status: llm`.
-- **`claude` or `codex` not on PATH**: with no setting that asks for the driver, `run` answers `status: llm` (`why`
-  names the command it looked for, and `note` says what to do when the CLI cannot tell which chat it is in). A driver
-  asked for (`--host`, `--serve`, `orchestrator.mode: driver`, `orchestrator.host` or their environment variables) is
-  an error before anything starts, including in Copilot when an explicit host is configured. To run in the chat,
-  prefix the command with `ANDROID_WORKFLOW_ORCHESTRATOR_MODE=llm` and omit `--serve`.
+- **Who drives by default**: in a Claude Code or Codex chat, the driver. Anywhere else (Cursor, Gemini, GitHub
+  Copilot, a chat or a terminal the CLI cannot name), and where the chat's `claude` or `codex` is not on PATH, `run`
+  starts nothing and answers `status: llm`: the session runs the ticket with its own agents. When the CLI cannot name
+  the chat, `note` says what a Copilot chat does first and `terminal` what a person at a terminal does.
+- **A driver that was asked for** (`--host`, `--serve`, `orchestrator.mode: driver`, `orchestrator.host` or their
+  environment variables) starts in any session, Copilot included. When its command is not on PATH, it is an error
+  before anything starts. To run in the chat, prefix the command with `ANDROID_WORKFLOW_ORCHESTRATOR_MODE=llm` and
+  omit `--serve`. `run` again on that run follows or resumes the same driver without the flag; from Cursor, Gemini or a
+  session the CLI cannot name it also follows a driver another session started, while it is alive.
 
 ### watch
 
@@ -461,6 +465,10 @@ device scaffold|build|install|release|again --target APP [--serial S] [--detach]
 - `build`: the current APK in a build slot with no device held, kept in `RUN/after-build.json` per source
   fingerprint (`next` starts it in the background with the gate). `--detach` runs it in a process of its own and
   answers at once.
+  When a build of this repository was seen writing files git tracks (a version number, a build stamp), it runs in the
+  repository's base checkout from a copy of the ticket's files, so it ends neither the gate nor the review and
+  leaves nothing to commit; its `note` names the files. The first time, with no base build to learn from, `next`
+  asks for the gate and the review once more.
 - In a GitHub Copilot chat a `build`, `install`, `replay`, `login` or `scenario` that takes more than about 90
   seconds answers `running` and goes on by itself; the same command again follows it and answers its result.
   If the source, a replay's flows or helpers, or a scenario's patch changed since the job started, the
@@ -518,8 +526,12 @@ device replay … --scenario N --flow F
   Device's patch (`RUN/scenarios/<name>.patch`: never a test file, nothing that looks like a credential) to the
   checkout, builds the APK into `RUN/scenarios/<name>.apk` and reverts the patch in the same call, checking the
   checkout is byte for byte as before (`RUN/scenarios.json` keeps the APK per source fingerprint).
+  When a build of this repository was seen writing files git tracks, all of it happens in the base checkout and
+  the ticket's checkout is not touched.
 - With no arguments it lists them. A patch left applied (`RUN/scenario-applied.json`, a call that died midway)
-  makes `next`, `gate`, `finish`, `deliver` and `pr sync` refuse until `--revert`.
+  makes `next`, `gate`, `delta`, `device build` (and the install or replay that needs it), `finish`, `deliver` and
+  `pr sync` refuse until `--revert`, for every ticket of that checkout. The checkout keeps its own marker even if
+  the ticket's marker is deleted or the patch's context changes.
 - `replay --scenario` installs that APK and runs only the named flows, into `RUN/replay-scenario-<name>.json`.
 
 ### emulator --wait-free
@@ -958,11 +970,11 @@ Every key of `.ai/android-workflow.json` (all may be left out; Setup writes the 
 | `autopilot.max_new_per_day` | `8` | new tickets the autopilot launches per day; `0`: no limit |
 | `autopilot.max_launches_per_ticket` | `3` | a ticket whose session ended with no PR is launched again by itself, at least an hour after the launch and its run's last change, up to this many launches in all; `1`: never again |
 | `autopilot.keep_awake` | `true` | macOS: `caffeinate -i` for as long as the supervisor runs |
-| `orchestrator.mode` | `auto` | `CLI run`: `auto` is `llm` in a GitHub Copilot chat (unless `--host` or `ANDROID_WORKFLOW_DRIVER_HOST` names a driver host) and where the driver's `claude` or `codex` is not installed and no setting asks for it, and `driver` everywhere else; `driver` runs a ticket's loop in code (`driver.py`), from `start` to the merge, with the agents headless and no orchestrator session; `llm` answers `status: llm` and the session loops on `next` itself, as before. `ANDROID_WORKFLOW_ORCHESTRATOR_MODE` wins (evals) |
+| `orchestrator.mode` | `auto` | `CLI run`: `auto` is `driver` in a Claude Code or Codex chat whose command is installed and wherever a driver was asked for (`--host`, `ANDROID_WORKFLOW_DRIVER_HOST` or `orchestrator.host`), and `llm` everywhere else; `driver` runs a ticket's loop in code (`driver.py`), from `start` to the merge, with the agents headless and no orchestrator session; `llm` answers `status: llm` and the session loops on `next` itself, as before. `ANDROID_WORKFLOW_ORCHESTRATOR_MODE` wins (evals) |
 | `orchestrator.step_model` | `sonnet` | The model of the driver's judgment steps (the AC of an express ticket, a Figma frame, a command with a placeholder, an answer shape the driver does not know) and of the ticket read before `start` |
 | `orchestrator.progress` | `silent` | What wakes the developer's session while `CLI run` drives a ticket: `silent` (zero tokens: a question or the end; the run shows in the aw-live pane of Claude Code and in `CLI watch`), `milestones` (also each agent's verdict, a default taken, the PR and the merge: one short turn each) or `full` (every step of `driver.log`). The project's config wins over `~/.config/android-workflow/config.json`; `ANDROID_WORKFLOW_PROGRESS` wins over both |
 | `orchestrator.permission_mode` | `auto` | The driver's headless agents' permission mode (`claude -p --permission-mode`): `auto` or `dontAsk`, under the developer's allowlist and hooks. `bypassPermissions` is refused |
-| `orchestrator.host` | `claude` | Where the driver runs its agents: `claude` (`claude -p --agent aw-…`) or `codex` (`codex exec` with the role file); `CLI run --host` and `ANDROID_WORKFLOW_DRIVER_HOST` win; unset, the agent running `CLI run` when it is Claude Code or Codex (a run started from Codex stays on Codex), else `claude`. When it is set and its command is not installed, `CLI run` stops with an error |
+| `orchestrator.host` | `claude` | Where the driver runs its agents; setting it also asks for the driver, in any session: `claude` (`claude -p --agent aw-…`) or `codex` (`codex exec` with the role file); `CLI run --host` and `ANDROID_WORKFLOW_DRIVER_HOST` win; unset, the agent running `CLI run` when it is Claude Code or Codex (a run started from Codex stays on Codex), else `claude`. When it is set and its command is not installed, `CLI run` stops with an error |
 | `office.alerts.sound`, `office.alerts.notify` | `true`, `true` | When a run waits for the developer (a Planner question, or `next`/`review next`/`triage next` answered `ask_user`): `sound` lets the office page ring once per new wait (the page's bell button mutes it in this browser; browsers play sound only after a first click on the page); `notify` posts one macOS notification per new question (`osascript`; never in tests, evals or with `ANDROID_WORKFLOW_NO_NOTIFY`). The tab title counts the runs waiting and the favicon gets a red mark either way |
 | `watch.auto_merge` | `true` | `pr`: merge when ready; `false` leaves the merge to the developer. The driver then says the PR is ready and keeps watching new feedback until it is merged or closed; a session that runs the watch without the driver (`orchestrator.mode: llm`, `--watch`) says so and stops |
 | `watch.post_replies` | `true` | `pr reply`: post answers on the PR; `false` holds each answer (`held`) until the developer's OK (`pr reply --item ID --approved`); fixes are still pushed |
@@ -1055,8 +1067,8 @@ uses each role's `model` and `model_reasoning_effort` in `.codex/agents/aw-*.tom
 resuming an agent. Planner and Reviewer use `gpt-6.2-sol` with high reasoning, Implementer
 uses `gpt-6.1-terra` with medium reasoning and Delivery uses `gpt-6-luna` with low reasoning.
 If a named Codex role is unavailable in a session, `CLI codex-agent` starts it with the same profile.
-From Cursor and Gemini, `CLI run` starts `claude` when it is installed (`orchestrator.host`); when it is not, or with
-`orchestrator.mode: llm`, the session runs the agents itself, on the session model.
+In Cursor and Gemini the session runs the agents itself, on the session model, unless a driver was asked for (`--host`,
+`orchestrator.host`).
 GitHub Copilot agents use the model selected in the chat or picked by `Auto`. The kit's `.copilot/agents/aw-*.md`
 files leave the model unset. With `review.second_engine: other`
 the panel's second Reviewer runs on the other provider (Codex `gpt-6.2-sol` under Claude Code, Opus

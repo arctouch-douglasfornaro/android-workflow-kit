@@ -19,7 +19,7 @@ import test_decide  # first: it sets the throwaway folders every import reads
 
 from android_workflow import copilot, decide, device_jobs, driver, locks
 from android_workflow.cli import agent_host, load_state, main, read_json, run_lock, save_state, source_fingerprint
-from android_workflow.paths import STATE_HOME_ENV, cache_dir
+from android_workflow.paths import STATE_HOME_ENV, cache_dir, current_ticket_id
 
 cli = test_decide.cli
 
@@ -75,10 +75,11 @@ class ModeTests(unittest.TestCase):
                 mock.patch("shutil.which", side_effect=lambda name, **_: name if name in has else None):
             return driver.mode(Path("/app"), host)
 
-    def test_only_a_copilot_chat_runs_the_loop_itself_by_default(self) -> None:
-        self.assertEqual(self.mode(**VSCODE), "llm")
-        for values in ({}, {"CLAUDECODE": "1"}, {"CODEX_THREAD_ID": "t"}, {"CURSOR_AGENT": "1"}):
+    def test_only_claude_code_and_codex_start_a_driver_by_default(self) -> None:
+        for values in ({"CLAUDECODE": "1"}, {"CODEX_THREAD_ID": "t"}):
             self.assertEqual(self.mode(**values), "driver", values)
+        for values in (VSCODE, {"CURSOR_AGENT": "1"}, {"GEMINI_CLI": "1"}, {"ANDROID_WORKFLOW_HOST": "other"}, {}):
+            self.assertEqual(self.mode(**values), "llm", values)
 
     def test_what_the_developer_configured_wins(self) -> None:
         self.assertEqual(self.mode({"mode": "driver"}, **VSCODE), "driver")
@@ -93,8 +94,7 @@ class ModeTests(unittest.TestCase):
             self.mode({"mode": "other"})
 
     def test_a_driver_nobody_asked_for_and_that_cannot_run_leaves_the_loop_to_the_session(self) -> None:
-        for values in ({}, {"CLAUDECODE": "1"}, {"CURSOR_AGENT": "1"}, {"GEMINI_CLI": "1"}):
-            self.assertEqual(self.mode(has=("codex",), **values), "llm", values)
+        self.assertEqual(self.mode(has=("codex",), CLAUDECODE="1"), "llm")
         self.assertEqual(self.mode(has=("claude",), CODEX_THREAD_ID="t"), "llm")
         self.assertEqual(self.mode({"mode": "auto"}, has=()), "llm")
 
@@ -103,31 +103,107 @@ class ModeTests(unittest.TestCase):
                 ({"mode": "driver"}, None, {}), ({"host": "codex"}, None, {}), ({}, "claude", {}),
                 ({}, None, {"ANDROID_WORKFLOW_DRIVER_HOST": "codex"}),
                 ({}, None, {"ANDROID_WORKFLOW_ORCHESTRATOR_MODE": "driver"})):
-            self.assertEqual(self.mode(configured, host, has=(), **values), "driver", (configured, host, values))
+            for session in ({}, {"CURSOR_AGENT": "1"}, {"GEMINI_CLI": "1"}, {"CLAUDECODE": "1"}):
+                self.assertEqual(self.mode(configured, host, has=(), **session, **values), "driver",
+                                 (configured, host, values, session))
 
 
-class MissingDriverTests(unittest.TestCase):
-    """`CLI run` where neither `claude` nor `codex` is installed."""
+class SessionOrDriverTests(unittest.TestCase):
+    """What `CLI run` answers, and starts, in each session."""
 
     setUp, tearDown = test_decide.RunTests.setUp, test_decide.RunTests.tearDown
 
-    def run_ticket(self, *extra: str, **values: str) -> tuple[int, dict, str]:
+    def run_ticket(self, *extra: str, has: bool = False, **values: str) -> tuple[int, dict, str]:
+        return self.command("--id", "D-1", "--title", "Change the title", *extra, has=has, **values)
+
+    def command(self, *args: str, has: bool = False, **values: str) -> tuple[int, dict, str]:
         out, said = io.StringIO(), io.StringIO()
-        with shell(**values), mock.patch.object(driver, "installed", return_value=False), \
+        with shell(**values), mock.patch.object(driver, "installed", return_value=has), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(said):
-            code = main(["run", "--target", self.target, "--id", "D-1", "--title", "Change the title", *extra])
+            code = main(["run", "--target", self.target, *args])
         return code, json.loads(out.getvalue() or "{}"), said.getvalue()
 
     def started(self) -> list[Path]:
         return list((self.root / ".ai" / "workflow").glob("driver-*"))
 
-    def test_the_ticket_stays_in_the_session(self) -> None:
-        code, answer, _ = self.run_ticket()
+    def test_a_session_of_another_tool_keeps_the_ticket_although_claude_is_installed(self) -> None:
+        for values in ({"CURSOR_AGENT": "1"}, {"GEMINI_CLI": "1"}, {}):
+            code, answer, _ = self.run_ticket(has=True, **values)
+            self.assertEqual((code, answer["status"]), (0, "llm"), values)
+            self.assertIn("with its own agents", answer["why"])
+            self.assertEqual("note" in answer, not values)  # only where nothing says which chat this is
+        self.assertIn("ANDROID_WORKFLOW_HOST=copilot", answer["note"])
+        self.assertIn("--host claude", answer["terminal"])
+        self.assertEqual(self.started(), [])
+
+    def test_a_claude_chat_without_its_command_keeps_the_ticket(self) -> None:
+        code, answer, _ = self.run_ticket(CLAUDECODE="1")
         self.assertEqual((code, answer["status"]), (0, "llm"))
         self.assertIn("`claude` is not on PATH", answer["why"])
-        self.assertIn("ANDROID_WORKFLOW_HOST=copilot", answer["note"])  # nothing said which chat this is
-        self.assertNotIn("note", self.run_ticket(CURSOR_AGENT="1")[1])
         self.assertEqual(self.started(), [])
+
+    def driven(self, **state: object) -> None:
+        cli("start", "--target", self.target, "--id", "D-1", "--title", "Change the title")
+        folder = self.root / ".ai" / "workflow" / "D-1" / driver.FOLDER
+        folder.mkdir(exist_ok=True)
+        (folder / driver.STATE_FILE).write_text(json.dumps({"host": "codex", **state}), encoding="utf-8")
+
+    def resumed(self, **values: str) -> tuple[dict, list[str]]:
+        """`CLI run --target T` on the run, with the driver it would start."""
+        with mock.patch.object(driver, "detach", return_value=7) as detach:
+            answer = self.command("--detach", has=True, **values)[1]
+        return answer, detach.call_args.args[1] if detach.called else []
+
+    def test_a_driver_that_was_asked_for_is_resumed_on_its_host_without_the_flag(self) -> None:
+        self.driven(asked=True, pid=None)
+        for values in ({"CURSOR_AGENT": "1"}, {}):
+            answer, argv = self.resumed(**values)
+            self.assertEqual(answer["status"], "started", values)
+            self.assertEqual(argv[argv.index("--host") + 1], "codex")
+        self.driven(asked=False, pid=None)  # the default of a Claude Code or Codex chat, now closed
+        self.assertEqual(self.resumed(CURSOR_AGENT="1")[0]["status"], "llm")
+
+    def test_a_driver_another_session_started_is_followed_while_it_is_alive(self) -> None:
+        self.driven(asked=False, pid=os.getppid())
+        answer, argv = self.resumed(CURSOR_AGENT="1")
+        self.assertEqual((answer["status"], answer["pid"], argv), ("running", os.getppid(), []))
+        self.assertEqual(self.run_ticket("--id", "D-2", has=True, CURSOR_AGENT="1")[1]["status"], "llm")  # another ticket
+
+    def test_reopening_another_ticket_uses_its_driver(self) -> None:
+        self.driven(asked=True)
+        cli("start", "--target", self.target, "--id", "D-2", "--title", "Another change")
+        self.assertEqual(current_ticket_id(self.root), "D-2")
+        with mock.patch.object(driver, "detach", return_value=7) as detach:
+            code, answer, _ = self.run_ticket("--detach", has=True, CURSOR_AGENT="1")
+        self.assertEqual((code, answer["status"], current_ticket_id(self.root)), (0, "started", "D-1"))
+        argv = detach.call_args.args[1]
+        self.assertEqual(argv[argv.index("--host") + 1], "codex")
+
+    def test_reopening_uses_the_hosts_current_explicit_configuration(self) -> None:
+        self.driven(asked=True)
+        config = self.root / ".ai" / "android-workflow.json"
+        original = read_json(config) if config.is_file() else {}
+        config.write_text(json.dumps({**original, "orchestrator": {"host": "claude"}}), encoding="utf-8")
+        answer, argv = self.resumed(CURSOR_AGENT="1")
+        self.assertEqual(answer["status"], "started")
+        self.assertNotIn("--host", argv)  # the child reads the current project config
+
+    def test_the_driver_records_whether_it_was_asked_for(self) -> None:
+        self.driven()
+        for extra, values, asked in ((["--host", "claude"], {}, True), ([], {}, True),
+                                     (["--by-default"], {"CLAUDECODE": "1"}, False)):
+            with mock.patch.object(driver.Driver, "drive", autospec=True, side_effect=lambda one: one.save() or {}):
+                self.command("--serve", *extra, has=True, **values)
+            self.assertIs(driver.driver_state(self.root)["asked"], asked)
+
+    def test_a_driver_that_reloads_keeps_whether_it_was_asked_for(self) -> None:
+        self.driven()
+        for asked in (True, False):
+            before = driver.Driver(self.root, host=driver.host_for(self.root, "claude"), asked=asked)
+            argv = before.reload_args()
+            with mock.patch.object(driver.Driver, "drive", autospec=True, side_effect=lambda one: one.save() or {}):
+                self.command(*argv[argv.index("--serve"):], has=True, CLAUDECODE="1")
+            self.assertIs(driver.driver_state(self.root)["asked"], asked)
 
     def test_a_driver_asked_for_is_an_error_that_says_how_to_go_on(self) -> None:
         for extra, values, asked in (
@@ -439,15 +515,25 @@ class DeviceJobTests(ChatCase):
 
     STAMP = "app/src/main/java/com/example/Stamp.kt"
 
-    def stamping_build(self) -> None:
+    def stamping_build(self, stamp: str = STAMP) -> None:
         """The build also writes a source file, another content each time."""
         path = cache_dir(self.root) / "project-config.json"
         mark = f"echo x >> {self.builds}"
-        command = read_json(path)["commands"]["build"].replace(mark, f"{mark}; cp {self.builds} {self.STAMP}", 1)
+        command = read_json(path)["commands"]["build"].replace(mark, f"{mark}; cp {self.builds} {stamp}", 1)
         path.write_text(json.dumps({"commands": {"build": command}}), encoding="utf-8")
 
-    def test_a_build_that_rewrites_a_source_stops_after_one_retry_with_stale_inputs(self) -> None:
+    def test_a_build_that_rewrites_a_source_answers_its_retry_which_runs_away_from_the_ticket(self) -> None:
         self.stamping_build()
+        self.go.touch()
+        with self.chat():
+            answer = self.completed_build()
+        self.assertEqual(answer["status"], "passed")
+        self.assertEqual(self.builds.read_text(encoding="utf-8").count("x"), 2)
+        self.assertIn(self.STAMP, answer["note"])
+        self.assertEqual((self.root / self.STAMP).read_text(encoding="utf-8"), "x\n")  # the first build's, not the retry's
+
+    def test_a_source_of_the_ticket_rewritten_during_both_builds_stops_with_stale_inputs(self) -> None:
+        self.stamping_build(str(self.root / self.STAMP))  # in the ticket's checkout, wherever the build runs
         self.go.touch()
         with self.chat():
             answer = self.completed_build()
@@ -490,7 +576,9 @@ class DeviceJobTests(ChatCase):
             self.source.write_bytes(original + b"\n// edited during the retry\n")
             job = self.finish()
             worker_answer = device_jobs._read(Path(job["out"]))
-            self.assertEqual(Path(worker_answer["apk"]).read_bytes(), original)
+            self.assertEqual(worker_answer["status"], "stale_inputs")
+            self.assertNotIn("apk", worker_answer)
+            self.assertEqual((self.rundir / "device-build.apk").read_bytes(), original)
             with mock.patch("builtins.print") as output:
                 self.assertEqual(main(["device", "build", "--target", self.target]), 1)
             answer = json.loads(output.call_args.args[0])

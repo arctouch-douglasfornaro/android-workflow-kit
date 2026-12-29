@@ -191,7 +191,7 @@ def _result(record: dict[str, Any], changed: list[str]) -> tuple[dict[str, Any],
     if not answer:
         raise ValueError(_tail(record["log"]).removeprefix("error: ") or f"device {record['action']} answered nothing")
     code = int(record["code"])
-    if changed and code == 0:
+    if changed and (code == 0 or answer.get("status") == "stale_inputs"):
         return {"status": "stale_inputs", "action": record["action"], "changed_inputs": changed,
                 "reason": "inputs changed during both attempts, so the result may be out of date",
                 "log": answer.get("log") or record["log"],

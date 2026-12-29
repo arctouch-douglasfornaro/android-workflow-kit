@@ -47,6 +47,7 @@ QUESTION_FILE = "question.json"
 ANSWER_FILE = "answer.json"
 NOTES_FILE = "notes.jsonl"  # what the developer told the run while it went (`CLI run --tell`)
 LOG_FILE = "driver.log"
+DRIVER_HOSTS = frozenset({"claude", "codex"})
 MODE_ENV, DRIVER_HOST_ENV = "ANDROID_WORKFLOW_ORCHESTRATOR_MODE", "ANDROID_WORKFLOW_DRIVER_HOST"
 ANOMALIES_FILE = "anomalies.jsonl"  # every step off the deterministic path: what tests and evals count
 CLAUDE_MODELS = {"strong": "opus", "standard": "sonnet", "fast": "haiku"}
@@ -105,10 +106,11 @@ def config(target: Path) -> dict[str, Any]:
 
 
 def mode(target: Path, host: str | None = None) -> str:
-    """`driver` (this file runs the loop) or `llm` (the session loops on `next`). `auto`, the default, is `llm`
-    in a GitHub Copilot chat unless a driver host was named, and where nobody asked for a driver and its
-    host's command is not installed."""
+    """`driver` (this file runs the loop) or `llm` (the session loops on `next`). `auto`, the default, is the
+    driver when somebody asked for it, or in a Claude Code or Codex chat whose command is installed. Any other
+    session, a GitHub Copilot one or one the CLI cannot name included, runs the ticket with its own agents."""
     from android_workflow import copilot
+    from android_workflow.cli import agent_host
 
     configured = config(target)
     chosen = str(os.environ.get(MODE_ENV) or configured.get("mode") or "auto").lower()
@@ -116,7 +118,9 @@ def mode(target: Path, host: str | None = None) -> str:
         named = host or os.environ.get(DRIVER_HOST_ENV) or configured.get("host")
         if copilot.active() and not named:
             return "llm"
-        return "driver" if asked_for(target, host) or installed(host_for(target, host)) else "llm"
+        if asked_for(target, host):
+            return "driver"
+        return "driver" if agent_host() in DRIVER_HOSTS and installed(host_for(target)) else "llm"
     if chosen not in {"driver", "llm"}:
         raise ValueError(f"orchestrator.mode {chosen!r}: use auto, driver or llm")
     return chosen
@@ -158,12 +162,27 @@ def session_loop(target: Path) -> dict[str, str]:
     chosen = os.environ.get(MODE_ENV) or config(target).get("mode")
     if copilot.active() or str(chosen or "auto").lower() == "llm":
         return {"why": "this session loops on `next` itself (orchestrator.mode, or a GitHub Copilot chat)"}
-    answer = {"why": f"this session loops on `next` itself: `{host_for(target).name}` is not on PATH and no setting "
-                     "asks for the driver"}
-    if agent_host() is None:
+    host = agent_host()
+    if host in DRIVER_HOSTS:
+        return {"why": f"this session loops on `next` itself: `{host_for(target).name}` is not on PATH and no setting "
+                       "asks for the driver"}
+    answer = {"why": "this session loops on `next` itself, with its own agents: outside Claude Code and Codex the "
+                     "driver starts only when it is asked for"}
+    if host is None:
         answer["note"] = ("in a GitHub Copilot chat, put `ANDROID_WORKFLOW_HOST=copilot` before every CLI command: "
                           "this terminal does not say which agent runs it")
+        answer["terminal"] = ("a person who typed this with no chat open: nothing was started; the same command with "
+                              "`--host claude` or `--host codex` starts the driver")
     return answer
+
+
+def resumed_host(target: Path) -> str | None:
+    """Follow a live driver or resume one the developer requested, unless a host is configured now."""
+    if os.environ.get(DRIVER_HOST_ENV) or config(target).get("host"):
+        return None
+    state = driver_state(target)
+    host = state.get("host")
+    return host if host in DRIVER_HOSTS and (state.get("asked") or alive(target)) else None
 
 
 def permission_mode(target: Path) -> str:
@@ -499,7 +518,7 @@ def host_for(target: Path, name: str | None = None) -> Host:
     from android_workflow.cli import agent_host
 
     detected = agent_host()
-    detected = detected if detected in {"claude", "codex"} else None
+    detected = detected if detected in DRIVER_HOSTS else None
     chosen = (name or os.environ.get(DRIVER_HOST_ENV) or config(target).get("host") or detected
               or "claude").lower()
     if chosen == "codex":
@@ -535,8 +554,9 @@ class Driver:
                  spawn_process: Callable[..., Any] | None = None,
                  sleep: Callable[[float], None] = time.sleep, notify: Callable[[str], None] | None = None,
                  ticket: str | None = None, no_commit: bool = False, no_push: bool = False,
-                 no_pr: bool = False, owner: int | None = None) -> None:
+                 no_pr: bool = False, owner: int | None = None, asked: bool = False) -> None:
         self.target = Path(target)
+        self.asked = asked  # by a setting or a flag, not by the default (`resumed_host`)
         self.red_merge: str | None = None  # the source of a merge whose gate stayed red after every fix round
         self.host = host or host_for(self.target)
         self.no_device = no_device
@@ -652,7 +672,8 @@ class Driver:
 
     def save(self, **extra: Any) -> None:
         with contextlib.suppress(OSError, FileNotFoundError):
-            state = {"pid": os.getpid(), "id": self.id, "host": self.host.name, "at": round(time.time(), 3),
+            state = {"pid": os.getpid(), "id": self.id, "host": self.host.name, "asked": self.asked,
+                     "at": round(time.time(), 3),
                      "procs": {key: proc.to_json() for key, proc in self.procs.items()},
                      "sessions": self.sessions, "owner": self.owner, "notes_seen": self.notes_seen, **extra}
             _write_json(self.folder / STATE_FILE, state)
@@ -700,7 +721,7 @@ class Driver:
         flags = [flag for flag, on in (("--no-device", self.no_device), ("--no-commit", self.no_commit),
                                        ("--no-watch", self.no_watch)) if on]
         return [sys.executable, str(cli_script()), "run", "--target", str(self.target), "--serve",
-                "--host", self.host.name, *flags, *self.deliver_flags,
+                "--host", self.host.name, *([] if self.asked else ["--by-default"]), *flags, *self.deliver_flags,
                 *(["--owner", str(self.owner)] if self.owner else [])]
 
     def reload(self) -> None:

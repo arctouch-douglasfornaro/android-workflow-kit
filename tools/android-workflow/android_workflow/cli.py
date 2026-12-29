@@ -25,6 +25,7 @@ from android_workflow.paths import (
     cache_dir,
     clean_runs,
     current_ticket_id,
+    development_run_id,
     ensure_gitignore,
     list_runs,
     run_dir,
@@ -147,7 +148,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # The office's sound and the macOS notification when a run waits for the developer.
     "office": {"alerts": {"sound": True, "notify": True}},
     # Who runs a ticket's loop: `driver` (`CLI run`, driver.py: code, headless agents, a cheap model only for
-    # judgment steps), `llm` (the session loops on `next`) or `auto` (llm in a GitHub Copilot chat, else driver).
+    # judgment steps), `llm` (the session loops on `next`) or `auto` (driver in Claude Code and Codex, else llm).
     "orchestrator": {"mode": "auto", "step_model": "sonnet", "permission_mode": "auto",
                      "host": "claude", "progress": "silent"},
     # `autopilot start`: how much runs at once and how often it looks (autopilot.py, DEFAULTS).
@@ -2659,7 +2660,10 @@ def run_gate_rounds(
         step = {"command": "disk space check", "exit_code": 1, "outcome": "failed", "output_excerpt": [reason],
                 "duration_seconds": 0}
         return [step], [reason], round(time.monotonic() - started, 3)
+    from android_workflow.scenario import require_clear
+
     with worktree_build_lock(target):
+        require_clear(target)
         steps, warnings = gate_attempt(target, config, change_set, needs_device, 1, run_number, extras)
         full = disk_full_failure(target, steps)
         if full:
@@ -3035,10 +3039,10 @@ def fingerprint_paths(target: Path) -> list[str]:
     return sorted(kept)
 
 
-def source_fingerprint(target: Path) -> str:
-    """Identity of the current change; a gate, review or device verdict is only valid for it."""
+def source_fingerprint(target: Path, paths: list[str] | None = None) -> str:
+    """Identity of the change, or of the same files in an isolated build checkout."""
     digest = hashlib.sha256()
-    for name in fingerprint_paths(target):
+    for name in fingerprint_paths(target) if paths is None else paths:
         path = target / name
         digest.update(name.encode("utf-8") + b"\0")
         digest.update(path.read_bytes() if path.is_file() else b"<deleted>")
@@ -5241,6 +5245,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                             help="a note from the developer for the running ticket: the agent at work takes it now, "
                                  "a finished change gets one more Implementer round")
     run_parser.add_argument("--owner", type=int, help=argparse.SUPPRESS)  # the session whose closing cancels the run
+    run_parser.add_argument("--by-default", action="store_true",  # a reload names its --host: nobody asked for it
+                            help=argparse.SUPPRESS)
     watch_parser = subparsers.add_parser(
         "watch", help="draw a driven run live in this terminal (each stage, what its agent does, a spinner): "
                       "reads a local file, costs no tokens")
@@ -5546,14 +5552,12 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
 
         return run_codex_agent(target, args.role, args.prompt_file.read_text(encoding="utf-8"), args.resume)
     ensure_gitignore(target)
-    guarded = args.command if args.command in {"next", "gate", "finish", "deliver"} else (
+    guarded = args.command if args.command in {"next", "gate", "delta", "finish", "deliver"} else (
         "sync" if args.command == "pr" and getattr(args, "action", None) == "sync" else None)
     if guarded and not getattr(args, "dry_run", False):
-        from android_workflow.scenario import refusal
+        from android_workflow.scenario import require_clear
 
-        refused = refusal(target)
-        if refused:
-            raise ValueError(refused)
+        require_clear(target)
     pr_action = getattr(args, "action", None) if args.command == "pr" else None
     if args.command in {"next", "resume", "finish", "deliver"} or pr_action in {"wait", "finish"}:
         from android_workflow.codex_usage import bind_thread
@@ -5677,7 +5681,10 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
     if args.command == "status":
         return status_payload(target), 0
     if args.command == "finish":
-        with run_lock(target):
+        from android_workflow.scenario import require_clear
+
+        with worktree_build_lock(target), run_lock(target):
+            require_clear(target)
             finished = finish_run(
                 target, skip_device=args.skip_device, draft=args.draft, no_device=args.no_device,
                 keep_device=args.keep_device, accept_partial=args.accept_partial, developer_said=args.developer_said,
@@ -5712,12 +5719,15 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
         return record, 0 if record.get("status") in {"running", "passed", "skipped"} else 1
     if args.command == "deliver":
         from android_workflow.delivery import deliver
+        from android_workflow.scenario import require_clear
 
-        delivered = deliver(
-            target, subject=args.subject, body=args.body, base=args.base,
-            no_commit=args.no_commit, no_push=args.no_push, no_pr=args.no_pr, keep_body=args.keep_body,
-            from_artifacts=args.from_artifacts,
-        )
+        with worktree_build_lock(target):
+            require_clear(target)
+            delivered = deliver(
+                target, subject=args.subject, body=args.body, base=args.base,
+                no_commit=args.no_commit, no_push=args.no_push, no_pr=args.no_pr, keep_body=args.keep_body,
+                from_artifacts=args.from_artifacts,
+            )
         from android_workflow.retro import auto_capture
 
         if delivered.get("status") != "needs_agent":
@@ -5830,7 +5840,8 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
             from android_workflow import scenario
 
             if args.revert:
-                result = scenario.revert(target)
+                with worktree_build_lock(target):  # a scenario still building takes its own patch off
+                    result = scenario.revert(target)
                 return result, 0 if result["status"] in {"reverted", "clean"} else 1
             if not args.name and not args.patch:
                 return scenario.listed(target), 0
@@ -5921,7 +5932,11 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
             target, no_device=args.no_device, record=record, no_watch=args.no_watch, level=args.level,
         ), returned=returned_of(args), wait=args.timeout if args.wait else None, conductor=args.conductor))), 0
     if args.command == "delta":
-        return review_delta(target), 0
+        from android_workflow.scenario import require_clear
+
+        with worktree_build_lock(target):
+            require_clear(target)
+            return review_delta(target), 0
     if args.command == "skills":
         from android_workflow.skills import select
 
@@ -5979,6 +5994,12 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
     if args.command == "pr":
         from android_workflow.watch import dispatch as dispatch_pr
 
+        if args.action == "sync":
+            from android_workflow.scenario import require_clear
+
+            with worktree_build_lock(target):
+                require_clear(target)
+                return dispatch_pr(target, args)
         return dispatch_pr(target, args)
     if args.command == "review":
         from android_workflow.review import dispatch as dispatch_review
@@ -6082,6 +6103,15 @@ def run_command(args: Any) -> dict[str, Any]:
         ask = pasted_ticket.settle(target, args)
         if ask:
             return ask
+    existing = run_dir(target, args.id) if args.id else None
+    if existing and (existing / "run-state.json").is_file() and current_ticket_id(target) != existing.name:
+        if driver.alive(target):
+            raise ValueError("another ticket's driver is active in this checkout: use the requested ticket's worktree "
+                             "or stop the current driver before switching tickets")
+        set_current(target, existing.name, development_run_id(existing))
+    if not args.serve:
+        if not existing or (existing / "run-state.json").is_file():
+            args.host = args.host or driver.resumed_host(target)
         if driver.mode(target, args.host) == "llm":
             answer = {"status": "llm", **driver.session_loop(target)}
             if args.description_file:
@@ -6116,11 +6146,14 @@ def run_command(args: Any) -> dict[str, Any]:
             return {"status": "running", "pid": running, "why": "a driver already drives this run"}
         return driver.Driver(target, host=driver.host_for(target, args.host), no_device=args.no_device,
                              no_watch=args.no_watch, no_commit=args.no_commit, no_push=args.no_push,
-                             no_pr=args.no_pr, owner=args.owner).drive()
+                             no_pr=args.no_pr, owner=args.owner,
+                             asked=not args.by_default).drive()
     running = driver.alive(target) if has_run else None
     if not running:
         driver.require_host(target, args.host)
         argv = ["run", "--target", str(target), "--serve"]
+        if not driver.asked_for(target, args.host):
+            argv.append("--by-default")
         for flag, value in (("--id", args.id), ("--title", args.title), ("--description-file", args.description_file),
                             ("--type", args.ticket_type), ("--reproduction", args.reproduction),
                             ("--level", args.level), ("--autonomy", args.autonomy), ("--host", args.host)):

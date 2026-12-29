@@ -50,7 +50,7 @@ flowchart TD
     style CHECKS fill:transparent,stroke:#f9a825,stroke-dasharray:4 3
 ```
 
-By default no model runs this loop: `android-workflow run` (the driver) takes the ticket from the workspace to its PR's merge
+In Claude Code and Codex no model runs this loop: `android-workflow run` (the driver) takes the ticket from the workspace to its PR's merge
 in code, starts each agent headless, and brings you only the questions that are yours. To follow it at no token
 cost, run `android-workflow watch` in any terminal; in Claude Code a pane beside the chat shows the same view. Tell
 the session anything about the ticket while it runs and the agents get it as a note. Closing the session cancels the
@@ -150,9 +150,11 @@ Each agent has a tier. On Claude Code: strong is opus, standard is sonnet, fast 
 model and reasoning effort in `.codex/agents/aw-*.toml`. More in the CLI reference →
 [Hosts and models](tools/android-workflow/README.md#hosts-and-models).
 
-**Cursor and Gemini:** where `claude` is installed, the ticket's agents run on Claude Code, so log in to it first.
-Where it is not, the ticket runs in the session, on the session's model. To always keep it in the session, set
-`"orchestrator": {"mode": "llm"}` in the project's `.ai/android-workflow.json`.
+**Cursor and Gemini:** the ticket runs in the chat, on the chat's model. To have its agents run on Claude Code or
+Codex instead, set `"orchestrator": {"host": "claude"}` (or `"codex"`) in the project's `.ai/android-workflow.json`.
+
+**From a terminal, with no chat open:** say where the agents run, with `android-workflow run --host claude` or
+`--host codex`.
 
 #### GitHub Copilot
 
