@@ -119,11 +119,13 @@ class OtherModelTests(ReviewersCase):
         with self.chat():
             self.checks(second_model="gpt-x")
             said = 'Model "gpt-x" is not available.'
-            self.assertEqual(cli("review", "second", "--target", self.target, "--refused", said)["status"], "recorded")
+            recorded = cli("review", "second", "--target", self.target, "--refused", said)
+            self.assertEqual(recorded["status"], "recorded")
+            self.assertIn("--returned Reviewer", recorded["then"])  # a plain `next` would wait for the first one
             answer = self.reviewed()
             self.assertEqual((answer["next"], answer["agent"], answer["role"]), ("spawn", "aw-reviewer", "second"))
             self.assertNotIn("model", answer)
-            for part in ("`gpt-x`", said, "on GitHub Copilot instead, on the chat's model"):
+            for part in ("`gpt-x`", said.rstrip("."), "on GitHub Copilot instead, on the chat's model"):
                 self.assertIn(part, answer["warning"])
             self.assertEqual(self.next()["next"], "wait")  # handed out once
             self.second_review()
