@@ -165,6 +165,9 @@ unit tests, quality gate, code review, device check with before and after captur
 - **The chat or the editor closed halfway?** Open the project again and send "continue" with the ticket's ID.
   A stage that was in the middle of its work is done again. If another chat may still be working on the ticket,
   it asks you first: never let two chats work on one ticket.
+- **Device check:** the chat waits in blocks of about 90 seconds. A longer build, install or replay goes on by
+  itself, and the chat repeats the command until it answers the result. If a late before capture needs a busy
+  device, the chat waits up to the configured device wait limit. `--no-device` skips the device check.
 - **After the PR opens** the chat reads the PR once and stops. Send `/android-workflow <ID> --watch` to have it
   answer new comments, fix failing checks and merge the PR when it is approved.
 - **Models:** each agent names two Claude models in `~/.copilot/agents/aw-*.md`. Copilot CLI and VS Code use the

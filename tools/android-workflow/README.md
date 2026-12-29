@@ -40,7 +40,7 @@ How the workflow runs (stages, agents, levels, stops) is described in one place 
 | `delta --target APP` | What changed since the last review: `RUN/review-delta.diff`, the input of a delta review round. In a PR review it answers the diff `review start` prepared between the two heads; `unavailable` says why (`reason`) |
 | `gate --target APP [--detach]` | `--detach` runs it in a process of its own and answers at once (`next --wait` follows it). Formatter, compile, unit tests, detekt, lint, consumer modules, secret scan. Runs inside one of the machine's build slots (`execution.max_parallel_builds`, default 2, or `ANDROID_WORKFLOW_BUILD_SLOTS`): with every slot taken by other runs it waits and logs why. Waiting builds queue by priority (Device build, then a fix round's gate and the base build, then a first gate; 10 min of waiting moves one up); a `wait` answer of `next` whose run has a build queued carries `build_wait` (position, holders) |
 | `device replay --target APP [--serial S] [--phase before\|after] [--flow NAME]… [--fresh] [--all]` | Runs the Device agent's saved Maestro flows by code, on the base build or the current one, files their captures and says why each failure failed. [Details](#device-replay) |
-| `device scaffold\|build\|install\|release\|again --target APP [--serial S]` | Flow templates from the plan, the current APK built with no device held, its install, the lease given back, and one more device round after a partial check. [Details](#device-scaffold-build-install-release-again) |
+| `device scaffold\|build\|install\|release\|again --target APP [--serial S] [--detach]` | Flow templates from the plan, the current APK built with no device held, its install, the lease given back, and one more device round after a partial check. [Details](#device-scaffold-build-install-release-again) |
 | `device probe --target APP [--serial S] --check CHECK… [--run-jobs] [--wait SECONDS] [--phase before\|after]` | What the app left in the system (a notification, an alarm, a job, a database row), read with adb. Exit 1 when a check fails. [Details](#device-probe) |
 | `device login --target APP --serial S [--account KIND] [--force]` | Logs a test account in on the leased device; its values never reach an argument or a log. [Details](#device-login) |
 | `device scenario --target APP --name N --patch FILE \| --revert` · `device replay … --scenario N --flow F` | Forces a state no account or data reaches: applies a patch, builds the APK and reverts the patch in the same call. [Details](#device-scenario) |
@@ -431,7 +431,7 @@ device replay --target APP [--serial S] [--phase before|after] [--flow NAME]… 
 ### device scaffold, build, install, release, again
 
 ```text
-device scaffold|build|install|release|again --target APP [--serial S]
+device scaffold|build|install|release|again --target APP [--serial S] [--detach]
 ```
 
 - `again`: the developer's `again` on a partial device check, recorded against the current `device-report.md`;
@@ -443,7 +443,12 @@ device scaffold|build|install|release|again --target APP [--serial S]
   ticket, and `# aw-account` for a flow that needs a test account kind), never overwriting a flow, plus
   `known_flows` that earlier tickets of the repository proved.
 - `build`: the current APK in a build slot with no device held, kept in `RUN/after-build.json` per source
-  fingerprint (`next` starts it in the background with the gate).
+  fingerprint (`next` starts it in the background with the gate). `--detach` runs it in a process of its own and
+  answers at once.
+- In a GitHub Copilot chat a `build`, `install`, `replay`, `login` or `scenario` that takes more than about 90
+  seconds answers `running` and goes on by itself; the same command again follows it and answers its result.
+  If the source, a replay's flows or helpers, or a scenario's patch changed since the job started, the
+  repeated command runs again for the current inputs.
 - `install`: that APK `adb install`ed inside the device's lease, with its sha256 (Setup's Gradle install task
   only when there is no `build` command or it wrote no APK).
 - `release`: give back this run's device lease (a command still on the device keeps it until it exits). A
@@ -507,7 +512,7 @@ emulator … --wait-free [--for perf|tablet] [--min-api N]
 ```
 
 - Blocks until this run has a booted device of its own (another run finishes and gives one back, or one more
-  emulator boots).
+  emulator boots). In a GitHub Copilot chat, without `--timeout`, it answers `waiting` after 90 seconds: run it again.
 - `--for tablet` (or the Planner's `update-spec --device-kind tablet`, or `device_kind: "tablet"` in
   review-spec.json) takes a tablet screen (smallest width >= 600 dp): a free tablet, else a tablet AVD starts
   (an idle phone of a full pool is closed to make room), else it waits for the run holding one; with no tablet
