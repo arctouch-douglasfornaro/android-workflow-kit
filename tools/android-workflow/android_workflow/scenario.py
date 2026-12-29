@@ -7,7 +7,8 @@ checkout, builds the APK, copies it to `RUN/scenarios/<name>.apk` and reverts th
 call, checking the checkout is byte for byte as before. `device replay --scenario N --flow F` then runs
 those flows on that APK. The patch never reaches a commit: while `RUN/scenario-applied.json` exists
 (a call that died between apply and revert), `next`, `gate`, `finish`, `deliver` and `pr sync` refuse
-until `CLI device scenario --revert`.
+until `CLI device scenario --revert`. When the build writes files git tracks (`build_writes.py`), the
+patch goes to the base checkout instead, and the run's checkout is not touched.
 """
 
 from __future__ import annotations
@@ -93,6 +94,7 @@ def _check_patch(target: Path, patch: Path) -> tuple[str, list[str]]:
 
 def build(target: Path, name: str, patch: Path, config: dict[str, Any] | None = None) -> dict[str, Any]:
     """Apply, build the APK, revert: one call, so the checkout is only patched while Gradle runs."""
+    from android_workflow import build_writes
     from android_workflow.base import _run as run_build, find_apks
     from android_workflow.cli import read_json, worktree_build_lock
     from android_workflow.locks import PRIORITY_DEVICE, build_slot
@@ -123,31 +125,40 @@ def build(target: Path, name: str, patch: Path, config: dict[str, Any] | None = 
     marker = agent_dir / APPLIED_FILE
     log = folder / f"{name}-build.log"
     timeout = int((config.get("execution") or {}).get("command_timeout_seconds") or 900) * 2
-    with worktree_build_lock(target), build_slot(f"scenario build ({target.name})", config,
-                                                 on_wait=slot_waiter(target, f"the {name} scenario build"),
-                                                 priority=PRIORITY_DEVICE, owner=target):
-        marker.write_text(json.dumps({"name": name, "patch": str(kept), "before": before, "at": time.time()}) + "\n",
-                          encoding="utf-8")
-        applied_now = _git(target, "apply", str(kept))
-        if applied_now.returncode:
-            marker.unlink(missing_ok=True)
-            raise ValueError("the patch did not apply: " + applied_now.stderr.decode()[-400:])
-        started = time.time()
-        try:
-            code = run_build(command, target, log, timeout)
-            built = _pick_apk(find_apks(target, started), config) if code == 0 else None
-            apk = None
-            if built is not None:
-                apk = folder / f"{name}.apk"
-                shutil.copyfile(built, apk)
-        finally:
-            reverted = revert(target)
-    if reverted.get("status") != "reverted":
-        raise ValueError("the scenario patch could not be reverted: " + str(reverted.get("reason")))
+    on_wait = slot_waiter(target, f"the {name} scenario build")
+    kept_apk = folder / f"{name}.apk"
+    # A build that writes the ticket's files would leave them changed after the revert: it gets the patch elsewhere.
+    apart = build_writes.build_apart(target, command, config, kept_apk, log, on_wait, kept) \
+        if build_writes.known(target) else {}
+    # The device APK of this run came from that checkout, so a build that fails there now fails for the patch.
+    if apart.get("apk") or "code" in apart and (agent_dir / "device-build.apk").is_file():
+        code, apk, started, checkout = apart.get("code", 0), apart.get("apk"), apart["started"], "untouched"
+    else:
+        checkout = "restored"
+        with worktree_build_lock(target), build_slot(f"scenario build ({target.name})", config, on_wait=on_wait,
+                                                     priority=PRIORITY_DEVICE, owner=target):
+            marker.write_text(json.dumps({"name": name, "patch": str(kept), "before": before, "at": time.time()}) + "\n",
+                              encoding="utf-8")
+            applied_now = _git(target, "apply", str(kept))
+            if applied_now.returncode:
+                marker.unlink(missing_ok=True)
+                raise ValueError("the patch did not apply: " + applied_now.stderr.decode()[-400:])
+            started = time.time()
+            try:
+                code = run_build(command, target, log, timeout)
+                built = _pick_apk(find_apks(target, started), config) if code == 0 else None
+                apk = None
+                if built is not None:
+                    apk = kept_apk
+                    shutil.copyfile(built, apk)
+            finally:
+                reverted = revert(target)
+        if reverted.get("status") != "reverted":
+            raise ValueError("the scenario patch could not be reverted: " + str(reverted.get("reason")))
     result: dict[str, Any] = {
         "status": "built" if apk else "failed", "name": name, "patch": str(kept), "files": files,
         "fingerprint": fingerprint, "build_seconds": round(time.time() - started, 1), "log": str(log),
-        "checkout": "restored",
+        "checkout": checkout,
     }
     if apk:
         result.update({"apk": str(apk), "sha256": _digest(apk)})

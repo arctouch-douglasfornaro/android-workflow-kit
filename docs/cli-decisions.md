@@ -927,6 +927,11 @@ checks, decides or commits refuses until `--revert`, so the patch cannot reach a
 per source fingerprint: after a code change it has to be built again. Its replay writes its own
 `replay-scenario-<name>.json`, so the run's own `replay.json` (the plain build's evidence) stays as it was.
 
+The tree check fails when the build itself writes a file git tracks. In a repository whose build was seen doing
+that, the patch goes to the [base checkout](#a-build-that-writes-the-changes-files-runs-away-from-them), which
+the device build has already warmed, and the ticket never has it. When the run's device build passed there, a
+scenario that fails there is the patch's fault and is not tried again in the ticket's checkout.
+
 An AC that no rung of the ladder reached (other data, new data, another account, a forced scenario, a
 render) but that unit tests of this change prove (`ACn: state unreachable: …; unit tests: …`, each named
 test found in the change's test files) counts as proved. The kit's rule: the PR opens ready for review and

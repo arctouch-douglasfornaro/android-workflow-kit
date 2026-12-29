@@ -1,4 +1,4 @@
-"""A device build that rewrites a file git tracks: the gate and the review end for edits, never for the build."""
+"""A build that rewrites a file git tracks: the gate and the review end for edits, never for the build."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ os.environ.setdefault("ANDROID_WORKFLOW_OFFICE_HOME", __import__("tempfile").mkd
 os.environ["ANDROID_WORKFLOW_NO_DEVICE_CHECK"] = "1"
 os.environ["ANDROID_WORKFLOW_CONFIG"] = "/nonexistent/android-workflow-config.json"
 
+import difflib
 import json
 import subprocess
 import tempfile
@@ -16,7 +17,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from android_workflow import base, build_writes
+from android_workflow import base, build_writes, scenario
 from android_workflow.delivery import stage_plan
 from android_workflow.paths import STATE_HOME_ENV, cache_dir, run_dir
 from android_workflow.replay import build_current
@@ -128,6 +129,70 @@ class BuildWritesTests(unittest.TestCase):
         self.assertFalse((base.checkout_path(repo["id"]) / new).exists())
         self.assertEqual(subprocess.run(["git", "-C", str(self.root), "status", "--porcelain", new],
                                         capture_output=True, text=True, check=True).stdout, f"?? {new}\n")
+
+    def forced(self, path: str, before: str, after: str) -> dict:
+        """The scenario of a patch that puts `after` in place of `before` in `path` (a new file with no `before`)."""
+        old = (self.root / path).read_text(encoding="utf-8") if before else ""
+        diff = difflib.unified_diff(old.splitlines(True), (old.replace(before, after, 1) if before else after).splitlines(True),
+                                    f"a/{path}" if before else "/dev/null", f"b/{path}")
+        patch = run_dir(self.root) / "forced.patch"
+        patch.write_text("".join(diff), encoding="utf-8")
+        return scenario.build(self.root, "forced-state", patch)
+
+    def assert_the_ticket_never_had_the_patch(self, built: dict, before: str) -> None:
+        self.assertEqual(built["status"], "built")
+        self.assertEqual(scenario.tree_state(self.root), before)
+        self.assertIsNone(scenario.applied(self.root))
+        self.assertEqual(scenario.apk_for(self.root, "forced-state")["status"], "ok")
+        self.assertEqual(self.next(), "finish")
+
+    def test_a_forced_scenario_of_a_build_that_writes_a_new_value_every_time(self) -> None:
+        self.seen()
+        self.approve()
+        before = scenario.tree_state(self.root)
+        built = self.forced(SCREEN, "fun empty()", "fun forced()")
+        self.assert_the_ticket_never_had_the_patch(built, before)
+        self.assertIn("fun forced()", Path(built["apk"]).read_text(encoding="utf-8"))
+        self.assertNotIn("fun forced()", Path(build_current(self.root)["apk"]).read_text(encoding="utf-8"))
+
+    def test_a_forced_scenario_of_a_build_that_always_writes_the_same_value(self) -> None:
+        self.command(f"echo 7 > {STAMP}")
+        self.seen()
+        self.approve()
+        build_current(self.root)
+        before = scenario.tree_state(self.root)
+        self.assert_the_ticket_never_had_the_patch(self.forced(SCREEN, "fun empty()", "fun forced()"), before)
+
+    def test_a_forced_scenario_next_to_the_line_the_build_writes(self) -> None:
+        self.command(f"date +%s%N | cat - {STAMP} > stamp.tmp; mv stamp.tmp {STAMP}")
+        self.seen()
+        self.approve()
+        before = scenario.tree_state(self.root)
+        self.assert_the_ticket_never_had_the_patch(self.forced(STAMP, "BUILT_AT = 0\n", "BUILT_AT = 0\nval forced = 1\n"), before)
+        self.assertNotIn("forced", self.stamp())
+
+    def test_a_file_a_forced_scenario_creates_is_in_no_later_build(self) -> None:
+        self.seen()
+        new = "app/src/main/java/com/example/Forced.kt"
+        self.assertEqual(self.forced(new, "", "class Forced\n")["status"], "built")
+        checkout = base.checkout_path(base.repository(self.root)["id"])
+        self.assertTrue((checkout / new).is_file())
+        build_current(self.root)
+        self.assertFalse((checkout / new).exists())
+        self.assertFalse((self.root / new).exists())
+
+    def test_a_forced_scenario_that_does_not_build_leaves_the_ticket_as_it_was(self) -> None:
+        self.command(f"date +%s%N > {STAMP}; if grep -q forced {SCREEN}; then exit 3; fi")
+        self.seen()
+        self.approve()
+        build_current(self.root)
+        before = scenario.tree_state(self.root)
+        failed = self.forced(SCREEN, "fun empty()", "fun forced()")
+        self.assertEqual(failed["status"], "failed")
+        self.assertIn("exit 3", failed["reason"])
+        self.assertEqual(scenario.tree_state(self.root), before)
+        self.assertIsNone(scenario.applied(self.root))
+        self.assertEqual(self.next(), "finish")
 
 
 if __name__ == "__main__":

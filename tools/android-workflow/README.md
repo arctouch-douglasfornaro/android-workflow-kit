@@ -508,6 +508,8 @@ device replay … --scenario N --flow F
   Device's patch (`RUN/scenarios/<name>.patch`: never a test file, nothing that looks like a credential) to the
   checkout, builds the APK into `RUN/scenarios/<name>.apk` and reverts the patch in the same call, checking the
   checkout is byte for byte as before (`RUN/scenarios.json` keeps the APK per source fingerprint).
+  When a build of this repository was seen writing files git tracks, all of it happens in the base checkout and
+  the ticket's checkout is not touched.
 - With no arguments it lists them. A patch left applied (`RUN/scenario-applied.json`, a call that died midway)
   makes `next`, `gate`, `finish`, `deliver` and `pr sync` refuse until `--revert`.
 - `replay --scenario` installs that APK and runs only the named flows, into `RUN/replay-scenario-<name>.json`.

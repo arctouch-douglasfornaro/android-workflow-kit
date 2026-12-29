@@ -65,9 +65,11 @@ def learn(repo_id: str, files: list[str], alone: bool) -> None:
 
 
 def build_apart(target: Path, command: str, config: dict[str, Any], keep: Path, log: Path,
-                on_wait: Callable[[list[dict[str, Any]]], None] | None = None) -> dict[str, Any]:
+                on_wait: Callable[[list[dict[str, Any]]], None] | None = None,
+                patch: Path | None = None) -> dict[str, Any]:
     """The APK of the ticket's files as they are now, built in the base checkout and copied to `keep`.
-    `{apk, writes, started, waited_seconds}`, or `{reason}` when it could not be built there."""
+    `patch`: a forced scenario's, applied there only.
+    `{apk, writes, started, waited_seconds}`, or `{reason, code}` when it could not be built there."""
     from android_workflow.cli import snapshot_tree
     from android_workflow.locks import PRIORITY_DEVICE, build_slot, exclusive
     from android_workflow.replay import _pick_apk
@@ -92,15 +94,21 @@ def build_apart(target: Path, command: str, config: dict[str, Any], keep: Path, 
         if (path / ".gitmodules").is_file():
             base._git(path, "submodule", "update", "--init", "--recursive", timeout=600)
         app = path / base._git(target, "rev-parse", "--show-prefix").stdout.strip()
+        if patch:
+            # `--index`: the next checkout then takes away a file the patch creates, as it does the ticket's new ones.
+            forced = base._git(app, "apply", "--index", str(patch))
+            if forced.returncode:
+                return {"reason": forced.stderr.strip()}
         before = dirty(app)
-        with build_slot(f"device build ({target.name})", config, on_wait=on_wait, priority=PRIORITY_DEVICE,
-                        owner=target) as slot:
+        with build_slot(f"{'scenario' if patch else 'device'} build ({target.name})", config, on_wait=on_wait,
+                        priority=PRIORITY_DEVICE, owner=target) as slot:
             started = time.time()
             code = base._run(command, app, log, limit)
         writes = written(before, dirty(app))
         apk = _pick_apk(base.find_apks(app, started), config) or _pick_apk(base.find_apks(app, 0.0), config)
         if code or not apk:
-            return {"reason": f"exit {code}, see {log}" if code else f"the build wrote no APK, see {log}"}
+            return {"reason": f"exit {code}, see {log}" if code else f"the build wrote no APK, see {log}", "code": code,
+                    "started": started}
         learn(repo["id"], writes, alone=True)
         shutil.copyfile(apk, keep)
     return {"apk": keep, "writes": writes, "started": started, "waited_seconds": slot.get("waited_seconds")}
