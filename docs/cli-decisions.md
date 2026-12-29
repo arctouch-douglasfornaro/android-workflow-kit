@@ -1557,8 +1557,8 @@ Experimental in the three apps. The README describes the whole flow; what was pr
 - **Copilot CLI and VS Code:** a scripted model, from the plan to the commit, and going on after a closed chat. That
   shows the mechanics, not that a real model follows the instructions.
 - **Android Studio:** a real model took one ticket from the start to the open PR, without the device check.
-- **Not proved in a Copilot chat:** the device check (its waits are not adapted, so the before capture can be
-  missing) and the merge.
+- **Not proved in a Copilot chat:** the device check from end to end (*Long device commands are jobs*, below, says
+  how far it went) and the merge.
 - **Not adapted:** `/android-review`, `/android-bug-triage`, the listeners, the autopilot and the cost of a run.
 
 How it works:
