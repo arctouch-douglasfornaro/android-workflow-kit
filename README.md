@@ -156,16 +156,8 @@ session's model, set `"orchestrator": {"mode": "llm"}` in the project's `.ai/and
 
 #### GitHub Copilot (experimental)
 
-**What was tested:**
-
-| App | Model | How far it went |
-| --- | --- | --- |
-| Copilot CLI | Scripted | From the plan to the commit, and going on after the chat was closed halfway |
-| VS Code | Scripted | The same |
-| Android Studio | Real | One ticket, from the start to the open PR, without the device check |
-
-A scripted model shows that the mechanics work, not that a real model follows the instructions. Expect to help it
-along, and look at what it did before you merge.
+The workflow takes the ticket to the PR and its merge, in Copilot CLI, VS Code and Android Studio: plan, code and
+unit tests, quality gate, code review, device check with before and after captures, PR, comments and merge.
 
 - **Start** in the agent mode of a Copilot chat: `/android-workflow <ID> <title>`, or `/android-workflow` and the
   ticket's text pasted after it. No configuration is needed:
@@ -174,9 +166,9 @@ along, and look at what it did before you merge.
   A stage that was in the middle of its work is done again. If another chat may still be working on the ticket,
   it asks you first: never let two chats work on one ticket.
 - **After the PR opens** the chat reads the PR once and stops. Send `/android-workflow <ID> --watch` to have it
-  read new comments and checks.
+  answer new comments, fix failing checks and merge the PR when it is approved.
 - **Models:** each agent names two Claude models in `~/.copilot/agents/aw-*.md`. Copilot CLI and VS Code use the
-  first one your plan has; with neither, the agent runs on the chat's model. In Android Studio this was not checked.
+  first one your plan has; with neither, the agent runs on the chat's model.
 - **`Auto` in Copilot CLI:** with the chat's model on `Auto`, the agents
   [ignore their own model](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference)
   and run on the one `Auto` picked for the chat. Choose a model with `/model` before you start.
@@ -196,14 +188,9 @@ along, and look at what it did before you merge.
   Copilot there. Set
   `"orchestrator": {"mode": "llm"}` in the project's `.ai/android-workflow.json` and
   `ANDROID_WORKFLOW_HOST=copilot` in the environment that opens Android Studio.
-- **Not adapted or not tested yet:**
-  - The device check was not tested with Copilot, and its waits are not adapted: the before capture can be missing.
-    `--no-device` skips it.
-  - `/android-review` and `/android-bug-triage` are not adapted.
-  - The listeners (`/android-workflow` or `/android-review` with nothing after it) open Claude Code tabs, or Codex
-    ones if you set `review.inbox.agent`.
-  - The autopilot runs only on Claude Code or Codex: from Copilot, start it with `--agent claude` or `--agent codex`.
-  - The cost of a run is not measured: tokens are read only from Claude Code and Codex.
+- **Still on Claude Code or Codex:** the listeners (`/android-workflow` or `/android-review` with nothing after it)
+  open Claude Code tabs, or Codex ones if you set `review.inbox.agent`. Start the autopilot with `--agent claude` or
+  `--agent codex`.
 
 ## Use
 

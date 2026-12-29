@@ -1552,10 +1552,16 @@ a permission rule; files generated at install time are copies, so an edit to the
 
 ## GitHub Copilot: the chat drives, and nothing depends on it staying open
 
-Experimental in the three apps. In VS Code and in Copilot CLI it was exercised with a scripted model, up to the
-commit: that shows the mechanics, not that a real model follows the instructions. In Android Studio one ticket went
-from the start to the open PR with a real model, without the device check. The device check, the listeners,
-`/android-review`, `/android-bug-triage`, the autopilot and the cost of a run are not adapted or not tested yet.
+Experimental in the three apps. The README describes the whole flow; what was proved is kept only here:
+
+- **Copilot CLI and VS Code:** a scripted model, from the plan to the commit, and going on after a closed chat. That
+  shows the mechanics, not that a real model follows the instructions.
+- **Android Studio:** a real model took one ticket from the start to the open PR, without the device check.
+- **Not proved in a Copilot chat:** the device check (its waits are not adapted, so the before capture can be
+  missing) and the merge.
+- **Not adapted:** `/android-review`, `/android-bug-triage`, the listeners, the autopilot and the cost of a run.
+
+How it works:
 
 - **No driver.** The driver starts `claude -p` or `codex exec`, which a Copilot user may not have, so
   `orchestrator.mode: auto` (the default) is `llm` in a Copilot chat. A mode that is set, `--host` and
