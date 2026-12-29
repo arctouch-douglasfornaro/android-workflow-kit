@@ -21,6 +21,8 @@ from unittest import mock
 from android_workflow import review
 from android_workflow import watch as watch_module
 from android_workflow.cli import log_stage, read_json
+from android_workflow.paths import STATE_HOME_ENV, cache_dir
+from android_workflow.replay import build_current
 
 _TMP = Path(__file__).resolve().parent / "_tmp"
 SCREEN = "app/src/main/java/com/example/ProfileScreen.kt"
@@ -334,6 +336,67 @@ def push_fix(project: "Project", path: str = REPO, text: str = "package com.exam
     git(clone, "-c", "user.email=a@x", "-c", "user.name=A", "commit", "-qm", "fix")
     git(clone, "push", "-q", "origin", "HEAD:refs/pull/7/head")
     return git(clone, "rev-parse", "HEAD")
+
+
+class WorktreeTheKitChangedTests(unittest.TestCase):
+    """The PR's own device build, or a forced scenario, changed a tracked file of the review worktree."""
+    STAMP = "app/src/main/java/com/example/BuildStamp.kt"
+
+    def setUp(self) -> None:
+        state = tempfile.TemporaryDirectory()
+        self.addCleanup(state.cleanup)
+        patch = mock.patch.dict(os.environ, {STATE_HOME_ENV: state.name})
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.project = Project({REPO: "package com.example\n\nclass ProfileRepository {\n  fun load() = 2\n}\n",
+                                self.STAMP: "const val BUILT_AT = 0\n"})
+        self.project.__enter__()
+        self.addCleanup(self.project.__exit__)
+        started = self.project.start()
+        self.worktree, self.agent_dir = Path(started["worktree_path"]), Path(started["run"])
+
+    def built(self) -> None:
+        """The first device build of the repository: nobody knew yet that it writes the stamp."""
+        folder = cache_dir(self.worktree)
+        folder.mkdir(parents=True, exist_ok=True)
+        apk = "app/build/outputs/apk/debug"
+        (folder / "project-config.json").write_text(json.dumps({"commands": {
+            "build": f"sh -c 'date +%s%N > {self.STAMP}; mkdir -p {apk}; cp {REPO} {apk}/app-debug.apk'"}}), encoding="utf-8")
+        self.assertEqual(build_current(self.worktree)["status"], "passed")
+        self.assertIn(self.STAMP, git(self.worktree, "status", "--porcelain"))
+
+    def test_a_review_goes_on_after_its_build_rewrote_a_tracked_file(self) -> None:
+        self.built()
+        again = self.project.start()
+        self.assertEqual((again["status"], again["round"]), ("ready", 1))
+
+    def test_new_commits_are_read_after_a_build_rewrote_a_tracked_file(self) -> None:
+        self.built()
+        written = (self.worktree / self.STAMP).read_text(encoding="utf-8")
+        head = push_fix(self.project, self.STAMP, "const val BUILT_AT = 1\n")
+        again = self.project.start(fake_pr(head))
+        self.assertEqual((again["status"], again["round"]), ("ready", 2))
+        self.assertEqual(git(self.worktree, "rev-parse", "HEAD"), head)
+        self.assertEqual((self.worktree / self.STAMP).read_text(encoding="utf-8"), "const val BUILT_AT = 1\n")
+        self.assertIn("+" + written, (self.agent_dir / review.BUILD_WRITES_PATCH).read_text(encoding="utf-8"))
+
+    def test_an_edit_beside_what_the_build_wrote_is_never_reset(self) -> None:
+        self.built()
+        (self.worktree / REPO).write_text("mine\n", encoding="utf-8")
+        self.assertEqual(self.project.start(fake_pr(push_fix(self.project)))["status"], "dirty_worktree")
+        self.assertEqual((self.worktree / REPO).read_text(encoding="utf-8"), "mine\n")
+        self.assertIn(self.STAMP, git(self.worktree, "status", "--porcelain"))
+
+    def test_a_forced_scenario_left_in_the_worktree_says_how_to_take_it_off(self) -> None:
+        patch = self.agent_dir / "scenarios/empty.patch"
+        patch.parent.mkdir()
+        source = (self.worktree / REPO).read_text(encoding="utf-8")
+        (self.worktree / REPO).write_text(source.replace("= 2", "= 0"), encoding="utf-8")
+        patch.write_text(git(self.worktree, "diff") + "\n", encoding="utf-8")
+        answer = self.project.start()
+        self.assertEqual(answer["status"], "dirty_worktree")
+        self.assertIn("the forced scenario `empty`", answer["next"])
+        self.assertIn("CLI device scenario --target TARGET --revert", answer["next"])
 
 
 class DeltaAfterANewBaseTests(unittest.TestCase):

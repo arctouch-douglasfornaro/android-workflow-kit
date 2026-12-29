@@ -49,6 +49,7 @@ CI_FILE = "ci-report.json"
 DRAFT_FILE = "review-draft.json"
 DRAFT_MD = "review-draft.md"
 DELTA_FILE = "review-delta.diff"
+BUILD_WRITES_PATCH = "build-writes.patch"  # what the PR's own build had written when new commits were checked out
 CARRIED_DEVICE_REPORT = "device-report.carried.md"  # the device run an earlier head passed, reused while no UI changes
 INBOX_FILE = "review-inbox.json"
 REPLIES_FILE = "review-replies.json"
@@ -913,6 +914,16 @@ def _clean(target: Path) -> bool:
     return not _git(target, "status", "--porcelain", "--untracked-files=no").stdout.strip()
 
 
+def _build_wrote(path: Path) -> list[str]:
+    """The changed tracked files of the review worktree, when builds of this repository write every one of
+    them (`build_writes`); [] when any other file changed too. The first device build of a repository runs in
+    the worktree, before anybody knows what it writes."""
+    from android_workflow import build_writes
+
+    changed = [name for name in _git(path, "diff", "HEAD", "--name-only", "-z").stdout.split("\0") if name]
+    return changed if set(changed) <= set(build_writes.known(path)) else []
+
+
 def media_signature(media: list[dict[str, Any]]) -> list[list[Any]]:
     """What the Media analyst saw: each attachment's link, status and content hash."""
     return [[item.get("url"), item.get("status"), item.get("sha256") or item.get("bytes")] for item in media or []]
@@ -1057,8 +1068,16 @@ def start(main_target: Path, pr_ref: str, worktree: Path | None = None, download
             return {"status": "inputs_changed", "worktree_path": str(path),
                     "next": "the PR description changed; start a review in a fresh worktree"}
         if not _clean(path):
-            return {"status": "dirty_worktree", "worktree_path": str(path),
-                    "next": "the review worktree has local edits to tracked files; it is never reset by the workflow"}
+            from android_workflow.scenario import refusal
+
+            left, wrote = refusal(path), _build_wrote(path)
+            if left or not wrote:
+                return {"status": "dirty_worktree", "worktree_path": str(path),
+                        "next": left or "the review worktree has local edits to tracked files; it is never reset by the workflow"}
+            if _git(path, "rev-parse", "HEAD").stdout.strip() != head:
+                _git(path, "diff", "HEAD", "--binary", f"--output={run_dir(path, run_id(number)) / BUILD_WRITES_PATCH}",
+                     "--", *wrote)
+                _git(path, "checkout", "--quiet", "HEAD", "--", *wrote)
         moved = _git(path, "checkout", "--quiet", "--detach", head)
         if moved.returncode != 0:
             raise ValueError(f"cannot move the review worktree to {head[:12]}: {moved.stderr.strip()[-300:]}")

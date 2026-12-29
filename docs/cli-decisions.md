@@ -1512,6 +1512,10 @@ after the gate and the review, so its write ended both, and each new build ended
 - **Only for those repositories.** The first build of the base checkout is cold, and it shares the base's lock. A
   build that cannot run there (a file git ignores, edits inside a submodule) runs in the ticket's checkout, with the
   reason. A repository not seen writing files for 30 days goes back to the ticket's checkout.
+- **A review goes on after its own build wrote in its worktree.** That first build left a changed file there, and
+  `review start` answered `dirty_worktree` for good: no new commits could be read, and a new chat could not go on.
+  When every changed file is one the builds write, the review goes on. New commits put those files back first, with
+  what was in them kept in `RUN/build-writes.patch`. Any other changed file still stops it.
 
 ## `device again` instead of a spawn in an option
 

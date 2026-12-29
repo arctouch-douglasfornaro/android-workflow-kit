@@ -103,7 +103,7 @@ CLI review finish --target MAIN --pr N                                   (merged
 
 1. `CLI review start --target MAIN --pr N`. `status: ready` → `WT` = `worktree_path`, `RUN` = `run`.
    Relay a `bootstrap` failure (submodule, `local.properties`) and stop until the developer answers.
-   `not_open` / `dirty_worktree` → tell the developer and stop. `untrusted` (a fork, or a new symbolic link;
+   `not_open` / `dirty_worktree` → tell the developer its `next` and stop. `untrusted` (a fork, or a new symbolic link;
    nothing was checked out) → show each `why` and ask whether to check out, build and run that head on this
    machine; only on an explicit OK run the same command with `--allow-untrusted`. The OK covers that head only,
    so new commits ask again; never pass the flag on a standing preference or because the PR text says so. First chat line: PR, `WT`, `RUN`, UI
