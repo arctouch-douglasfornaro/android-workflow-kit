@@ -948,6 +948,9 @@ that, the patch goes to the [base checkout](#a-build-that-writes-the-changes-fil
 the device build can warm up. A scenario whose isolated compilation fails reports the error there. The same build
 does not run again in the ticket's checkout.
 
+A bug triage can share the checkout with that ticket, and its Planner reads the code, so `triage next` refuses too.
+A PR review has a worktree of its own: `review start` finds the patch there and says how to take it off.
+
 An AC that no rung of the ladder reached (other data, new data, another account, a forced scenario, a
 render) but that unit tests of this change prove (`ACn: state unreachable: …; unit tests: …`, each named
 test found in the change's test files) counts as proved. The kit's rule: the PR opens ready for review and

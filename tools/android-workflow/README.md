@@ -529,8 +529,8 @@ device replay … --scenario N --flow F
   When a build of this repository was seen writing files git tracks, all of it happens in the base checkout and
   the ticket's checkout is not touched.
 - With no arguments it lists them. A patch left applied (`RUN/scenario-applied.json`, a call that died midway)
-  makes `next`, `gate`, `delta`, `device build` (and the install or replay that needs it), `finish`, `deliver` and
-  `pr sync` refuse until `--revert`, for every ticket of that checkout. The checkout keeps its own marker even if
+  makes `next`, `triage next`, `gate`, `delta`, `device build` (and the install or replay that needs it), `finish`,
+  `deliver` and `pr sync` refuse until `--revert`, for every ticket of that checkout. The checkout keeps its own marker even if
   the ticket's marker is deleted or the patch's context changes.
 - `replay --scenario` installs that APK and runs only the named flows, into `RUN/replay-scenario-<name>.json`.
 

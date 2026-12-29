@@ -6,7 +6,7 @@ server decides, a rare data shape). The Device writes the smallest patch that fo
 checkout, builds the APK, copies it to `RUN/scenarios/<name>.apk` and reverts the patch in the same
 call, checking the checkout is byte for byte as before. `device replay --scenario N --flow F` then runs
 those flows on that APK. The patch never reaches a commit: while `RUN/scenario-applied.json` exists
-(a call that died between apply and revert), or the code still has the patch without it, `next`, `gate`,
+(a call that died between apply and revert), or the code still has the patch without it, `next`, `triage next`, `gate`,
 `delta`, `device build`, `finish`, `deliver` and `pr sync` refuse for every ticket of the checkout until
 `CLI device scenario --revert`. When the build writes files git tracks (`build_writes.py`), the
 patch goes to the base checkout instead, and the run's checkout is not touched.

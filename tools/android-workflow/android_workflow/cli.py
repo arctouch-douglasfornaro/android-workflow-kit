@@ -5558,7 +5558,8 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
         return run_codex_agent(target, args.role, args.prompt_file.read_text(encoding="utf-8"), args.resume)
     ensure_gitignore(target)
     guarded = args.command if args.command in {"next", "gate", "delta", "finish", "deliver"} else (
-        "sync" if args.command == "pr" and getattr(args, "action", None) == "sync" else None)
+        "sync" if args.command == "pr" and getattr(args, "action", None) == "sync" else
+        "triage next" if args.command == "triage" and args.triage_action == "next" else None)
     if guarded and not getattr(args, "dry_run", False):
         from android_workflow.scenario import require_clear
 
