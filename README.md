@@ -192,16 +192,17 @@ along, and look at what it did before you merge.
 - **Subagents in Android Studio:** the workflow needs them. In the settings of GitHub Copilot, under **Chat**, check
   that [**Enable Subagent**](https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/use-copilot-agents/use-subagents?tool=jetbrains)
   is on.
-- **Android Studio not recognized:** if the chat answers that a driver was started, the kit did not recognize Copilot there. Set
+- **Android Studio not recognized:** if the chat answers that a driver was started, the kit did not recognize
+  Copilot there. Set
   `"orchestrator": {"mode": "llm"}` in the project's `.ai/android-workflow.json` and
   `ANDROID_WORKFLOW_HOST=copilot` in the environment that opens Android Studio.
 - **Not adapted or not tested yet:**
-  - The device check never ran with Copilot, and its waits are not adapted: the before capture can be missing.
+  - The device check was not tested with Copilot, and its waits are not adapted: the before capture can be missing.
     `--no-device` skips it.
   - `/android-review` and `/android-bug-triage` are not adapted.
   - The listeners (`/android-workflow` or `/android-review` with nothing after it) open Claude Code tabs, or Codex
     ones if you set `review.inbox.agent`.
-  - The autopilot starts only with `--agent claude` or `--agent codex`, and its tabs run on that agent.
+  - The autopilot runs only on Claude Code or Codex: from Copilot, start it with `--agent claude` or `--agent codex`.
   - The cost of a run is not measured: tokens are read only from Claude Code and Codex.
 
 ## Use
