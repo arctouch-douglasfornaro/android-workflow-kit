@@ -1408,9 +1408,11 @@ OPEN_DECISION = re.compile(
     r"|\bpending (?:a |the )?[\w\s-]{0,30}(?:decision|answer|alignment|confirmation)", re.I)
 # What the host does after an `ok` triage: every change goes into the fix round at once, with no
 # confirmation, whatever the watcher's own return text says.
-AFTER_TRIAGE = ("start the fix round now with every `changes` entry (`CLI next`), then deliver and resume the "
-                "watcher in mode reply: no confirmation, and never relay a question from the watcher's return "
-                "text; only the `ask_user` entries go to the developer, one per prompt, while the round runs")
+AFTER_TRIAGE = ("log Implementer started and launch it in fix mode with every `changes` entry, "
+                "run `CLI next --returned Implementer` after it returns, "
+                "then deliver and resume the watcher in mode reply: no confirmation, and never relay a question "
+                "from the watcher's return text; only the `ask_user` entries go to the developer, one per prompt, "
+                "while the round runs")
 
 
 def check_feedback(target: Path) -> tuple[dict[str, Any], int]:
@@ -1571,6 +1573,10 @@ def dispatch(target: Path, args: Any) -> tuple[dict[str, Any], int]:
     if args.action in {"status", "wait"}:
         result = status(target, args.pr) if args.action == "status" else wait(
             target, args.pr, timeout=args.timeout, interval=args.interval, stay=bool(getattr(args, "stay", False)))
+        if args.action == "wait" and result.get("action") in {"respond", "sync"}:
+            from android_workflow.retro import checkpoint_cost
+
+            checkpoint_cost(target)
         spawn = {"spawn_with": AUTHOR_OK} if result.get("action") == "respond" else {}
         return {**result, **spawn, "then": next_step(result, target)}, 0
     if args.action == "reply":

@@ -22,7 +22,7 @@ from unittest import mock
 os.environ["ANDROID_WORKFLOW_NO_WATCH"] = "1"
 os.environ["ANDROID_WORKFLOW_NO_USAGE"] = "1"
 
-from android_workflow import driver, panel, render, watch  # noqa: E402
+from android_workflow import decide, driver, panel, render, watch  # noqa: E402
 from android_workflow.cli import STAGE_ROLES  # noqa: E402
 from android_workflow.paths import set_current, ticket_slug, workflow_root  # noqa: E402
 from test_driver import Agents, Cli  # noqa: E402
@@ -107,6 +107,46 @@ class ProducerContractTest(unittest.TestCase):
                   pr_waits=[watch._compact(decision), {"action": "merged"}],
                   others={"pr feedback": {"status": "ok", "changes": 0}})
         self.assertEqual(self.drive(cli, Agents())["status"], "merged")
+        self.assertDeterministic()
+
+    def test_validated_pr_feedback_starts_implementation_on_a_completed_run(self) -> None:
+        watch._write(self.run_dir / "run-state.json", {"status": "completed", "finished_fingerprint": "old"})
+        watch._write(self.run_dir / "delivery.json", {"pr": {"number": 7}})
+        inbox = {"items": [{"id": "c1", "kind": "thread"}], "ci": []}
+        watch._write(self.run_dir / "pr-inbox.json", inbox)
+        watch._write(self.run_dir / "pr-feedback.json", {"changes": [
+            {"id": "PR-1", "items": ["c1"], "what": "rename the flag"},
+        ]})
+        feedback, code = watch.check_feedback(self.target)
+        self.assertEqual(code, 0, feedback)
+        watching = decide.next_action(self.target, record=False)
+        self.assertEqual(watching["next"], "watch")
+
+        def finish_round() -> dict[str, str]:
+            watch._write(self.run_dir / "run-state.json", {"status": "completed", "finished_fingerprint": "new"})
+            return {"status": "completed"}
+
+        class CompletedRunCli(Cli):
+            def __call__(self, args: list[str], timeout: float | None) -> tuple[int, dict[str, Any]]:
+                if args[0] == "finish":
+                    self.calls.append(args)
+                    return 0, finish_round()
+                if args[0] == "next" and "--returned" not in args:
+                    self.calls.append(args)
+                    return 0, decide.next_action(self_target, record=False)
+                return super().__call__(args, timeout)
+
+        self_target = self.target
+        cli = CompletedRunCli([{"next": "finish", "command": "CLI finish --target TARGET"}],
+                              pr_waits=[watch._compact({"action": "respond", **inbox}), {"action": "closed"}],
+                              others={"pr feedback": feedback, "deliver": {"sha": "f00d", "status": "pushed"}})
+        agents = Agents()
+        self.assertEqual(self.drive(cli, agents)["status"], "closed")
+        self.assertEqual(agents.names(), ["aw-pr-watcher", "aw-implementer", "aw-pr-watcher"])
+        self.assertIn('ids: ["PR-1"]', agents.launched[1]["prompt"])
+        self.assertIn('read: ["pr-feedback.json"]', agents.launched[1]["prompt"])
+        self.assertIn("sha: f00d", agents.launched[2]["prompt"])
+        self.assertIn('ids: ["PR-1"]', agents.launched[2]["prompt"])
         self.assertDeterministic()
 
     def test_the_render_spawn_as_render_builds_it(self) -> None:

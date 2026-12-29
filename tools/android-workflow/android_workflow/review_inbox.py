@@ -730,6 +730,8 @@ def open_watch(target: Path, number: int, ticket: str, title: str | None = None,
                dry_run: bool = False, agent: str | None = None) -> dict[str, Any]:
     """A new terminal tab running the PR Watcher of PR `number` in checkout `target`. `title` (a PR with no
     run in that checkout yet) goes into the prompt, so the session can `CLI start` it."""
+    from android_workflow.paths import development_run_id, run_dir
+
     if session_alive(target, number, "WATCH"):
         return {"status": "running", "pr": number, "next": "nothing: a session already watches this PR"}
     config = inbox_config(target, agent)
@@ -738,6 +740,9 @@ def open_watch(target: Path, number: int, ticket: str, title: str | None = None,
         prompt = agent_prompt(config, "watch_new", ticket=ticket, pr=number, title=f'"{clean}"')
     else:
         prompt = agent_prompt(config, "watch", ticket=ticket, pr=number)
+    run = run_dir(target, ticket)
+    if config.get("agent") == "codex" and (ident := development_run_id(run)):
+        prompt += f"\nRUN={run}\nAW_RUN_ID={ident}\nAW_STAGE=PR Watcher"
     name = pr_session_name("watch", number, config)
     script = write_script(target, number, config, kind="WATCH", name=name, prompt=prompt)
     command = open_command(script, config)

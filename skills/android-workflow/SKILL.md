@@ -132,8 +132,9 @@ Pass the developer's flags as given (`--host codex` on Codex; on any other host,
 asked for it). When the developer gave the ticket's text, follow *A ticket given as text* above;
 otherwise the driver reads the tracker itself. Its answer:
 
-- `status: llm` (any chat but Claude Code and Codex, `orchestrator.mode: llm`, or the chat's own command is not
-  installed): skip this section and follow `execute.md`; when it has a `note`, do what it says first. On Copilot, "continue" in a new or reopened chat also starts there.
+- `status: llm` (default in any chat but Claude Code and Codex, configured `llm`, or an automatic driver's command
+  is missing): follow `execute.md` and do what the `note` says first if present. On Copilot, "continue" in a new or
+  reopened chat also starts there.
 - Otherwise the driver (a script, `driver.py`) runs everything in `execute.md` by itself, from the workspace
   to the merge: the agents run headless, the CLI decides every step, and no turn of yours is spent on the
   loop. Run the command in the background (Claude Code: `run_in_background`) and end your turn with one line.

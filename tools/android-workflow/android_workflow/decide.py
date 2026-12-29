@@ -568,6 +568,7 @@ def _decide(target: Path, agent_dir: Path, no_device: bool, no_watch: bool = Fal
         implementation_errors,
         leave_reproduction_gate,
         load_state,
+        read_json,
         recorded_verdict,
         run_lock,
         source_fingerprint,
@@ -575,8 +576,15 @@ def _decide(target: Path, agent_dir: Path, no_device: bool, no_watch: bool = Fal
 
     with run_lock(target):
         state = load_state(target)
-        spec = _read(agent_dir / "ticket-spec.json")
-        leave_reproduction_gate(target, state, spec, record)  # saved after the run stopped for it
+        spec_path = agent_dir / "ticket-spec.json"
+        if state.get("status") == "escalated" and state.get("current_stage") == "T3":
+            try:
+                spec = read_json(spec_path)
+            except (OSError, ValueError) as error:
+                raise ValueError(f"cannot read {spec_path}: {error}") from error
+            leave_reproduction_gate(target, state, spec, record)  # saved after the run stopped for it
+        else:
+            spec = _read(spec_path)
     stages = state.get("stages") or {}
     no_device = no_device or bool(state.get("no_device"))  # `start --no-device`: the developer's flag, recorded
     if state.get("status") == "paused" and state.get("pending_question"):
@@ -1550,11 +1558,11 @@ def device_wait_max_seconds(target: Path) -> float:
         return float(DEVICE_WAIT_MAX_SECONDS)
 
 
-def device_waiting_since(agent_dir: Path) -> float | None:
+def device_waiting_since(agent_dir: Path, log: str = DECISIONS_FILE) -> float | None:
     """When the current stretch of `wait_device` answers began: the trailing decisions that are only waits
     (`wait_device`, `wait`, `wait_prebuild`). Any other answer, an `ask_user` included, ends a stretch."""
     try:
-        lines = (agent_dir / DECISIONS_FILE).read_text(encoding="utf-8").splitlines()
+        lines = (agent_dir / log).read_text(encoding="utf-8").splitlines()
     except OSError:
         return None
     since = None
@@ -1570,9 +1578,14 @@ def device_waiting_since(agent_dir: Path) -> float | None:
     return since
 
 
+def _device_wait_remaining(target: Path, agent_dir: Path, log: str = DECISIONS_FILE) -> float:
+    since = device_waiting_since(agent_dir, log)
+    elapsed = max(0.0, time.time() - since) if since is not None else 0.0
+    return device_wait_max_seconds(target) - elapsed
+
+
 def _waited_too_long(target: Path, agent_dir: Path) -> bool:
-    since = device_waiting_since(agent_dir)
-    return since is not None and time.time() - since > device_wait_max_seconds(target)
+    return _device_wait_remaining(target, agent_dir) <= 0
 
 
 def _bounded_wait(target: Path, agent_dir: Path, waiting: dict[str, Any], renders: bool,
@@ -1610,10 +1623,10 @@ def _bounded_wait(target: Path, agent_dir: Path, waiting: dict[str, Any], render
 
 
 def _late_before(target: Path, agent_dir: Path, spec: dict[str, Any], state: dict[str, Any],
-                 record: bool) -> dict[str, Any] | None:
+                 record: bool, log: str = DECISIONS_FILE) -> dict[str, Any] | None:
     """The `before` the run could not take while the Implementer worked (no base APK yet, or the
     device was busy): the `after` round saved its flows, so the base APK replays them by code, with
-    no agent. Visual changes only, once per run."""
+    no agent. Visual changes only, once per run. `log`: where the caller records its decisions."""
     from android_workflow import copilot, device_jobs
 
     serial = device_jobs.replaying_before(agent_dir) if state.get("device_before") == "late: replaying" else None
@@ -1654,8 +1667,11 @@ def _late_before(target: Path, agent_dir: Path, spec: dict[str, Any], state: dic
     if waiting is not None:
         if waiting["why"].startswith(BOOTING) or waiting["next"] == "ask_user":
             return waiting
-        if waiting["next"] == "wait_device" and copilot.active() and not _waited_too_long(target, agent_dir):
-            return waiting
+        if waiting["next"] == "wait_device" and copilot.active():
+            remaining = _device_wait_remaining(target, agent_dir, log)
+            if remaining > 0:
+                waiting["command"] += f" --timeout {min(remaining, copilot.WAIT_BLOCK):g}"
+                return waiting
         reason = reason or waiting.get("reason") or waiting["why"]
     if not serial:
         if record:

@@ -1124,6 +1124,42 @@ class DeviceTests(unittest.TestCase):
         drafted = review.draft(worktree)
         return drafted, read_json(agent_dir / review.DRAFT_FILE)
 
+    def test_in_a_copilot_chat_a_late_before_that_waited_past_the_limit_is_skipped(self) -> None:
+        busy = {"status": "busy", "reason": "the emulator pool is full"}
+        with Project({SCREEN: "package com.example\n\n@Composable\nfun ProfileScreen() {}\n"}) as project, \
+                mock.patch("android_workflow.copilot.active", return_value=True), \
+                mock.patch("android_workflow.decide.device_wait_max_seconds", return_value=5), \
+                mock.patch("android_workflow.prebuild.current_status", return_value={"status": "passed"}), \
+                mock.patch("android_workflow.emulator.claim", return_value=busy):
+            result = project.start()
+            worktree, agent_dir = Path(result["worktree_path"]), Path(result["run"])
+            write_profile(worktree)
+            review.next_action(worktree)
+            (agent_dir / review.SPEC_FILE).write_text(json.dumps({"status": "ready", "acceptance": []}))
+            log_stage(worktree, "Planner", "completed", "0 AC", "host")
+            review.next_action(worktree)
+            (agent_dir / "review.json").write_text(json.dumps({"status": "approved", "blocking": []}))
+            log_stage(worktree, "Reviewer", "completed", "done", "host")
+            (agent_dir / review.CI_FILE).write_text(json.dumps({"status": "passed", "passed": 1}))
+            (agent_dir / "device-report.md").write_text("# Status\n\nPASS\n", encoding="utf-8")
+            (agent_dir / "media/flows").mkdir(parents=True)
+            (agent_dir / "media/flows/profile.yaml").write_text("appId: com.example\n---\n- launchApp\n", encoding="utf-8")
+            state = read_json(agent_dir / "run-state.json")
+            state["stages"]["T7"] = {"status": "completed"}
+            (agent_dir / "run-state.json").write_text(json.dumps(state), encoding="utf-8")
+            waiting = review.next_action(worktree)
+            self.assertEqual(waiting["next"], "wait_device")
+            self.assertTrue(waiting["command"].endswith("--wait-free --timeout 5"))
+            log = agent_dir / "review-decisions.jsonl"
+            started = json.loads(log.read_text(encoding="utf-8").splitlines()[-1])["at"]
+            with mock.patch("android_workflow.decide.time.time", return_value=started + 2):
+                waiting = review.next_action(worktree)
+            self.assertTrue(waiting["command"].endswith("--wait-free --timeout 3"))
+            self.assertEqual(waiting["then"], "CLI review next --target TARGET")
+            with mock.patch("android_workflow.decide.time.time", return_value=started + 5):
+                self.assertEqual(review.next_action(worktree)["next"], "draft")
+            self.assertIn("the emulator pool is full", read_json(agent_dir / "run-state.json")["device_before"])
+
     def test_our_device_gap_or_a_base_failure_does_not_hold_the_approval(self) -> None:
         ui = {SCREEN: "package com.example\n\n@Composable\nfun ProfileScreen() {}\n"}
         blocked = "# Status\n\nBLOCKED\n\n# Not verified\n\n- The login wall hides the profile.\n"
@@ -1164,6 +1200,19 @@ class DeviceTests(unittest.TestCase):
         with Project(ui) as project:
             _, value = self.drafted_with_device(project, "# Status\n\nPARTIAL\n", [{"id": "AC1"}], before=False, after=False)
         self.assertIn("**Device:** PARTIAL — no before or after capture was saved", value["body"])
+
+    def test_the_device_line_gives_the_reason_of_a_skipped_before_without_its_marker(self) -> None:
+        passed = "# Status\n\nPASS\n"
+        with Project({SCREEN: "package com.example\n\n@Composable\nfun ProfileScreen() {}\n"}) as project:
+            drafted, _ = self.drafted_with_device(project, passed, [{"id": "AC1"}], before=False)
+            agent_dir = Path(drafted["show"]).parent
+            path = agent_dir / "run-state.json"
+            for reason in ("no device (the emulator pool is full)", "no base APK after a rebuild (prebuild failed)",
+                           "express builds no base (no base APK in the cache)"):
+                with self.subTest(reason=reason):
+                    path.write_text(json.dumps({**read_json(path), "device_before": f"late: skipped, {reason}"}))
+                    self.assertEqual(review.device_line(agent_dir, "PASS", passed), "PASS — after (this PR) only, on a "
+                                     f"device; base replay missing ({reason}).")
 
     def test_the_reviewer_can_require_the_device_never_remove_it(self) -> None:
         with Project({REPO: "package com.example\n\nclass ProfileRepository\n"}) as project:

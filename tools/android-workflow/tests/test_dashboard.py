@@ -66,6 +66,33 @@ class DashboardTests(unittest.TestCase):
         for item in records:
             (self.store / "runs" / f"{item['key']}.json").write_text(json.dumps(item), encoding="utf-8")
 
+    def test_live_html_keeps_its_path_and_a_new_capture_updates_the_report_file(self) -> None:
+        now = int(self.now)
+        self.put(record("first", "development", "merged", now, 2))
+        stream = io.StringIO()
+        target = Path(self.temp.name) / "app"
+        run = target / ".ai" / "workflow" / "TASK-2"
+        run.mkdir(parents=True)
+        (run / "run-state.json").write_text(json.dumps({"created_at": now}), encoding="utf-8")
+        with mock.patch.object(dashboard, "out_dir", return_value=Path(self.temp.name) / "dashboard"):
+            with contextlib.redirect_stdout(stream):
+                self.assertEqual(0, main(["dashboard", "--live", "--no-open", "--store", str(self.store)]))
+            status = json.loads(stream.getvalue())
+            index = Path(status["dashboard"])
+            self.assertEqual(index.resolve().as_uri(), status["url"])
+            loader = index.read_text(encoding="utf-8")
+            self.assertIn('role="status"', loader)
+            self.assertIn("report.js?", loader)
+            report = index.with_name("report.js")
+            self.assertIn("1 runs in", report.read_text(encoding="utf-8"))
+            self.assertEqual("captured", retro.capture(target, run, store=self.store)["status"])
+            self.assertIn("2 runs in", report.read_text(encoding="utf-8"))
+            self.assertEqual(loader, index.read_text(encoding="utf-8"))
+
+            with mock.patch.object(dashboard, "build", side_effect=OSError("unavailable")):
+                self.assertEqual("captured", retro.capture(target, run, store=self.store)["status"])
+            self.assertIn("2 runs in", report.read_text(encoding="utf-8"))
+
     def test_aggregates_runs_cost_and_coverage(self) -> None:
         now = int(self.now)
         self.put(record("k1", "development", "merged", now - DAY, 10.0, started=now - DAY - 3600,
@@ -202,6 +229,28 @@ class DashboardTests(unittest.TestCase):
         data = dashboard.build(self.store, 30, now=self.now)
         self.assertEqual(1200, data["providers"]["runs"][0]["tokens"])
         self.assertIsNone(next(r for r in data["providers"]["stages"] if r["stage"] == "reviewer")["usd"])
+
+    def test_ticket_totals_keep_separate_runs_and_exclude_shared_coordination(self) -> None:
+        now = int(self.now)
+        ticket = "1" * 16
+        rows = [record("first", "development", "merged", now - 5),
+                record("second", "development", "pr_open", now - 4)]
+        measure = {"tokens": {"input": 1_000_000}, "models": {"gpt-6.2-sol": {"input": 1_000_000}},
+                   "requests": 2, "credits": 50}
+        for row in rows:
+            row["ticket_key"] = ticket
+            row["cost"] = {"codex": {**measure, "coordination": {"2" * 16: {**measure, "at": now - 100}}},
+                           "measured_at": now - 2}
+        self.put(*rows)
+        data = dashboard.build(self.store, 1, now=self.now)
+        usage = data["providers"]
+        [total] = usage["tickets"]
+        self.assertEqual((2, 1, 4.0), (total["runs"], total["partial"], total["usd"]))
+        [shared] = [row for row in usage["runs"] if row["scope"] == "coordination"]
+        self.assertEqual(2.0, shared["usd"])
+        self.assertEqual(6.0, usage["totals"][0]["usd"])
+        self.assertIn("Ticket usage by provider", dashboard.page(data))
+        self.assertIn("Measured at", dashboard.markdown(data))
 
     def test_history_adds_missing_runs_and_deduplicates_same_run_captures(self) -> None:
         now = int(self.now)
