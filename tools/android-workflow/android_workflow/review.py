@@ -1855,9 +1855,10 @@ def _device_step(target: Path, agent_dir: Path, record: bool,
         if record:
             decide.close_device(target, agent_dir, stop)
         return None
-    serial, waiting, reason = decide._device_for(target, agent_dir, record)
+    serial, waiting, reason = decide.device_to_read(
+        target, agent_dir, record, "CLI review next --target TARGET",
+        skip="CLI review next --target TARGET --no-device, and --no-device on every later one")
     if waiting is not None:
-        waiting["then"] = "CLI review next --target TARGET"
         return waiting
     from android_workflow import render
 

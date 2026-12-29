@@ -656,12 +656,9 @@ def _repro_step(target: Path, agent_dir: Path, state: dict[str, Any], record: bo
     if build.get("status") != "passed":
         skip(f"no base APK (prebuild {build.get('status')}: {build.get('reason') or 'see the prebuild log'})")
         return None
-    serial, waiting, reason = decide._device_for(target, agent_dir, record)
+    serial, waiting, reason = decide.device_to_read(
+        target, agent_dir, record, "CLI triage next --target TARGET", skip='CLI triage repro --target TARGET --skip "<why>"')
     if waiting is not None:
-        waiting["then"] = "CLI triage next --target TARGET"
-        for option, command in list((waiting.get("options") or {}).items()):
-            if "finish" in str(command):
-                waiting["options"][option] = 'CLI triage repro --target TARGET --skip "<why>"'
         return waiting
     if not serial:
         skip(f"no device ({reason})")

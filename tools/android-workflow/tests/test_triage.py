@@ -101,6 +101,19 @@ class SequenceTests(unittest.TestCase):
                 mock.patch("android_workflow.decide._device_for", return_value=(serial, None, "")):
             return triage.next_action(self.root)
 
+    def test_a_device_that_does_not_boot_names_the_commands_of_a_triage(self) -> None:
+        triage.start(self.root, "The save button does nothing on the editor")
+        build = mock.patch("android_workflow.prebuild.current_status", return_value={"status": "passed"})
+        with build, mock.patch("android_workflow.emulator.claim", return_value={"status": "failed", "reason": "no boot"}):
+            asked = triage.next_action(self.root)
+            self.assertEqual((asked["next"], asked["options"], asked["then"]), ("ask_user", {
+                "retry": "CLI triage next --target TARGET", "skip": 'CLI triage repro --target TARGET --skip "<why>"'},
+                "CLI triage next --target TARGET"))
+            # an autonomous run asks nothing, and a triage has no draft PR to end in: it goes on without the device
+            with mock.patch("android_workflow.autonomy.get", return_value="draft"):
+                self.assertEqual(triage.next_action(self.root)["agent"], "aw-planner")
+        self.assertIn("no device boots", read_json(run_dir(self.root) / triage.STATE_FILE)["repro_skipped"])
+
     def test_from_a_tracker_key_to_the_offer_to_fix(self) -> None:
         started = triage.start(self.root, "APP-77")
         self.assertEqual((started["id"], started["source"]), ("APP-77", "jira"))
