@@ -298,7 +298,10 @@ run --target APP [--id ID --title T [--description-file FILE] [--type bug --repr
   driver ends it `crashed` (the error and its line in `why`, the traceback in `driver.log`, its agents stopped
   and its claim released) so the session takes the run over with `next`; a zombie pid counts as no driver.
 - When `pr feedback` validates changes, the driver starts the Implementer with those change IDs. Once the
-  Implementer returns, `next` runs the checks for the changed source before delivery.
+  Implementer returns, `next` runs the checks for the changed source before delivery. When the same comments
+  or checks come back after `MAX_SAME_RESUME` rounds, it asks the developer how to go on.
+- A driver watching a PR reloads itself when the kit's code changes: same process id, session and claim, only
+  between rounds with no question open, and only onto code that starts.
 - Every step off the deterministic path (a refused `--returned`, a command that needed the model, a `next` with
   no handler, a stuck question, a crash) is appended to `RUN/driver/anomalies.jsonl` and counted in `--status`
   (`anomalies`); the e2e evals require none.
@@ -317,14 +320,16 @@ run --target APP [--id ID --title T [--description-file FILE] [--type bug --repr
   took, the PR, the merge) or `full` (every step of `driver.log`) answer `event: progress` with `lines`,
   `skipped` and the next `since`, from a cursor in `RUN/driver/await-cursor.json` so no line is relayed twice;
 - `--since N` starts after line N instead; `--await` alone does that wait (`--limit` answers `timeout`),
-  `--answer` answers and waits again, `--status` reads, `--stop` stops it and every agent it started.
+  `--answer` answers and waits again, `--status` reads (both waits and `--status` also report the end of a run
+  whose merged worktree is gone), `--stop` stops it and every agent it started.
 - The driver belongs to the interactive agent session that started it (Claude Code or Codex, found among the
   command's parents; a headless `claude -p`/`codex exec` and `--detach` tie it to none): when that session
   closes, the driver stops its agents, gives the device back and ends `cancelled`, resumable with `CLI run
   --target T`.
 - `--tell TEXT` is a note from the developer (`RUN/driver/notes.jsonl`): a Planner, Tech Lead or Implementer at
   work is stopped and resumed with it; once the code is written it becomes one more Implementer round (logged
-  as the Implementer's, then a new gate and review; after the PR, pushed with `deliver --keep-body`); every
+  as the Implementer's, then a new gate and review; after the PR, pushed with `deliver --keep-body`, together
+  with any PR feedback still open, whose reviewers then get their replies); every
   later agent's prompt lists all notes as requirements.
 - A restarted driver reads `RUN/driver/state.json`: an agent still alive is waited on, one that returned is
   logged, one that was cut off is resumed.
