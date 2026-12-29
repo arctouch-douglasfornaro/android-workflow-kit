@@ -150,9 +150,9 @@ Each agent has a tier. On Claude Code: strong is opus, standard is sonnet, fast 
 model and reasoning effort in `.codex/agents/aw-*.toml`. More in the CLI reference →
 [Hosts and models](tools/android-workflow/README.md#hosts-and-models).
 
-**Cursor and Gemini:** by default the ticket's agents run on Claude Code, so `claude` must be installed and logged
-in: `android-workflow run`, which `/android-workflow` calls, starts it. To keep the ticket in the session, on the
-session's model, set `"orchestrator": {"mode": "llm"}` in the project's `.ai/android-workflow.json`.
+**Cursor and Gemini:** where `claude` is installed, the ticket's agents run on Claude Code, so log in to it first.
+Where it is not, the ticket runs in the session, on the session's model. To always keep it in the session, set
+`"orchestrator": {"mode": "llm"}` in the project's `.ai/android-workflow.json`.
 
 #### GitHub Copilot
 

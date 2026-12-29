@@ -5988,7 +5988,7 @@ def run_command(args: Any) -> dict[str, Any]:
         if ask:
             return ask
         if driver.mode(target, args.host) == "llm":
-            answer = {"status": "llm", "why": "this session loops on `next` itself (orchestrator.mode, or a GitHub Copilot chat)"}
+            answer = {"status": "llm", **driver.session_loop(target)}
             if args.description_file:
                 answer.update({"id": args.id, "title": args.title, "description_file": str(args.description_file),
                                "then": "execute.md from step 1 with this id and title; `CLI start` also gets "
@@ -5999,6 +5999,7 @@ def run_command(args: Any) -> dict[str, Any]:
     else:
         has_run = True
     if args.serve:
+        driver.require_host(target, args.host)
         if agent_host() == "copilot":  # a driver asked for in a Copilot chat: its steps are its own host's, not the chat's
             os.environ[HOST_ENV] = driver.host_for(target, args.host).name
         if args.id and not (workflow_root(target) / ticket_slug(args.id) / "run-state.json").is_file():
@@ -6023,6 +6024,7 @@ def run_command(args: Any) -> dict[str, Any]:
                              no_pr=args.no_pr, owner=args.owner).drive()
     running = driver.alive(target) if has_run else None
     if not running:
+        driver.require_host(target, args.host)
         argv = ["run", "--target", str(target), "--serve"]
         for flag, value in (("--id", args.id), ("--title", args.title), ("--description-file", args.description_file),
                             ("--type", args.ticket_type), ("--reproduction", args.reproduction),
