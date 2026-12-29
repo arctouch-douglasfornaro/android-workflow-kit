@@ -1518,7 +1518,8 @@ after the gate and the review, so its write ended both, and each new build ended
 - **A review goes on after its own build wrote in its worktree.** That first build left a changed file there, and
   `review start` answered `dirty_worktree` for good: no new commits could be read, and a new chat could not go on.
   When every changed file is one the builds write, the review goes on. New commits put those files back first, with
-  what was in them kept in `RUN/build-writes.patch`. Any other changed file still stops it.
+  what was in them kept in `RUN/build-writes.patch`. Any other changed file still stops it. The Reviewer's verdict
+  is for the PR's head, so a build that ends while the Reviewer works no longer makes it stale.
 
 ## `device again` instead of a spawn in an option
 

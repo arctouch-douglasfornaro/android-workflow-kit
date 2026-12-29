@@ -3548,12 +3548,13 @@ def review_tree_error(target: Path, agent_dir: Path, opened: bool) -> str | None
     else the tree when this round's `started` was logged. Whitespace-only differences and files the
     gate's formatter rewrote do not count."""
     review = read_json(agent_dir / "review.json") if (agent_dir / "review.json").is_file() else {}
-    entry = (read_json(agent_dir / "run-state.json").get("stages") or {}).get("T6") or {}
+    state = read_json(agent_dir / "run-state.json")
+    entry = (state.get("stages") or {}).get("T6") or {}
     seen = str(review.get("reviewed_tree") or "") or (entry.get("started_tree") if opened else None)
     if not seen:
         return None
     try:
-        current = snapshot_tree(target)
+        current = tree_under_review(target, state)
     except (OSError, subprocess.SubprocessError):
         return None
     if not current or current == seen:
@@ -3693,7 +3694,7 @@ def _log_stage(
     if stage == "T6" and status == "started":
         try:
             # What the Reviewer is about to read: `completed` refuses a review.json of another tree.
-            state["stages"][stage]["started_tree"] = snapshot_tree(target)
+            state["stages"][stage]["started_tree"] = tree_under_review(target, state)
         except (OSError, subprocess.SubprocessError):
             state["stages"][stage].pop("started_tree", None)
     if note:
@@ -3801,7 +3802,7 @@ def _log_stage(
         state["stages"][stage]["history"] = history[-10:]
         if stage == "T6" and not duplicate:  # a repeated log must not move what the review saw
             try:
-                tree = snapshot_tree(target)
+                tree = tree_under_review(target, state)
             except (OSError, subprocess.SubprocessError):
                 tree = None  # a delta review then reads the whole diff, as before
             if tree:
@@ -3915,6 +3916,14 @@ def snapshot_tree(target: Path) -> str | None:
         tree = subprocess.run(["git", "-C", str(target), "write-tree"], env=env, text=True,
                               capture_output=True, check=False, timeout=60)
     return tree.stdout.strip() if tree.returncode == 0 and tree.stdout.strip() else None
+
+
+def tree_under_review(target: Path, state: dict[str, Any]) -> str | None:
+    """What a Reviewer reads: the ticket's files as they are now, or the head of the PR, whatever a build wrote
+    in its worktree meanwhile."""
+    if state.get("mode") == "review":
+        return next(iter(git_lines(target, "rev-parse", "HEAD^{tree}") or []), None)
+    return snapshot_tree(target)
 
 
 def review_delta(target: Path) -> dict[str, Any]:

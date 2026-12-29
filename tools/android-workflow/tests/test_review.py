@@ -20,7 +20,7 @@ from unittest import mock
 
 from android_workflow import review
 from android_workflow import watch as watch_module
-from android_workflow.cli import log_stage, read_json
+from android_workflow.cli import log_stage, read_json, write_json
 from android_workflow.paths import STATE_HOME_ENV, cache_dir
 from android_workflow.replay import build_current
 
@@ -369,6 +369,19 @@ class WorktreeTheKitChangedTests(unittest.TestCase):
         self.built()
         again = self.project.start()
         self.assertEqual((again["status"], again["round"]), ("ready", 1))
+
+    def test_a_build_that_ends_while_the_reviewer_works_leaves_the_review_valid(self) -> None:
+        for name in ("ticket-spec", "project-profile"):
+            (self.agent_dir / f"{name}.json").write_text("{}", encoding="utf-8")
+        write_json(self.agent_dir / "run-state.json", {"mode": "review", "stages": {}})
+        write_json(self.agent_dir / "stage-metrics.json", {"stages": {}})
+        log_stage(self.worktree, "Reviewer", "started", "PR review", actor="cli")
+        self.built()
+        write_json(self.agent_dir / "review.json", {"schema_version": 1, "status": "approved", "blocking": [], "concerns": [],
+                                                    "suggestions": [], "acceptance": [{"id": "AC1", "status": "met", "evidence": "read"}]})
+        log_stage(self.worktree, "Reviewer", "completed", "approved", actor="host")
+        entry = read_json(self.agent_dir / "run-state.json")["stages"]["T6"]
+        self.assertEqual((entry["verdict"], entry["reviewed_tree"]), ("approved", git(self.worktree, "rev-parse", "HEAD^{tree}")))
 
     def test_new_commits_are_read_after_a_build_rewrote_a_tracked_file(self) -> None:
         self.built()
