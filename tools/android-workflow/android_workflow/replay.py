@@ -452,16 +452,24 @@ def build_current(target: Path, config: dict[str, Any] | None = None) -> dict[st
         timeout = int((config.get("execution") or {}).get("command_timeout_seconds") or 900) * 2
         log = agent_dir / "device-build.log"
         asked = time.time()
+        from android_workflow import build_writes
         from android_workflow.cli import worktree_build_lock
 
-        # After the gate's build in this checkout, never at the same time (Gradle's lock timeouts).
-        with worktree_build_lock(target), build_slot(f"device build ({target.name})", config,
-                                                     on_wait=slot_waiter(target, "the device build"),
-                                                     priority=PRIORITY_DEVICE, owner=target) as slot:
-            started = time.time()  # the build itself: the wait for the checkout and the slot is apart
-            code = run_build(command, target, log, timeout)
-        # An up-to-date build does not write the APK again: then the newest one is this source's.
-        built = _pick_apk(find_apks(target, started), config) or (_pick_apk(find_apks(target, 0.0), config) if code == 0 else None)
+        on_wait = slot_waiter(target, "the device build")
+        apart = build_writes.build_apart(target, command, config, agent_dir / "device-build.apk", log, on_wait) \
+            if build_writes.known(target) else {}
+        files: dict[str, str | None] = {}
+        if apart.get("apk"):
+            code, built, started, slot = 0, apart["apk"], apart["started"], apart
+        else:
+            # After the gate's build in this checkout, never at the same time (Gradle's lock timeouts).
+            with worktree_build_lock(target), build_slot(f"device build ({target.name})", config, on_wait=on_wait,
+                                                         priority=PRIORITY_DEVICE, owner=target) as slot:
+                files = build_writes.dirty(target)
+                started = time.time()  # the build itself: the wait for the checkout and the slot is apart
+                code = run_build(command, target, log, timeout)
+            # An up-to-date build does not write the APK again: then the newest one is this source's.
+            built = _pick_apk(find_apks(target, started), config) or (_pick_apk(find_apks(target, 0.0), config) if code == 0 else None)
         result: dict[str, Any] = {
             "status": "passed" if code == 0 and built else "no_apk" if code == 0 else "failed",
             "fingerprint": fingerprint, "command": command,
@@ -477,13 +485,14 @@ def build_current(target: Path, config: dict[str, Any] | None = None) -> dict[st
             result["reason"] = f"the build failed (exit {code}): {_tail(log, 5)}"
         else:
             result["reason"] = "the build passed but wrote no APK under build/outputs/apk: the install task builds"
-        if source_fingerprint(target) != fingerprint:
-            result["note"] = "the source changed during the build: the next install builds again"
+        note, where = build_writes.told(target, apart, files, source_fingerprint(target) != fingerprint)
+        if note:
+            result["note"] = note
         record_path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     append_stage_log(agent_dir, "T7", {"passed": "built", "no_apk": "built"}.get(result["status"], "build_failed"), "cli",
                      (f"device APK in {result['build_seconds']}s"
                       + (f" after {int(result['waited_seconds'])}s waiting for a build slot"
-                         if (result.get("waited_seconds") or 0) >= 1 else ""))
+                         if (result.get("waited_seconds") or 0) >= 1 else "") + where)
                      if result["status"] == "passed" else str(result.get("reason")))
     return result
 

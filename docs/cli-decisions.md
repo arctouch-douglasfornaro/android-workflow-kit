@@ -31,6 +31,7 @@ tune the CLI. The code wins where the two differ.
 - [Setup keeps an accepted profile current by code](#setup-keeps-an-accepted-profile-current-by-code)
 - [Android skills](#android-workflow-android-skills)
 - [New untracked files under `src/` are the change](#new-untracked-files-under-src-are-the-change)
+- [A build that writes the change's files runs away from them](#a-build-that-writes-the-changes-files-runs-away-from-them)
 
 **Gate, builds and concurrency**
 
@@ -1428,6 +1429,27 @@ driver's assumptions, not with the CLI.
 A new untracked file under a `src/` folder (a journey, a resource in a new folder) now counts as the change
 in `fingerprint_paths`, as `deliver` already staged it: before, `next` saw "no diff" and sent the
 Implementer back for a round with nothing to do.
+
+## A build that writes the change's files runs away from them
+
+Some builds write a file git tracks: a version number, a build stamp, a generated source. The device build runs
+after the gate and the review, so its write ended both, and each new build ended them again.
+
+- **The kit does not guess who wrote a file.** The build and a person who edits the same file, even the same line,
+  meanwhile leave the same trace, and a stamp is different in every build, so building twice to compare proves
+  nothing. Taking known files or lines out of the fingerprint would let an edit there skip the gate and the review.
+- **So the build moves, not the rule.** Once a build of the repository was seen writing such files
+  (`build_writes.py`), `device build` runs in the base checkout, from a snapshot of the ticket's files (tracked and
+  new), with the ticket's own commit as HEAD. Whatever changes in the ticket's checkout is then an edit, and ends
+  the gate and the review as before.
+- **Nothing the device build writes reaches the commit or the PR**, and nothing is put back in the ticket: its files
+  keep what was reviewed. `device build` and the stage log name the files the build writes.
+- **Seen how.** A base build runs where nobody edits, so what it writes is its own. With no base build yet (an
+  express ticket), the first device build that finds a change asks for the gate and the review once, and the next
+  one runs in the base checkout. That first sight is a guess: a build there that writes nothing drops it.
+- **Only for those repositories.** The first build of the base checkout is cold, and it shares the base's lock. A
+  build that cannot run there (a file git ignores, edits inside a submodule) runs in the ticket's checkout, with the
+  reason. A repository not seen writing files for 30 days goes back to the ticket's checkout.
 
 ## `device again` instead of a spawn in an option
 

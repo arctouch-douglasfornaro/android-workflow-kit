@@ -445,6 +445,10 @@ device scaffold|build|install|release|again --target APP [--serial S] [--detach]
 - `build`: the current APK in a build slot with no device held, kept in `RUN/after-build.json` per source
   fingerprint (`next` starts it in the background with the gate). `--detach` runs it in a process of its own and
   answers at once.
+  When a build of this repository was seen writing files git tracks (a version number, a build stamp), it runs in the
+  repository's base checkout from a copy of the ticket's files, so it ends neither the gate nor the review and
+  leaves nothing to commit; its `note` names the files. The first time, with no base build to learn from, `next`
+  asks for the gate and the review once more.
 - In a GitHub Copilot chat a `build`, `install`, `replay`, `login` or `scenario` that takes more than about 90
   seconds answers `running` and goes on by itself; the same command again follows it and answers its result.
   If the source, a replay's flows or helpers, or a scenario's patch changed since the job started, the

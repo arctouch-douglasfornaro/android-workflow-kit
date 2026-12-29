@@ -1,0 +1,134 @@
+"""A device build that rewrites a file git tracks: the gate and the review end for edits, never for the build."""
+
+from __future__ import annotations
+
+import os
+
+os.environ["ANDROID_WORKFLOW_NO_WATCH"] = "1"
+os.environ.setdefault("ANDROID_WORKFLOW_OFFICE_HOME", __import__("tempfile").mkdtemp(prefix="aw-office-"))
+os.environ["ANDROID_WORKFLOW_NO_DEVICE_CHECK"] = "1"
+os.environ["ANDROID_WORKFLOW_CONFIG"] = "/nonexistent/android-workflow-config.json"
+
+import json
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from android_workflow import base, build_writes
+from android_workflow.delivery import stage_plan
+from android_workflow.paths import STATE_HOME_ENV, cache_dir, run_dir
+from android_workflow.replay import build_current
+from test_decide import cli
+from test_workflow import AndroidProject, approve_review, fake_gradle_project, implement, pass_gate
+
+STAMP = "app/src/main/java/com/example/BuildStamp.kt"
+SCREEN = "app/src/main/java/com/example/ProfileScreen.kt"
+APK = "app/build/outputs/apk/debug"
+
+
+class BuildWritesTests(unittest.TestCase):
+    def setUp(self) -> None:
+        state = tempfile.TemporaryDirectory()
+        self.addCleanup(state.cleanup)
+        for patch in (mock.patch.dict(os.environ, {STATE_HOME_ENV: state.name}),
+                      mock.patch("android_workflow.emulator.status", return_value={"status": "no_device", "reason": "none"})):
+            patch.start()
+            self.addCleanup(patch.stop)
+        project = AndroidProject()
+        self.root = project.__enter__()
+        self.addCleanup(project.__exit__, None, None, None)
+        (self.root / STAMP).write_text("const val BUILT_AT = 0\n", encoding="utf-8")
+        fake_gradle_project(self.root, {})
+        cli("start", "--target", str(self.root), "--id", "D-1", "--title", "Change ProfileScreen title", "--type", "chore",
+            "--level", "express", "--acceptance", "The title is bold", "--surfaces", "ui")
+        implement(self.root)
+        self.command(f"date +%s%N > {STAMP}")
+
+    def command(self, body: str) -> None:
+        """The app's build: `body`, then an APK that holds the screen's source."""
+        folder = cache_dir(self.root)
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "project-config.json").write_text(json.dumps({"commands": {
+            "build": f"sh -c '{body}; mkdir -p {APK}; cat {SCREEN} > {APK}/app-debug.apk'"}}), encoding="utf-8")
+
+    def seen(self) -> None:
+        """An earlier base build of this repository wrote the stamp in the base checkout."""
+        config = json.loads((cache_dir(self.root) / "project-config.json").read_text(encoding="utf-8"))
+        self.assertEqual(base.build(self.root, config["commands"]["build"], config)["status"], "passed")
+        self.assertEqual(build_writes.known(self.root), [STAMP])
+
+    def approve(self) -> None:
+        pass_gate(self.root)
+        self.assertEqual(approve_review(self.root), 0)
+        self.assertEqual(self.next(), "finish")
+
+    def next(self) -> str:
+        """`finish` while the gate and the review stand (this run has no device), `checks` when both are asked again."""
+        return cli("next", "--target", str(self.root), "--dry-run")["next"]
+
+    def stamp(self) -> str:
+        return (self.root / STAMP).read_text(encoding="utf-8")
+
+    def test_a_build_that_rewrites_a_tracked_file_keeps_the_gate_and_the_review(self) -> None:
+        self.seen()
+        self.approve()
+        built = build_current(self.root)
+        self.assertEqual(self.next(), "finish")
+        self.assertIn(STAMP, built["note"])
+        self.assertIn("fun empty()", Path(built["apk"]).read_text(encoding="utf-8"))  # the ticket's change, not the base
+        self.assertEqual(self.stamp(), "const val BUILT_AT = 0\n")
+        self.assertNotIn(STAMP, stage_plan(self.root)[0])
+        self.assertTrue(build_current(self.root)["cached"])
+
+    def test_an_edit_of_that_same_file_during_the_build_asks_for_both_again(self) -> None:
+        self.command(f"date +%s%N > {STAMP}; echo edited > {self.root / STAMP}")  # someone edits the ticket meanwhile
+        self.seen()
+        (self.root / STAMP).write_text("const val BUILT_AT = 0\n", encoding="utf-8")
+        self.approve()
+        self.assertIn("the ticket's files were edited during the build", build_current(self.root)["note"])
+        self.assertEqual(self.next(), "checks")
+        self.assertEqual(self.stamp(), "edited\n")
+        self.assertIn(STAMP, stage_plan(self.root)[0])
+        self.assertNotIn("cached", build_current(self.root))
+
+    def test_the_first_build_seen_writing_a_file_asks_once_and_the_next_does_not(self) -> None:
+        self.approve()
+        first = build_current(self.root)
+        self.assertEqual(self.next(), "checks")
+        self.approve()
+        reviewed = self.stamp()
+        build_current(self.root)
+        self.assertEqual(self.next(), "finish")
+        self.assertIn(f"{STAMP}: written by the build or edited meanwhile, the kit cannot tell", first["note"])
+        self.assertEqual(self.stamp(), reviewed)
+
+    def test_an_edit_taken_for_a_build_that_writes_nothing_costs_one_build_apart(self) -> None:
+        self.command("true")
+        build_writes.learn(base.repository(self.root)["id"], [SCREEN], alone=False)
+        self.assertNotIn("note", build_current(self.root))
+        self.assertEqual(build_writes.known(self.root), [])
+
+    def test_a_build_that_fails_in_the_base_checkout_runs_in_the_ticket(self) -> None:
+        self.seen()
+        self.command(f"test {self.root} = $(pwd) || exit 1")
+        built = build_current(self.root)
+        self.assertEqual(built["status"], "passed")
+        self.assertIn("the build in the base checkout failed (exit 1", built["note"])
+
+    def test_the_ticket_s_new_files_leave_the_base_checkout_with_the_next_base(self) -> None:
+        self.seen()
+        new = "app/src/main/java/com/example/New.kt"
+        (self.root / new).write_text("class New\n", encoding="utf-8")
+        build_current(self.root)
+        repo = base.repository(self.root)
+        self.assertTrue((base.checkout_path(repo["id"]) / new).is_file())
+        base.prepare_checkout(self.root, repo, base.base_commit(self.root))
+        self.assertFalse((base.checkout_path(repo["id"]) / new).exists())
+        self.assertEqual(subprocess.run(["git", "-C", str(self.root), "status", "--porcelain", new],
+                                        capture_output=True, text=True, check=True).stdout, f"?? {new}\n")
+
+
+if __name__ == "__main__":
+    unittest.main()
