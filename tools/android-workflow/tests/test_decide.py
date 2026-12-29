@@ -1443,6 +1443,29 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual((unknown["status"], code), ("failed", 1))
         self.assertIn("nope", unknown["reason"])
 
+    def test_a_first_selective_replay_skips_flows_without_a_previous_result(self) -> None:
+        (self.flows / "a.yaml").write_text("- takeScreenshot: a-shot\n", encoding="utf-8")
+        (self.flows / "b.yaml").write_text("- FAILME\n", encoding="utf-8")
+        result, code = self.replay("--flow", "a", "--fresh")
+        self.assertEqual((result["status"], code), ("replayed", 0))
+        self.assertEqual([item["flow"] for item in result["flows"]], ["a.yaml"])
+
+    def test_a_scenario_replay_excludes_an_unrequested_result_left_by_an_earlier_run(self) -> None:
+        from android_workflow.replay import flow_digest
+
+        (self.flows / "a.yaml").write_text("- takeScreenshot: a-shot\n", encoding="utf-8")
+        other = self.flows / "b.yaml"
+        other.write_text("- FAILME\n", encoding="utf-8")
+        existing = run_dir(self.root) / "replay-scenario-forced.json"
+        existing.write_text(json.dumps({"fingerprint": source_fingerprint(self.root), "sha256": "forced-apk",
+                                        "flows": [{"flow": "b.yaml", "status": "failed", "digest": flow_digest(other)}]}))
+        with mock.patch("android_workflow.scenario.apk_for",
+                        return_value={"status": "ok", "apk": "forced.apk", "sha256": "forced-apk"}), \
+                mock.patch("android_workflow.replay.install_apk", return_value=(True, "installed")):
+            result, code = self.replay("--scenario", "forced", "--flow", "a", "--fresh")
+        self.assertEqual((result["status"], code), ("replayed", 0))
+        self.assertEqual([item["flow"] for item in result["flows"]], ["a.yaml"])
+
     def test_a_flow_failing_on_the_base_build_is_not_retried(self) -> None:
         (self.flows / "a.yaml").write_text("- FLAKY\n- takeScreenshot: a-shot\n", encoding="utf-8")
         result, _ = self.replay("--phase", "before")

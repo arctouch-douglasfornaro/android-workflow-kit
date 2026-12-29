@@ -17,10 +17,11 @@ import json
 import subprocess
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from android_workflow import scenario
 from android_workflow.cli import main, run
-from android_workflow.paths import run_dir
+from android_workflow.paths import cache_dir, run_dir
 from tests.test_workflow import AndroidProject, fake_gradle_project
 
 SCREEN = "app/src/main/java/com/example/ProfileScreen.kt"
@@ -149,6 +150,22 @@ class ScenarioTests(unittest.TestCase):
             self.assertEqual(code, 0, out)
             self.assertEqual(scenario.tree_state(root), before)
             self.assertIsNone(scenario.refusal(root))
+
+    def test_the_checkout_marker_survives_a_deleted_ticket_marker_and_changed_context(self) -> None:
+        with AndroidProject() as root:
+            self.prepared(root)
+            with mock.patch.object(scenario, "revert", return_value={"status": "failed", "reason": "interrupted"}):
+                with self.assertRaisesRegex(ValueError, "interrupted"):
+                    scenario.build(root, "forced-state", self.patch(root))
+            (run_dir(root) / scenario.APPLIED_FILE).unlink()
+            screen = root / SCREEN
+            screen.write_text(screen.read_text(encoding="utf-8").replace("// the ticket's change", "// nearby edit"),
+                              encoding="utf-8")
+            self.assertTrue((cache_dir(root) / scenario.CHECKOUT_MARKER).is_file())
+            self.assertIn("`forced-state` of S-1", scenario.refusal(root))
+            self.assertNotEqual(cli("device", "build", "--target", str(root))[0], 0)
+            self.assertNotEqual(cli("device", "scenario", "--target", str(root), "--revert")[0], 0)
+            self.assertIn("val forcedState = true", screen.read_text(encoding="utf-8"))
 
     def test_a_failed_revert_asks_to_delete_the_marker_only_once_the_patch_is_out(self) -> None:
         with AndroidProject() as root:

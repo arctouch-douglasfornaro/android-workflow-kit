@@ -19,7 +19,7 @@ import test_decide  # first: it sets the throwaway folders every import reads
 
 from android_workflow import copilot, decide, device_jobs, driver, locks
 from android_workflow.cli import agent_host, load_state, main, read_json, run_lock, save_state, source_fingerprint
-from android_workflow.paths import STATE_HOME_ENV, cache_dir
+from android_workflow.paths import STATE_HOME_ENV, cache_dir, current_ticket_id
 
 cli = test_decide.cli
 
@@ -169,9 +169,29 @@ class SessionOrDriverTests(unittest.TestCase):
         self.assertEqual((answer["status"], answer["pid"], argv), ("running", os.getppid(), []))
         self.assertEqual(self.run_ticket("--id", "D-2", has=True, CURSOR_AGENT="1")[1]["status"], "llm")  # another ticket
 
+    def test_reopening_another_ticket_uses_its_driver(self) -> None:
+        self.driven(asked=True)
+        cli("start", "--target", self.target, "--id", "D-2", "--title", "Another change")
+        self.assertEqual(current_ticket_id(self.root), "D-2")
+        with mock.patch.object(driver, "detach", return_value=7) as detach:
+            code, answer, _ = self.run_ticket("--detach", has=True, CURSOR_AGENT="1")
+        self.assertEqual((code, answer["status"], current_ticket_id(self.root)), (0, "started", "D-1"))
+        argv = detach.call_args.args[1]
+        self.assertEqual(argv[argv.index("--host") + 1], "codex")
+
+    def test_reopening_uses_the_hosts_current_explicit_configuration(self) -> None:
+        self.driven(asked=True)
+        config = self.root / ".ai" / "android-workflow.json"
+        original = read_json(config) if config.is_file() else {}
+        config.write_text(json.dumps({**original, "orchestrator": {"host": "claude"}}), encoding="utf-8")
+        answer, argv = self.resumed(CURSOR_AGENT="1")
+        self.assertEqual(answer["status"], "started")
+        self.assertNotIn("--host", argv)  # the child reads the current project config
+
     def test_the_driver_records_whether_it_was_asked_for(self) -> None:
         self.driven()
-        for extra, values, asked in ((["--host", "claude"], {}, True), ([], {"CLAUDECODE": "1"}, False)):
+        for extra, values, asked in ((["--host", "claude"], {}, True), ([], {}, True),
+                                     (["--by-default"], {"CLAUDECODE": "1"}, False)):
             with mock.patch.object(driver.Driver, "drive", autospec=True, side_effect=lambda one: one.save() or {}):
                 self.command("--serve", *extra, has=True, **values)
             self.assertIs(driver.driver_state(self.root)["asked"], asked)
@@ -556,7 +576,9 @@ class DeviceJobTests(ChatCase):
             self.source.write_bytes(original + b"\n// edited during the retry\n")
             job = self.finish()
             worker_answer = device_jobs._read(Path(job["out"]))
-            self.assertEqual(Path(worker_answer["apk"]).read_bytes(), original)
+            self.assertEqual(worker_answer["status"], "stale_inputs")
+            self.assertNotIn("apk", worker_answer)
+            self.assertEqual((self.rundir / "device-build.apk").read_bytes(), original)
             with mock.patch("builtins.print") as output:
                 self.assertEqual(main(["device", "build", "--target", self.target]), 1)
             answer = json.loads(output.call_args.args[0])

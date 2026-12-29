@@ -934,20 +934,19 @@ Device writes the smallest patch at the seam that decides it, and `device scenar
 the APK and reverts it in one call that holds the checkout's build lock. A throwaway worktree would never
 dirty the run's checkout, but it would rebuild the app from cold every time. The in-place call costs one
 incremental build, and the tree check (tracked diff plus untracked bytes, before against after) proves
-the checkout came back. A call that dies midway leaves `scenario-applied.json`, and every command that
-builds, checks, reviews, decides or commits refuses until `--revert`, so the patch cannot reach a commit. The
-tickets of one checkout share its files, so any ticket's patch stops them all. The file alone is not trusted: a
-patch of a run that comes off the code and does not go on again is still applied, marker or not. That check
-misses a patch whose own or nearest lines were edited since, so the marker stays the first proof, and `--revert`
-says whether the patch is out before it names the marker as a file to delete. A change that is meant to have the
+the checkout came back. A call that dies midway leaves the ticket marker and the checkout's own marker.
+The checkout marker keeps blocking commands after the ticket marker is deleted, even when a nearby edit
+prevents the patch from reversing cleanly. Older runs without a checkout marker can still be recognized when
+their patch reverses cleanly. `--revert` names the markers to delete only after explaining how to verify that
+the patch is gone. A change that is meant to have the
 patch's very lines is stopped too: its way out is to delete that `.patch`. The APK is kept
 per source fingerprint: after a code change it has to be built again. Its replay writes its own
 `replay-scenario-<name>.json`, so the run's own `replay.json` (the plain build's evidence) stays as it was.
 
 The tree check fails when the build itself writes a file git tracks. In a repository whose build was seen doing
 that, the patch goes to the [base checkout](#a-build-that-writes-the-changes-files-runs-away-from-them), which
-the device build has already warmed, and the ticket never has it. When the run's device build passed there, a
-scenario that fails there is the patch's fault and is not tried again in the ticket's checkout.
+the device build can warm up. A scenario whose isolated compilation fails reports the error there. The same build
+does not run again in the ticket's checkout.
 
 An AC that no rung of the ladder reached (other data, new data, another account, a forced scenario, a
 render) but that unit tests of this change prove (`ACn: state unreachable: …; unit tests: …`, each named
@@ -1504,7 +1503,9 @@ after the gate and the review, so its write ended both, and each new build ended
   new), with the ticket's own commit as HEAD. Whatever changes in the ticket's checkout is then an edit, and ends
   the gate and the review as before.
 - **Nothing the device build writes reaches the commit or the PR**, and nothing is put back in the ticket: its files
-  keep what was reviewed. `device build` and the stage log name the files the build writes.
+  keep what was reviewed. `device build` and the stage log name the files the build writes. The isolated build clears
+  previous APK output before compiling, so a successful command that produces no APK cannot reuse another
+  snapshot's APK. The copy must match the ticket fingerprint before the build starts.
 - **Seen how.** A base build runs where nobody edits, so what it writes is its own. With no base build yet (an
   express ticket), the first device build that finds a change asks for the gate and the review once, and the next
   one runs in the base checkout. That first sight is a guess: a build there that writes nothing drops it.

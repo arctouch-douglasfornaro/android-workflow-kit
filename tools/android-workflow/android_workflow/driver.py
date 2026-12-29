@@ -177,14 +177,12 @@ def session_loop(target: Path) -> dict[str, str]:
 
 
 def resumed_host(target: Path) -> str | None:
-    """The host of the driver this run already has, when a session that starts none by itself runs `CLI run`
-    again: a driver still alive is followed, and one that was asked for and died is resumed."""
-    from android_workflow.cli import agent_host
-
-    state = driver_state(target)
-    if agent_host() in {*DRIVER_HOSTS, "copilot"} or not (state.get("asked") or alive(target)):
+    """Follow a live driver or resume one the developer requested, unless a host is configured now."""
+    if os.environ.get(DRIVER_HOST_ENV) or config(target).get("host"):
         return None
-    return state.get("host")
+    state = driver_state(target)
+    host = state.get("host")
+    return host if host in DRIVER_HOSTS and (state.get("asked") or alive(target)) else None
 
 
 def permission_mode(target: Path) -> str:

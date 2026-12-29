@@ -23,9 +23,10 @@ import time
 from pathlib import Path
 from typing import Any
 
-from android_workflow.paths import cache_dir, run_dir, workflow_root
+from android_workflow.paths import cache_dir, run_dir, ticket_slug, workflow_root
 
 APPLIED_FILE = "scenario-applied.json"
+CHECKOUT_MARKER = "scenario-in-checkout.json"
 RECORD_FILE = "scenarios.json"
 FOLDER = "scenarios"
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,40}$")
@@ -45,16 +46,30 @@ def tree_state(target: Path) -> str:
     return digest.hexdigest()[:20]
 
 
+def _marker(path: Path) -> dict[str, Any] | None:
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        value = None
+    return value if isinstance(value, dict) else {"name": "unknown"}
+
+
 def applied(target: Path) -> dict[str, Any] | None:
-    """The scenario patch still applied to the checkout (a call that died before reverting), or None. Any ticket's:
-    they share the files. A patch found in the code counts with no marker too (somebody deleted it)."""
+    """A patch left in this checkout, even if its ticket's marker was removed."""
     root = workflow_root(target)
+    checkout = cache_dir(target) / CHECKOUT_MARKER
+    left = _marker(checkout)
+    if left is not None:
+        ticket = left.get("ticket")
+        marker = root / ticket_slug(ticket) / APPLIED_FILE if isinstance(ticket, str) and ticket else None
+        return {**left, "ticket": ticket or "unknown", "marker": str(marker) if marker else None,
+                "checkout_marker": str(checkout)}
     for marker in sorted(root.glob(f"*/{APPLIED_FILE}")):
-        try:
-            left = json.loads(marker.read_text(encoding="utf-8"))
-        except ValueError:
-            left = {"name": "unknown"}
-        return {**left, "ticket": marker.parent.name, "marker": str(marker)}
+        left = _marker(marker)
+        if left is not None:
+            return {**left, "ticket": marker.parent.name, "marker": str(marker), "checkout_marker": None}
     for patch in sorted(root.glob(f"*/{FOLDER}/*.patch")):
         files = _in_code(target, patch)
         if files:
@@ -78,6 +93,11 @@ def refusal(target: Path) -> str | None:
     return (f"the forced scenario `{left.get('name')}` of {left['ticket']} is still applied to the checkout"
             + (f" (patch: {left['patch']})" if left.get("patch") else "")
             + ": run `CLI device scenario --target TARGET --revert` first (the patch never reaches a commit)")
+
+
+def require_clear(target: Path) -> None:
+    if reason := refusal(target):
+        raise ValueError(reason)
 
 
 def _patch_files(text: str) -> list[str]:
@@ -106,54 +126,63 @@ def _check_patch(target: Path, patch: Path) -> tuple[str, list[str]]:
 
 def build(target: Path, name: str, patch: Path, config: dict[str, Any] | None = None) -> dict[str, Any]:
     """Apply, build the APK, revert: one call, so the checkout is only patched while Gradle runs."""
+    from android_workflow.cli import worktree_build_lock
+
+    require_clear(target)
+    with worktree_build_lock(target):
+        require_clear(target)
+        return _build(target, name, patch, config)
+
+
+def _build(target: Path, name: str, patch: Path, config: dict[str, Any] | None) -> dict[str, Any]:
     from android_workflow import build_writes
     from android_workflow.base import _run as run_build, find_apks
-    from android_workflow.cli import read_json, worktree_build_lock
+    from android_workflow.cli import read_json, source_fingerprint, write_json
     from android_workflow.locks import PRIORITY_DEVICE, build_slot
     from android_workflow.replay import _digest, _pick_apk, slot_waiter
 
     if not NAME_RE.match(name):
         raise ValueError("--name: lowercase letters, digits and dashes, 2 to 41 characters")
-    left = refusal(target)
-    if left:
-        raise ValueError(left)
+    text, files = _check_patch(target, patch)
     agent_dir = run_dir(target)
     folder = agent_dir / FOLDER
     folder.mkdir(parents=True, exist_ok=True)
     kept = folder / f"{name}.patch"
     if patch.resolve() != kept.resolve():
         shutil.copyfile(patch, kept)
-    text, files = _check_patch(target, kept)
     if config is None:
         path = cache_dir(target) / "project-config.json"
         config = read_json(path) if path.is_file() else {}
     command = (config.get("commands") or {}).get("build")
     if not command:
         raise ValueError("Setup recorded no build command: a scenario APK cannot be built")
-    from android_workflow.cli import source_fingerprint
-
     fingerprint = source_fingerprint(target)
     before = tree_state(target)
     marker = agent_dir / APPLIED_FILE
+    checkout_marker = cache_dir(target) / CHECKOUT_MARKER
     log = folder / f"{name}-build.log"
     timeout = int((config.get("execution") or {}).get("command_timeout_seconds") or 900) * 2
     on_wait = slot_waiter(target, f"the {name} scenario build")
     kept_apk = folder / f"{name}.apk"
     # A build that writes the ticket's files would leave them changed after the revert: it gets the patch elsewhere.
-    apart = build_writes.build_apart(target, command, config, kept_apk, log, on_wait, kept) \
+    apart = build_writes.build_apart(target, command, config, kept_apk, log, on_wait, kept, fingerprint=fingerprint) \
         if build_writes.known(target) else {}
-    # The device APK of this run came from that checkout, so a build that fails there now fails for the patch.
-    if apart.get("apk") or "code" in apart and (agent_dir / "device-build.apk").is_file():
-        code, apk, started, checkout = apart.get("code", 0), apart.get("apk"), apart["started"], "untouched"
+    if apart.get("stale"):
+        raise ValueError(apart["reason"])
+    checkout = "untouched"
+    if "code" in apart or apart.get("apk"):
+        code, apk, started = apart.get("code", 0), apart.get("apk"), apart["started"]
     else:
         checkout = "restored"
-        with worktree_build_lock(target), build_slot(f"scenario build ({target.name})", config, on_wait=on_wait,
-                                                     priority=PRIORITY_DEVICE, owner=target):
-            marker.write_text(json.dumps({"name": name, "patch": str(kept), "before": before, "at": time.time()}) + "\n",
-                              encoding="utf-8")
+        with build_slot(f"scenario build ({target.name})", config, on_wait=on_wait,
+                        priority=PRIORITY_DEVICE, owner=target):
+            active = {"name": name, "patch": str(kept), "before": before, "at": time.time(), "ticket": agent_dir.name}
+            write_json(checkout_marker, active)
+            write_json(marker, active)
             applied_now = _git(target, "apply", str(kept))
             if applied_now.returncode:
                 marker.unlink(missing_ok=True)
+                checkout_marker.unlink(missing_ok=True)
                 raise ValueError("the patch did not apply: " + applied_now.stderr.decode()[-400:])
             started = time.time()
             try:
@@ -189,21 +218,28 @@ def revert(target: Path) -> dict[str, Any]:
     left = applied(target)
     if not left:
         return {"status": "clean"}
-    marker, patch, refused = left.get("marker"), Path(str(left.get("patch") or "")), ""
-    if patch.is_file() and tree_state(target) != left.get("before"):
-        only = [f"--include={name}" for name in left.get("files") or []]
-        back = _git(target, "apply", "-R", *only, str(patch))
-        refused = back.stderr.decode()[-300:].strip() if back.returncode else ""
-    if refused or left.get("before") and tree_state(target) != left.get("before"):
+    markers = [Path(left[key]) for key in ("marker", "checkout_marker") if left.get(key)]
+    marker_names = " and ".join(str(marker) for marker in markers if marker.exists())
+    patch, refused = Path(str(left.get("patch") or "")), ""
+    before = left.get("before")
+    already_restored = bool(before and tree_state(target) == before)
+    if not already_restored:
+        if patch.is_file():
+            only = [f"--include={name}" for name in left.get("files") or []]
+            back = _git(target, "apply", "-R", *only, str(patch))
+            refused = back.stderr.decode()[-300:].strip() if back.returncode else ""
+        else:
+            refused = "the patch file is missing"
+    if refused or before and tree_state(target) != before:
         if patch.is_file() and (not refused or _git(target, "apply", "--check", str(patch)).returncode == 0):
             return {"status": "failed", "reason": "the patch is out of the code, but the checkout differs from before it "
-                    f"(a build or an edit changed a file meanwhile): check `git diff`, then delete {marker}"}
+                    f"(a build or an edit changed a file meanwhile): check `git diff`, then delete {marker_names}"}
         return {"status": "failed", "reason": "the patch may still be in the code"
                 + (f" (`git apply -R` refused: {refused})" if refused else "")
                 + f": take out by hand every line {patch if patch.is_file() else 'it'} added and put back every line it "
-                "removed" + (f". Only when none is left, delete {marker}" if marker else "")}
-    if marker:
-        Path(marker).unlink(missing_ok=True)
+                "removed" + (f". Only when none is left, delete {marker_names}" if marker_names else "")}
+    for marker in markers:
+        marker.unlink(missing_ok=True)
     return {"status": "reverted", "name": left.get("name")}
 
 
@@ -212,6 +248,7 @@ def apk_for(target: Path, name: str) -> dict[str, Any]:
     from android_workflow.cli import read_json, source_fingerprint
     from android_workflow.replay import _digest
 
+    require_clear(target)
     path = run_dir(target) / RECORD_FILE
     record = (read_json(path) if path.is_file() else {}).get(name) or {}
     apk = Path(str(record.get("apk") or ""))

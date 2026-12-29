@@ -530,8 +530,8 @@ device replay … --scenario N --flow F
   the ticket's checkout is not touched.
 - With no arguments it lists them. A patch left applied (`RUN/scenario-applied.json`, a call that died midway)
   makes `next`, `gate`, `delta`, `device build` (and the install or replay that needs it), `finish`, `deliver` and
-  `pr sync` refuse until `--revert`, for every ticket of that checkout. Deleting the file does not lift that while
-  the code still has the patch of a `RUN/scenarios/*.patch`.
+  `pr sync` refuse until `--revert`, for every ticket of that checkout. The checkout keeps its own marker even if
+  the ticket's marker is deleted or the patch's context changes.
 - `replay --scenario` installs that APK and runs only the named flows, into `RUN/replay-scenario-<name>.json`.
 
 ### emulator --wait-free

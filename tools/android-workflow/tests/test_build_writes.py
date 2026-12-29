@@ -83,6 +83,15 @@ class BuildWritesTests(unittest.TestCase):
         self.assertNotIn(STAMP, stage_plan(self.root)[0])
         self.assertTrue(build_current(self.root)["cached"])
 
+    def test_the_previous_base_apk_is_not_reused_for_a_build_that_writes_none(self) -> None:
+        self.seen()
+        config = {"commands": {"build": "true"}}
+        (cache_dir(self.root) / "project-config.json").write_text(json.dumps(config), encoding="utf-8")
+        built = build_current(self.root)
+        self.assertEqual(built["status"], "failed")
+        self.assertIn("wrote no APK", built["reason"])
+        self.assertNotIn("apk", built)
+
     def test_an_edit_of_that_same_file_during_the_build_asks_for_both_again(self) -> None:
         self.command(f"date +%s%N > {STAMP}; echo edited > {self.root / STAMP}")  # someone edits the ticket meanwhile
         self.seen()
@@ -185,7 +194,7 @@ class BuildWritesTests(unittest.TestCase):
         self.command(f"date +%s%N > {STAMP}; if grep -q forced {SCREEN}; then exit 3; fi")
         self.seen()
         self.approve()
-        build_current(self.root)
+        self.assertFalse((run_dir(self.root) / "device-build.apk").exists())
         before = scenario.tree_state(self.root)
         failed = self.forced(SCREEN, "fun empty()", "fun forced()")
         self.assertEqual(failed["status"], "failed")

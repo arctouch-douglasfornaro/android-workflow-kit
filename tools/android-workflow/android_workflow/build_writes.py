@@ -66,21 +66,24 @@ def learn(repo_id: str, files: list[str], alone: bool) -> None:
 
 def build_apart(target: Path, command: str, config: dict[str, Any], keep: Path, log: Path,
                 on_wait: Callable[[list[dict[str, Any]]], None] | None = None,
-                patch: Path | None = None) -> dict[str, Any]:
+                patch: Path | None = None, *, fingerprint: str | None = None) -> dict[str, Any]:
     """The APK of the ticket's files as they are now, built in the base checkout and copied to `keep`.
     `patch`: a forced scenario's, applied there only.
     `{apk, writes, started, waited_seconds}`, or `{reason, code}` when it could not be built there."""
-    from android_workflow.cli import snapshot_tree
+    from android_workflow.cli import fingerprint_paths, snapshot_tree, source_fingerprint
     from android_workflow.locks import PRIORITY_DEVICE, build_slot, exclusive
     from android_workflow.replay import _pick_apk
 
+    files = fingerprint_paths(target)
+    fingerprint = fingerprint if fingerprint is not None else source_fingerprint(target, files)
     repo, tree = base.repository(target), snapshot_tree(target)
     head = base._git(target, "rev-parse", "HEAD").stdout.strip()
     if not repo or not tree or not head:
         return {"reason": "the ticket's files could not be copied"}
-    if base._git(target, "diff", "--name-only", "--ignore-submodules=none").stdout \
-            != base._git(target, "diff", "--name-only", "--ignore-submodules=dirty").stdout:
-        return {"reason": "a submodule has edits that no commit holds"}
+    actual = base._git(target, "diff", "--submodule=short", "--ignore-submodules=none")
+    committed = base._git(target, "diff", "--submodule=short", "--ignore-submodules=dirty")
+    if actual.returncode or committed.returncode or actual.stdout != committed.stdout:
+        return {"reason": "a submodule has edits that no commit holds, or its state could not be checked"}
     limit = float((config.get("execution") or {}).get("base_build_timeout_seconds") or base.DEFAULT_BASE_TIMEOUT)
     with exclusive(base.home(repo["id"]) / "build.lock"):
         try:
@@ -92,8 +95,21 @@ def build_apart(target: Path, command: str, config: dict[str, Any], keep: Path, 
         if moved.returncode:
             return {"reason": moved.stderr.strip() or "git read-tree failed"}
         if (path / ".gitmodules").is_file():
-            base._git(path, "submodule", "update", "--init", "--recursive", timeout=600)
+            modules = base._git(path, "submodule", "update", "--init", "--recursive", timeout=600)
+            if modules.returncode:
+                return {"reason": modules.stderr.strip() or "could not check out the ticket's submodules"}
         app = path / base._git(target, "rev-parse", "--show-prefix").stdout.strip()
+        if source_fingerprint(app, files) != fingerprint:
+            return {"stale": True, "reason": "the source changed before the isolated build could copy it"}
+        # The base checkout also builds other commits and scenarios. Gradle can reuse its intermediates,
+        # but an APK left there cannot prove this snapshot built successfully.
+        old_apks = base.find_apks(app, 0.0)
+        for old in old_apks:
+            tracked = base._git(path, "ls-files", "--", str(old.relative_to(path)))
+            if not old.resolve().is_relative_to(path.resolve()) or tracked.returncode or tracked.stdout:
+                return {"reason": "an existing APK in the base checkout cannot be safely replaced"}
+        for old in old_apks:
+            old.unlink()
         if patch:
             # `--index`: the next checkout then takes away a file the patch creates, as it does the ticket's new ones.
             forced = base._git(app, "apply", "--index", str(patch))
@@ -105,7 +121,7 @@ def build_apart(target: Path, command: str, config: dict[str, Any], keep: Path, 
             started = time.time()
             code = base._run(command, app, log, limit)
         writes = written(before, dirty(app))
-        apk = _pick_apk(base.find_apks(app, started), config) or _pick_apk(base.find_apks(app, 0.0), config)
+        apk = _pick_apk(base.find_apks(app, 0.0), config)
         if code or not apk:
             return {"reason": f"exit {code}, see {log}" if code else f"the build wrote no APK, see {log}", "code": code,
                     "started": started}
@@ -123,7 +139,7 @@ def told(target: Path, apart: dict[str, Any], before: dict[str, str | None], cha
         names = ", ".join(apart["writes"])
         short = f", in the base checkout: this build writes {names}"
         said.append(f"this build writes {names}: it ran in the base checkout, away from the ticket's files")
-    elif apart.get("reason"):
+    elif apart.get("reason") and not ("code" in apart and apart["code"] == 0):
         said.append(f"the build in the base checkout failed ({apart['reason']}), so it ran in the ticket's checkout")
     if changed and apart.get("apk"):
         short += "; the ticket was edited meanwhile: the gate and the review run again"
