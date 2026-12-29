@@ -1591,7 +1591,10 @@ a permission rule; files generated at install time are copies, so an edit to the
   runs in a process of its own; the call answers the result, or `running` after 90 seconds, and the same command
   again follows it. The command handles that polling because every host shares the agents' instructions.
   A result is handed over once and only while the job's starting inputs still match. For a replay that
-  includes Maestro helpers. A run that a driver conducts has no jobs: the
+  includes Maestro helpers. The exception is a build that writes a tracked file itself, such as a version number:
+  its inputs never match, so a change made while the job ran gives one more run, and then the result with a
+  warning that names the files. An edit in that second run looks the same, and the warning says so. A change
+  after the job ended is always an edit. A run that a driver conducts has no jobs: the
   driver waits by itself. `emulator --wait` and `--wait-free` keep no state, so they are only cut short (`waiting`).
 - **A device goes back with its Copilot process.** The lease keeps the process that the stages keep, so a closed
   editor frees the device at once instead of after three hours. That process is one per editor: closing one chat

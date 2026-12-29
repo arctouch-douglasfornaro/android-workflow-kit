@@ -342,6 +342,35 @@ class DeviceJobTests(ChatCase):
         self.assertEqual(Path(answer["apk"]).read_bytes(), self.source.read_bytes())
         self.assertEqual(self.builds.read_text(encoding="utf-8").count("x"), 2)
 
+    STAMP = "app/src/main/java/com/example/Stamp.kt"
+
+    def stamping_build(self) -> None:
+        """The build also writes a source file, another content each time."""
+        path = cache_dir(self.root) / "project-config.json"
+        command = read_json(path)["commands"]["build"].replace("echo x", f"date +%s%N > {self.STAMP}; echo x", 1)
+        path.write_text(json.dumps({"commands": {"build": command}}), encoding="utf-8")
+
+    def test_a_build_that_rewrites_a_source_answers_after_one_more_with_the_file_named(self) -> None:
+        self.stamping_build()
+        self.go.touch()
+        with self.chat():
+            answer = self.completed_build()
+        self.assertEqual(answer["status"], "passed")
+        self.assertEqual(self.builds.read_text(encoding="utf-8").count("x"), 2)
+        self.assertIn(self.STAMP, answer["warning"])
+        self.assertNotIn(self.source.name, answer["warning"])
+
+    def test_an_edit_after_a_build_that_rewrites_a_source_is_built(self) -> None:
+        self.stamping_build()
+        with self.chat():
+            for _ in range(2):  # the first build and its repeat, whose result nobody reads
+                self.build("--detach")
+                self.finish()
+            self.assertTrue(self.record()["again"])
+            self.source.write_text("package com.example\nclass D\n", encoding="utf-8")
+            answer = self.completed_build()
+        self.assertEqual(Path(answer["apk"]).read_bytes(), self.source.read_bytes())
+
     def test_the_job_knows_the_chats_process_it_no_longer_runs_under(self) -> None:
         with self.chat():
             self.build("--detach")
