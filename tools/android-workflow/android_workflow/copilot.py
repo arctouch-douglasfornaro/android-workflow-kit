@@ -89,7 +89,7 @@ def _over(mark: Any) -> bool:
 def _handed_out(state: dict[str, Any], agent_dir: Path) -> Iterator[tuple[str, dict[str, Any], str]]:
     """(name, entry, its status key) of everything an agent is logged as working on."""
     from android_workflow.cli import STAGE_ROLES
-    from android_workflow.panel import SECOND_FILE
+    from android_workflow.panel import SECOND_FILE, detached
 
     for stage, entry in (state.get("stages") or {}).items():
         entry = entry if isinstance(entry, dict) else {}
@@ -99,7 +99,8 @@ def _handed_out(state: dict[str, Any], agent_dir: Path) -> Iterator[tuple[str, d
                 yield name, item, "status"
     if (state.get("render") or {}).get("agent") == "started":
         yield "Render analyst", state["render"], "agent"
-    if (state.get("panel") or {}).get("second") == "started" and not (agent_dir / SECOND_FILE).is_file():
+    if (state.get("panel") or {}).get("second") == "started" and not (agent_dir / SECOND_FILE).is_file() \
+            and not detached(agent_dir):  # a run in a process of its own outlives the chat
         yield "second Reviewer", state["panel"], "second"
 
 
@@ -138,8 +139,11 @@ def foreground(target: Path, answer: dict[str, Any]) -> dict[str, Any]:
     step = answer.get("next")
     if answer.get("command") == "CLI gate --target TARGET":
         answer["command"] += " --detach"
-        answer["then"] = (f"spawn {answer['agent']}, wait for it, then CLI next --target TARGET --returned Reviewer"
-                          if answer.get("agent") else wait)
+        second = answer.get("second") or {}
+        answer["then"] = (("run `second.command`, then " if second.get("command") else "")
+                          + f"spawn {answer['agent']}, wait for it, "
+                          + ("spawn the `second` one, wait for it, " if second.get("agent") else "")
+                          + "then CLI next --target TARGET --returned Reviewer" if answer.get("agent") else wait)
     elif str(answer.get("why") or "").startswith(GATE_RUNNING) or step in {"wait_prebuild", "wait_device"} and watchable(answer):
         answer["command"] = wait
     elif step in {"wait_prebuild", "wait_device"} and "--wait" in str(answer.get("command")):
@@ -164,7 +168,7 @@ def foreground(target: Path, answer: dict[str, Any]) -> dict[str, Any]:
                           "/android-workflow <ID> --watch to read the PR again")
     if answer.pop("resume", None):
         answer["new_agent"] = "spawn a new agent with these fields: it reads the run's files"
-    if answer.get("second") or answer.get("with_agent") or answer.get("slices") or answer.get("routes"):
+    if (answer.get("second") or {}).get("agent") or answer.get("with_agent") or answer.get("slices") or answer.get("routes"):
         answer["one_at_a_time"] = "spawn these agents one after the other, each only when the one before it returned"
     if answer.get("also"):
         answer["also"] = [f"{BUILD} --detach" if entry.startswith(BUILD) else entry for entry in answer["also"]]

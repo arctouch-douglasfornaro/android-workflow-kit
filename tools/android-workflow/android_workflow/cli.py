@@ -5312,6 +5312,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     review_parser.add_argument("--dry-run", action="store_true", dest="dry_run")
     review_parser.add_argument("--agent", choices=("claude", "codex"),
                                help="run: agent provider; launch: the agent the tab runs (default: review.inbox.agent)")
+    review_parser.add_argument("--detach", action="store_true",
+                               help="second: run it in a process of its own and answer at once (GitHub Copilot)")
+    review_parser.add_argument("--refused", metavar="TEXT",
+                               help="second: Copilot's subagent tool did not take review.second_model, and what it answered")
     review_parser.add_argument("--wait", action="store_true",
                                help="ci: poll until the checks finish; inbox: poll until a PR asks for our review")
     review_parser.add_argument("--once", action="store_true",
@@ -5823,15 +5827,16 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
         from android_workflow.decide import next_action
 
         from android_workflow.decide import answer_after
+        from android_workflow.panel import tell
 
         if args.dry_run and (args.returned or args.wait):
             raise ValueError("--returned and --wait record; leave out --dry-run")
         if args.dry_run:
-            return copilot.foreground(target, next_action(target, no_device=args.no_device, record=False,
-                                                          no_watch=args.no_watch, level=args.level)), 0
-        return copilot.foreground(target, answer_after(target, lambda record: next_action(
+            return tell(run_dir(target), copilot.foreground(target, next_action(
+                target, no_device=args.no_device, record=False, no_watch=args.no_watch, level=args.level)), record=False), 0
+        return tell(run_dir(target), copilot.foreground(target, answer_after(target, lambda record: next_action(
             target, no_device=args.no_device, record=record, no_watch=args.no_watch, level=args.level,
-        ), returned=returned_of(args), wait=args.timeout if args.wait else None, conductor=args.conductor)), 0
+        ), returned=returned_of(args), wait=args.timeout if args.wait else None, conductor=args.conductor))), 0
     if args.command == "delta":
         return review_delta(target), 0
     if args.command == "skills":
@@ -5902,10 +5907,13 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
         if args.review_action == "answer" and not args.question:
             raise ValueError("review answer needs --question")
         if args.review_action == "second":
-            from android_workflow.panel import run_second
+            from android_workflow.panel import detach_second, refuse_model, run_second
 
-            result = run_second(target, run_dir(target))
-            return result, 0 if result.get("status") == "done" else 1
+            if args.refused is not None:
+                result = refuse_model(run_dir(target), args.refused)
+            else:
+                result = (detach_second if args.detach else run_second)(target, run_dir(target))
+            return result, 0 if result.get("status") in {"done", "started", "running", "recorded"} else 1
         return dispatch_review(target, args)
     if args.command == "triage":
         from android_workflow.triage import dispatch as dispatch_triage
