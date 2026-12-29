@@ -5423,7 +5423,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                                                 "Slack thread, any other link, a stack trace, a description, or a mix")
     triage_parser.add_argument("--id", help="start with no --input: the triage to go on with (default: this checkout's)")
     triage_parser.add_argument("--take-over", action="store_true", dest="take_over",
-                               help="start: hand out again what another chat was working on; only once it is stopped")
+                               help="start: hand out the current triage's stage again once its chat is stopped")
     triage_parser.add_argument("--source", help="ticket: the source id (from fetch_sources) to go on without")
     triage_parser.add_argument("--accept-thin", action="store_true", dest="accept_thin",
                                help="add: reproduce from the thin report as it is")

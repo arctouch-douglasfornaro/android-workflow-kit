@@ -1527,7 +1527,7 @@ def _done(state: dict[str, Any], context: dict[str, Any], why: str) -> dict[str,
                        also=["CLI emulator --target TARGET --stop"],
                        then=f"approved: no watch. CLI review finish --target {main} --pr {number} --approved (it removes "
                             "the review worktree), then end the turn" if approved else
-                            f"unless --no-watch, CLI review wait --target TARGET --timeout {copilot.WAIT_BLOCK} and do what it "
+                            "unless --no-watch, CLI review wait --target TARGET --timeout 0 and do what it "
                             "returns; with nothing to do, end the turn",
                        tell=f"PR #{number} approved: stopping here, and its review worktree is removed." if approved else
                             f"Send /android-review {number} to read PR #{number} again: new commits get a new round, and "
@@ -3041,6 +3041,7 @@ def shown(target: Path, draft_id: str) -> dict[str, Any]:
 
 def post(target: Path, draft_id: str) -> dict[str, Any]:
     """One review, pinned to the reviewed commit, only with the draft the developer approved."""
+    from android_workflow import copilot
     from android_workflow.watch import _gh, _remote, github_env
 
     agent_dir = agent_dir_for(target)
@@ -3121,6 +3122,10 @@ def post(target: Path, draft_id: str) -> dict[str, Any]:
              **({"evidence": len(urls)} if urls else {}),
              **({"evidence_failed": evidence["failed"]} if evidence.get("failed") else {})}
     state.setdefault("posted", []).append(entry)
+    if copilot.active():
+        state["manual_follow"] = True
+    else:
+        state.pop("manual_follow", None)
     _write(agent_dir / STATE_FILE, state)
     resolved, failed = _resolve_threads(env, state, [t["thread"] for t in value.get("resolve") or []])
     _write(agent_dir / STATE_FILE, state)
@@ -3898,9 +3903,10 @@ def dispatch(target: Path, args: Any) -> tuple[dict[str, Any], int]:
     if action == "wait":
         from android_workflow import copilot
 
-        limit = min(args.timeout, copilot.WAIT_BLOCK) if copilot.active() else args.timeout
-        result = wait(target, timeout=limit, stay=bool(getattr(args, "stay", False)))
-        if copilot.active() and result.get("status") == "timed_out":
+        single_read = copilot.active()
+        result = wait(target, timeout=0 if single_read else args.timeout,
+                      stay=single_read or bool(getattr(args, "stay", False)))
+        if single_read and result.get("status") == "timed_out":
             result["next"] = "nothing to do now: end the turn with the `tell` of `done`"
         return result, 0
     if action == "follow":

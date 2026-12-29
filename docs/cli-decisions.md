@@ -1723,10 +1723,11 @@ a permission rule; files generated at install time are copies, so an edit to the
   out one and marks only that one. A Reviewer who was only reading new comments is asked that again, not a whole
   review.
 - **Nothing follows a PR after its review.** The follower opens each new round in a Claude Code or Codex tab, which
-  the developer did not choose, so a Copilot chat starts none. It reads the PR once, ends the turn, and
-  `/android-review N` reads it again.
+  the developer did not choose, so a review posted from Copilot is excluded from automatic follow-up.
+  `review wait` reads the PR once in Copilot and leaves follow-up in the chat. `/android-review N` reads it again.
 - **`triage start` with no report goes on.** The chat that comes back does not have the report's words, and asking
-  for them again could start another triage. The checkout's triage answers for them on every host.
+  for them again could start another triage. The checkout's triage answers for them on every host. `--take-over`
+  only applies to the current triage. A reproduction retry belongs to the chat that starts it.
 - **An interrupted fix round is not a fix round.** Without a mark (`round_restarted_at`), the round of the dead
   session would count as one that ended with no change, and the run would end in a draft.
 - **The watch ends the turn.** An endless loop of 90-second waits would spend the developer's credits.

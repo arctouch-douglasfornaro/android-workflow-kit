@@ -4,15 +4,16 @@ chat that died was working on is handed out again. Every other host keeps its an
 from __future__ import annotations
 
 import json
+import subprocess
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from test_copilot import OTHER_EDITOR, ChatCase, shell  # first: it sets the throwaway folders every import reads
 
-from android_workflow import copilot, decide, panel, review, review_follow, triage
+from android_workflow import decide, follow, panel, review, review_follow, triage
 from android_workflow.cli import load_state, log_stage, read_json, run_lock, save_state, write_json
-from android_workflow.paths import run_dir
+from android_workflow.paths import current_ticket_id, run_dir
 from test_copilot_reviewers import APPROVED
 from test_decide import cli
 from test_review import REPO, Project, fake_pr, write_profile
@@ -126,16 +127,33 @@ class ReviewStepTests(ReviewCase):
             self.write(review.STATE_FILE, {**self.state(), "posted": [
                 {"head": self.repo.head, "event": "COMMENT", "draft_id": "d1", "at": 1}]})
             done = self.ask()
-            self.assertIn("CLI review wait --target TARGET --timeout 90", done["then"])
+            self.assertIn("CLI review wait --target TARGET --timeout 0", done["then"])
             self.assertIn("end the turn", done["then"])
             self.assertIn("/android-review 7", done["tell"])
-            with mock.patch.object(review, "wait", return_value={"status": "timed_out", "next": "again"}) as waited:
-                answer = cli("review", "wait", "--target", str(self.worktree))
-            self.assertEqual(waited.call_args.kwargs["timeout"], copilot.WAIT_BLOCK)
+            before = review.fetch_pr.call_count
+            with mock.patch.object(follow, "active", return_value=True):
+                answer = cli("review", "wait", "--target", str(self.worktree), "--timeout", "90")
+            self.assertEqual(review.fetch_pr.call_count - before, 1)
+            self.assertEqual(answer["status"], "timed_out")
             self.assertIn("end the turn", answer["next"])
             self.write(review.STATE_FILE, {**self.state(), "posted": [
                 {"head": self.repo.head, "event": "APPROVE", "draft_id": "d1", "at": 1}]})
             self.assertIn(f"CLI review finish --target {self.repo.main} --pr 7 --approved", self.ask()["then"])
+
+    def test_a_copilot_post_is_left_to_the_chat_by_both_background_watchers(self) -> None:
+        with self.chat():
+            self.planned()
+            self.write("review.json", REVIEWED)
+            draft_id = review.draft(self.worktree)["draft_id"]
+            review.shown(self.worktree, draft_id)
+            with mock.patch("android_workflow.watch._gh", return_value=subprocess.CompletedProcess(
+                    [], 0, json.dumps({"id": 1}), "")):
+                self.assertEqual(review.post(self.worktree, draft_id)["status"], "posted")
+            self.assertEqual(follow.review_runs(self.repo.main), [])
+            with mock.patch.object(review_follow, "_review_state", return_value=(self.agent_dir, self.state())):
+                fetch = mock.Mock(return_value=self.pr)
+                self.assertEqual(review_follow.step(self.repo.main, 7, fetch=fetch)["action"], "stop")
+                fetch.assert_not_called()
 
     def test_no_follower_opens_a_tab_of_another_tool(self) -> None:
         with mock.patch.object(review_follow, "start", return_value={"status": "started"}) as follower:
@@ -283,6 +301,38 @@ class TriageStepTests(TriageCase):
             self.alive = {OTHER_EDITOR["pid"]}
             self.open("--id", started["id"])
             self.assertEqual((self.ask()["agent"], load_state(self.root)["mode"]), ("aw-planner", "triage"))
+
+    def test_retry_belongs_to_the_chat_that_requested_it(self) -> None:
+        with self.chat("first"):
+            self.open(*self.REPORT)
+            self.assertEqual(self.ask()["agent"], "aw-device")
+            (run_dir(self.root) / triage.REPRO_FILE).write_text("## Status: BLOCKED\n", encoding="utf-8")
+        self.alive.discard(self.editor["pid"])
+        self.editor = OTHER_EDITOR
+        self.alive.add(self.editor["pid"])
+        with self.chat("second"):
+            self.open()
+            cli("triage", "repro", "--target", self.target, "--again")
+            self.assertEqual(self.ask()["agent"], "aw-device")
+            self.assertEqual(load_state(self.root)["stages"]["T7"]["session"]["id"], "second")
+        with self.chat("third"):
+            self.open()
+            self.assertIn("Device of this triage", self.ask()["question"])
+
+    def test_takeover_does_not_switch_away_from_another_live_run(self) -> None:
+        with self.chat("first"):
+            old = self.open(*self.REPORT)["id"]
+        with self.chat("second"):
+            current = self.open("--input", "Sharing a note shows an empty link")["id"]
+            self.assertEqual(self.ask()["agent"], "aw-device")
+        with self.chat("third"):
+            with self.assertRaisesRegex(ValueError, "still running in this checkout"):
+                triage.go_on(self.root, old, take_over=True)
+            with self.assertRaisesRegex(ValueError, "still running in this checkout"):
+                triage.start(self.root, self.REPORT[1], take_over=True)
+            self.assertEqual(current_ticket_id(self.root), current)
+            self.assertEqual(self.open("--id", current, "--take-over")["id"], current)
+            self.assertEqual(self.ask()["agent"], "aw-device")
 
     def test_with_no_report_and_no_triage_start_says_what_it_needs(self) -> None:
         with self.assertRaisesRegex(ValueError, "no triage in this checkout: start one with --input"):

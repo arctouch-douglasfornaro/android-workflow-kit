@@ -247,7 +247,8 @@ def go_on(target: Path, ticket_id: str | None = None, no_device: bool = False, t
     from android_workflow import cli
     from android_workflow.paths import current_ticket_id, run_dir
 
-    ticket_id = ticket_id or current_ticket_id(target)
+    current = current_ticket_id(target)
+    ticket_id = ticket_id or current
     agent_dir = run_dir(target, ticket_id) if ticket_id else None
     bug = _read(agent_dir / BUG_FILE) if agent_dir else {}
     if not bug:
@@ -256,7 +257,7 @@ def go_on(target: Path, ticket_id: str | None = None, no_device: bool = False, t
     if not cli.resumable(agent_dir):
         raise ValueError(f"the triage {bug['id']} is over: start another one with --input")
     state = cli.run(target, {"id": bug["id"], "title": bug["title"], "type": "bug", "acceptance_criteria": [],
-                             "business_questions": []}, no_device=no_device, take_over=take_over)
+                             "business_questions": []}, no_device=no_device, take_over=take_over and ticket_id == current)
     if no_device:
         _write(agent_dir / STATE_FILE, {**_read(agent_dir / STATE_FILE), "no_device": True})
     return {"status": "ready", "id": bug["id"], "run": str(agent_dir), "source": bug.get("source"),
@@ -266,6 +267,7 @@ def go_on(target: Path, ticket_id: str | None = None, no_device: bool = False, t
 def start(target: Path, text: str, no_device: bool = False, take_over: bool = False) -> dict[str, Any]:
     """Create the bug run from whatever the developer passed and write `RUN/bug-report.json`."""
     from android_workflow import cli
+    from android_workflow.paths import current_ticket_id
     from android_workflow.review import tickets_config
 
     if not (text or "").strip():
@@ -287,7 +289,7 @@ def start(target: Path, text: str, no_device: bool = False, take_over: bool = Fa
         "explicit": ["type"],
         "business_questions": [],
     }
-    state = cli.run(target, ticket, no_device=no_device, take_over=take_over)
+    state = cli.run(target, ticket, no_device=no_device, take_over=take_over and ticket_id == current_ticket_id(target))
     agent_dir = _agent_dir(target)
     stack = source.get("stack") or {}
     bug = {
@@ -356,8 +358,8 @@ def _stage(target: Path, stage: str) -> str | None:
         return None
 
 
-def _log_started(target: Path, stage: str, note: str, record: bool) -> None:
-    if not record or _stage(target, {"Device": "T7", "Planner": "T3"}[stage]) in {"started", "running"}:
+def _log_started(target: Path, stage: str, note: str, record: bool, *, retry: bool = False) -> None:
+    if not record or (not retry and _stage(target, {"Device": "T7", "Planner": "T3"}[stage]) in {"started", "running"}):
         return
     from android_workflow.cli import log_stage
 
@@ -691,7 +693,7 @@ def _repro_step(target: Path, agent_dir: Path, state: dict[str, Any], record: bo
     if not serial:
         skip(f"no device ({reason})")
         return None
-    _log_started(target, "Device", "reproduce the bug on the base APK", record)
+    _log_started(target, "Device", "reproduce the bug on the base APK", record, retry=bool(state.get("repro_again")))
     if record:
         decide._mark_before(target, "spawned")
         state.pop("repro_again", None)
