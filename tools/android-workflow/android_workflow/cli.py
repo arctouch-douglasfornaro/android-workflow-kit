@@ -5096,6 +5096,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     device_parser.add_argument("--force", action="store_true", help="login: log in even when this install already is")
     device_parser.add_argument("--pins", help='launch: feature-flag pins as JSON, e.g. \'{"android":{"flag":true}}\'')
     device_parser.add_argument("--link", help="launch: deep link opened once the app runs (the app's own scheme)")
+    device_parser.add_argument("--detach", action="store_true",
+                               help="build: in a process of its own; answers at once and a later install or replay reuses the APK")
     device_parser.add_argument("--target", required=True, type=Path)
     device_parser.add_argument("--serial")
     device_parser.add_argument("--phase", choices=("before", "after"), default="after",
@@ -6084,7 +6086,7 @@ def main(argv: list[str] | None = None) -> int:
         from android_workflow import live_feed
 
         return live_feed.watch(args.id, args.target.resolve() if args.target else None, once=args.once)
-    from android_workflow import host_bridge, toolenv
+    from android_workflow import device_jobs, host_bridge, toolenv
 
     try:
         host_bridge.check(args)
@@ -6096,7 +6098,7 @@ def main(argv: list[str] | None = None) -> int:
         return served
     toolenv.prepare(args.target.resolve() if getattr(args, "target", None) else None)
     try:
-        result, code = _dispatch(args)
+        result, code = device_jobs.run(args, sys.argv[1:] if argv is None else argv) or _dispatch(args)
         if args.target and args.command != "codex-agent":
             refresh_office(args.target.resolve())
         banner = None

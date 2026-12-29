@@ -1568,7 +1568,20 @@ mechanics, not that a real model follows the instructions. Android Studio was ne
   of supported models says that Anthropic keeps prompts and outputs with it, unless the company has an
   agreement for zero data retention.
 - **Waits of 90 seconds.** A Copilot command has a time limit that differs by editor, and its end wakes nobody.
-  The gate runs in a process of its own (`gate --detach`) and `next --wait --timeout 90` is repeated.
+  The gate runs in a process of its own (`gate --detach`) and `next --wait --timeout 90` is repeated. `next --wait`
+  follows only what already runs, a gate queued for a build slot included. A base build that has to start and a
+  device in use keep their own command, with the same limit: `next --wait` starts no build, and answers at once
+  when every emulator the run may open is taken.
+- **Long device commands are jobs** (`device_jobs.py`). A build, an install, a replay, a login or a forced scenario
+  runs in a process of its own; the call answers the result, or `running` after 90 seconds, and the same command
+  again follows it. That is in the command and not in the agents' instructions, which every host shares. A result is
+  handed over once, and never for files that changed after it. A run that a driver conducts has no jobs: the
+  driver waits by itself. `emulator --wait` and `--wait-free` keep no state, so they are only cut short (`waiting`).
+  This was exercised with a scripted model in Copilot CLI only, with an emulator and a stand-in for the Gradle build.
+- **A device goes back with its Copilot process.** The lease keeps the process that the stages keep, so a closed
+  editor frees the device at once instead of after three hours. That process is one per editor: closing one chat
+  of an open editor frees nothing. A job outlives the chat's commands, so it is told that process
+  (`ANDROID_WORKFLOW_COPILOT_JOB`). With no Copilot process above the command, the three hours stay.
 - **One agent at a time**, no team split, the second Reviewer after the first, and a new agent for a fix round:
   resuming an agent and running several at once are not the same in every Copilot editor.
 - **A session that died.** When a stage starts, the run keeps the chat's `COPILOT_AGENT_SESSION_ID` and the

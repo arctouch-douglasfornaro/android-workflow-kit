@@ -3,8 +3,11 @@ happens to a stage whose session died."""
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
+import subprocess
+import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -12,8 +15,9 @@ from unittest import mock
 
 import test_decide  # first: it sets the throwaway folders every import reads
 
-from android_workflow import copilot, decide, driver, locks
+from android_workflow import copilot, decide, device_jobs, driver, locks
 from android_workflow.cli import agent_host, load_state, read_json, run_lock, save_state
+from android_workflow.paths import STATE_HOME_ENV, cache_dir
 
 cli = test_decide.cli
 
@@ -180,6 +184,209 @@ class WaitTests(ChatCase):
             self.assertIn("end the turn", answer["then"])
 
 
+class DeviceWaitTests(ChatCase):
+    BUSY = {"next": "wait_device", "why": "every device is in use: emu-1 (T-9)",
+            "command": "CLI emulator --target TARGET --wait-free", "then": "CLI next --target TARGET"}
+    NO_BASE = {"next": "wait_prebuild", "why": "no base APK yet: build the base for the late before capture",
+               "command": "CLI prebuild --target TARGET --force --wait", "then": "CLI next --target TARGET"}
+    FOLLOWED = "CLI next --target TARGET --wait --timeout 90"
+
+    def answered(self, answer: dict) -> dict:
+        return copilot.foreground(self.root, dict(answer))
+
+    def test_what_has_to_start_is_started_and_what_already_runs_is_followed(self) -> None:
+        with self.chat():
+            self.assertEqual(self.answered(self.NO_BASE)["command"], "CLI prebuild --target TARGET --force --wait --timeout 90")
+            self.assertEqual(self.answered(self.BUSY)["command"], "CLI emulator --target TARGET --wait-free --timeout 90")
+            for answer in ({**self.NO_BASE, "why": "the base build is still running; the before capture needs it"},
+                           {**self.BUSY, "why": f"{decide.BOOTING}: emulator-5554"}):
+                self.assertTrue(decide.watchable(answer))
+                self.assertEqual(self.answered(answer)["command"], self.FOLLOWED)
+
+    def test_a_time_limit_of_the_answer_is_replaced_not_repeated(self) -> None:
+        with self.chat():
+            answer = self.answered({**self.NO_BASE, "command": "CLI prebuild --target TARGET --wait --timeout 900"})
+        self.assertEqual(answer["command"], "CLI prebuild --target TARGET --wait --timeout 90")
+
+    def test_a_gate_queued_for_a_build_slot_is_still_waited_for(self) -> None:
+        queued = {"next": "wait", "why": f"{decide.GATE_RUNNING}; gate (app) waits for a build slot (4s so far; held by x)"}
+        self.assertTrue(decide.watchable(queued))
+        with self.chat():
+            self.assertEqual(self.answered(queued)["command"], self.FOLLOWED)
+
+    def test_the_device_build_beside_the_gate_answers_at_once(self) -> None:
+        with self.chat():
+            answer = self.answered({"next": "checks", "command": "CLI gate --target TARGET",
+                                    "also": ["CLI device build --target TARGET (background: the APK)", "CLI emulator --target TARGET"]})
+        self.assertEqual(answer["also"], ["CLI device build --target TARGET --detach", "CLI emulator --target TARGET"])
+
+    def test_no_other_host_sees_a_change(self) -> None:
+        also = {"next": "checks", "command": "CLI gate --target TARGET", "also": ["CLI device build --target TARGET (background: x)"]}
+        for values in ({}, {"CLAUDECODE": "1"}, {"CODEX_THREAD_ID": "t"}, {"CURSOR_AGENT": "1"}, {"GEMINI_CLI": "1"}):
+            for answer in (self.BUSY, self.NO_BASE, also, {"next": "replay_before", "command": "x", "then": "y"}):
+                with shell(**values):
+                    self.assertEqual(self.answered(answer), answer, values)
+
+    def test_a_wait_an_agent_asks_for_comes_back_in_time_to_be_repeated(self) -> None:
+        limits = []
+
+        def wait_free(target: Path, timeout: float | None = None, need: dict | None = None) -> dict:
+            limits.append(timeout)
+            return {"status": "busy", "serial": None}
+
+        self.start()
+        with mock.patch("android_workflow.emulator.wait_free", side_effect=wait_free):
+            with self.chat():
+                answer = cli("emulator", "--target", self.target, "--wait-free", "--for", "tablet")
+                self.assertEqual(answer["status"], "waiting")
+                self.assertIn("again", answer["then"])
+                self.assertEqual(cli("emulator", "--target", self.target, "--wait-free", "--timeout", "90")["status"], "busy")
+            with shell(CLAUDECODE="1"):
+                self.assertEqual(cli("emulator", "--target", self.target, "--wait-free")["status"], "busy")
+        self.assertEqual(limits, [90, 90, None])
+
+
+class DeviceJobTests(ChatCase):
+    """`device build` with a real process: its build command waits for a file this test writes."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        patch = mock.patch.object(copilot, "WAIT_BLOCK", 1)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.start("--level", "express")
+        self.go, self.builds = self.rundir / "go", self.rundir / "builds"
+        folder = cache_dir(self.root)
+        folder.mkdir(parents=True, exist_ok=True)
+        apk = "app/build/outputs/apk/debug"
+        (folder / "project-config.json").write_text(json.dumps({"commands": {"build": (
+            f"sh -c 'echo x >> {self.builds}; while [ ! -f {self.go} ]; do sleep 0.1; done; "
+            f"mkdir -p {apk}; echo a > {apk}/a.apk'")}}), encoding="utf-8")
+
+    def tearDown(self) -> None:
+        self.finish()  # a build still at work writes in the run's folder
+        super().tearDown()
+
+    def finish(self) -> dict:
+        self.go.touch()
+        deadline = time.monotonic() + 30
+        while device_jobs._alive(self.record()) and time.monotonic() < deadline:
+            time.sleep(0.1)
+        return self.record()
+
+    def record(self) -> dict:
+        return device_jobs._read(self.rundir / device_jobs.FOLDER / "build.json")
+
+    def build(self, *extra: str) -> dict:
+        return cli("device", "build", "--target", self.target, *extra)
+
+    def test_a_long_build_answers_in_time_and_the_same_command_follows_it_to_its_result(self) -> None:
+        with self.chat():
+            first = self.build()
+            self.assertEqual(first["status"], "running")
+            self.assertIn("same command again", first["then"])
+            self.assertEqual(self.build()["status"], "running")
+            self.finish()
+            self.assertEqual(self.build()["status"], "passed")
+            self.assertEqual(self.builds.read_text(encoding="utf-8").count("x"), 1)
+            self.assertTrue(self.build()["cached"])  # a result is handed over once: this one is a new call
+
+    def test_a_result_nobody_asked_for_is_not_the_answer_of_a_later_source(self) -> None:
+        with self.chat():
+            self.assertEqual(self.build("--detach")["then"], "go on: it runs by itself")
+            self.finish()
+            (self.root / "app/src/main/java/com/example/ProfileScreen.kt").write_text("package com.example\nclass B\n",
+                                                                                      encoding="utf-8")
+            self.assertEqual(self.build()["status"], "passed")
+        self.assertEqual(self.builds.read_text(encoding="utf-8").count("x"), 2)
+
+    def test_the_job_knows_the_chats_process_it_no_longer_runs_under(self) -> None:
+        with self.chat():
+            self.build("--detach")
+        env = Path(f"/proc/{self.record()['pid']}/environ")
+        if not env.is_file():
+            self.skipTest("no /proc")
+        kept = dict(item.split("=", 1) for item in env.read_text(encoding="utf-8").split("\0") if "=" in item)
+        with mock.patch.dict(os.environ, {copilot.JOB_ENV: kept[copilot.JOB_ENV]}):
+            self.assertEqual(ProcessTests.real_runtime(), EDITOR)
+
+    def test_a_failure_keeps_its_exit_code_and_a_killed_job_says_so(self) -> None:
+        from android_workflow.cli import main
+
+        with self.chat():
+            (cache_dir(self.root) / "project-config.json").write_text(json.dumps({"commands": {"build": "false"}}), encoding="utf-8")
+            with mock.patch("builtins.print"):
+                self.assertEqual(main(["device", "build", "--target", self.target]), 1)
+            path = self.rundir / device_jobs.FOLDER / "build.json"
+            record = device_jobs._read(path)
+            device_jobs._write(path, {key: value for key, value in record.items() if key not in {"code", "delivered", "inputs"}})
+            with self.assertRaisesRegex(ValueError, "stopped before it ended"):
+                device_jobs._follow(self.root, path, self.args(), [], False)
+
+    def args(self):
+        from android_workflow.cli import parse_args
+
+        return parse_args(["device", "build", "--target", self.target])
+
+    def test_another_host_and_a_run_a_driver_conducts_build_in_the_call(self) -> None:
+        self.go.touch()
+        with shell(CLAUDECODE="1"):
+            self.assertEqual(self.build()["status"], "passed")
+        with self.chat(), mock.patch("android_workflow.conductor.status", return_value={"status": "claimed"}):
+            self.assertEqual(self.build()["status"], "passed")
+        self.assertEqual(self.record(), {})
+
+    def test_the_before_replay_still_at_work_is_followed_not_skipped(self) -> None:
+        path = self.rundir / device_jobs.FOLDER / "device.json"
+        path.parent.mkdir()
+        record = {"action": "replay", "phase": "before", "serial": "emu-1", "pid": os.getpid(),
+                  "name": (locks._process(os.getpid()) or (0, None))[1]}
+        state = {"device_before": "late: replaying"}
+        device_jobs._write(path, record)
+        answer = decide._late_before(self.root, self.rundir, {"surfaces": ["ui"]}, state, False)
+        self.assertEqual((answer["next"], "--serial emu-1 --phase before" in answer["command"]), ("replay_before", True))
+        device_jobs._write(path, {**record, "code": 0})
+        self.assertIsNone(decide._late_before(self.root, self.rundir, {"surfaces": ["ui"]}, state, False))
+
+
+class LeaseTests(unittest.TestCase):
+    """A device taken from a Copilot chat goes back when that Copilot process is gone, as with the other hosts."""
+
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        patch = mock.patch.dict(os.environ, {STATE_HOME_ENV: folder.name})
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.runs = []
+        for name in ("A-1", "B-1"):
+            run = Path(folder.name) / name
+            run.mkdir()
+            (run / "run-state.json").write_text(json.dumps({"stages": {"T7": {"status": "started"}}, "updated_at": time.time()}),
+                                                encoding="utf-8")
+            self.runs.append(run)
+        self.editor = subprocess.Popen(["sleep", "60"])
+        self.addCleanup(self.editor.wait)
+        self.addCleanup(self.editor.kill)
+
+    def lease(self, **values: str) -> dict:
+        with shell(**{STATE_HOME_ENV: os.environ[STATE_HOME_ENV]}, **values), \
+                mock.patch.object(copilot, "_runtime_process", return_value={"pid": self.editor.pid, "name": "sleep"}):
+            return locks.acquire("emu-1", self.runs[0])
+
+    def test_the_next_ticket_gets_the_device_once_the_copilot_process_is_gone(self) -> None:
+        self.assertEqual(self.lease(**VSCODE)["host"], {"pid": self.editor.pid, "name": "sleep"})
+        self.assertEqual(locks.free_serials(["emu-1"], self.runs[1]), [])
+        self.editor.kill()
+        self.editor.wait()
+        self.assertEqual(locks.free_serials(["emu-1"], self.runs[1]), ["emu-1"])
+
+    def test_no_other_host_takes_the_copilot_process(self) -> None:
+        for values in ({"CLAUDECODE": "1"}, {"CODEX_THREAD_ID": "t"}, {"CURSOR_AGENT": "1"}, {"GEMINI_CLI": "1"}):
+            with mock.patch.object(locks, "_process", return_value=(1, "claude")):
+                self.assertEqual(self.lease(**values)["host"]["name"], "claude", values)
+
+
 class DeadSessionTests(ChatCase):
     def test_the_same_chat_goes_on_with_a_new_implementer(self) -> None:
         with self.chat():
@@ -317,6 +524,8 @@ class DetachedGateTests(ChatCase):
 
 
 class ProcessTests(unittest.TestCase):
+    real_runtime = staticmethod(copilot._runtime_process)
+
     def runtime(self, tree: dict[int, tuple[int, str]], programs: dict[int, str]) -> dict | None:
         with mock.patch.object(locks, "_process", side_effect=tree.get), mock.patch("os.getppid", return_value=10), \
                 mock.patch.object(copilot, "_program", side_effect=lambda pid: programs.get(pid, "")):

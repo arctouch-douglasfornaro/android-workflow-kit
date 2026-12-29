@@ -7,7 +7,9 @@ again when the session that was working on it is gone. No other host's answers o
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import subprocess
 import time
 from pathlib import Path
@@ -18,6 +20,8 @@ from android_workflow import locks
 HOST = "copilot"
 WAIT_BLOCK = 90  # seconds of one foreground wait: under the shell limit of every Copilot editor
 SESSION_ENV = "COPILOT_AGENT_SESSION_ID"
+JOB_ENV = "ANDROID_WORKFLOW_COPILOT_JOB"  # set in a device job (`device_jobs`): the chat's process, as JSON
+BUILD = "CLI device build --target TARGET"
 CONTINUE = "CLI start --target TARGET --id <ID>, then CLI next --target TARGET"
 
 
@@ -33,6 +37,8 @@ def active() -> bool:
 def _runtime_process() -> dict[str, Any] | None:
     """The Copilot process this command runs under (one per editor, shared by its chats), or None. Its shell
     or a helper such as `timeout` is never taken for it: those end with the command, not with the session."""
+    if JOB_ENV in os.environ:
+        return json.loads(os.environ[JOB_ENV])
     pid = os.getppid()
     for _ in range(locks.HOST_DEPTH):
         found = locks._process(pid) if pid > 1 else None
@@ -124,7 +130,7 @@ def _busy_elsewhere(target: Path) -> list[str]:
 def foreground(target: Path, answer: dict[str, Any]) -> dict[str, Any]:
     """`next`'s answer for a Copilot chat: long commands in a process of their own, waits in short blocks, one
     agent at a time, and a new agent in place of a resumed one. Unchanged on every other host."""
-    from android_workflow.decide import GATE_RUNNING
+    from android_workflow.decide import GATE_RUNNING, watchable
 
     if not active():
         return answer
@@ -134,8 +140,14 @@ def foreground(target: Path, answer: dict[str, Any]) -> dict[str, Any]:
         answer["command"] += " --detach"
         answer["then"] = (f"spawn {answer['agent']}, wait for it, then CLI next --target TARGET --returned Reviewer"
                           if answer.get("agent") else wait)
-    elif answer.get("why") == GATE_RUNNING or step in {"wait_prebuild", "wait_device"} and "--wait" in str(answer.get("command")):
+    elif str(answer.get("why") or "").startswith(GATE_RUNNING) or step in {"wait_prebuild", "wait_device"} and watchable(answer):
         answer["command"] = wait
+    elif step in {"wait_prebuild", "wait_device"} and "--wait" in str(answer.get("command")):
+        # Nothing is at work yet that `next --wait` could follow: this command starts the build or takes the device.
+        answer["command"] = f"{re.sub(r' --timeout [0-9]+', '', answer['command'])} --timeout {WAIT_BLOCK}"
+        answer["then"] = "CLI next --target TARGET, also when it answers `running` or `busy`"
+    elif step == "replay_before":
+        answer["then"] = f"the same command again while it answers `running`, then {answer['then']}"
     elif step == "wait" and (answer.get("agent") or answer.get("if_returned")):
         busy = _busy_elsewhere(target)
         if busy:
@@ -155,5 +167,6 @@ def foreground(target: Path, answer: dict[str, Any]) -> dict[str, Any]:
     if answer.get("second") or answer.get("with_agent") or answer.get("slices") or answer.get("routes"):
         answer["one_at_a_time"] = "spawn these agents one after the other, each only when the one before it returned"
     if answer.get("also"):
+        answer["also"] = [f"{BUILD} --detach" if entry.startswith(BUILD) else entry for entry in answer["also"]]
         answer["also_optional"] = "skip an entry of `also` that would have to stay running in the background"
     return answer
