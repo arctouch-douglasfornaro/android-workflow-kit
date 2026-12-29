@@ -293,6 +293,8 @@ run --target APP [--id ID --title T [--description-file FILE] [--type bug --repr
   (a ready PR with `watch.auto_merge` off is announced once and stays watched); an unexpected error in the
   driver ends it `crashed` (the error and its line in `why`, the traceback in `driver.log`, its agents stopped
   and its claim released) so the session takes the run over with `next`; a zombie pid counts as no driver.
+- When `pr feedback` validates changes, the driver starts the Implementer with those change IDs. Once the
+  Implementer returns, `next` runs the checks for the changed source before delivery.
 - Every step off the deterministic path (a refused `--returned`, a command that needed the model, a `next` with
   no handler, a stuck question, a crash) is appended to `RUN/driver/anomalies.jsonl` and counted in `--status`
   (`anomalies`); the e2e evals require none.

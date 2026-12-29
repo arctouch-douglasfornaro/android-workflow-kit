@@ -589,22 +589,19 @@ class DriverTest(unittest.TestCase):
 
     def test_review_comments_become_a_round_pushed_and_answered(self) -> None:
         (self.run_dir / "pr-feedback.json").write_text(json.dumps({
-            "changes": [{"id": "PR-1", "what": "rename the flag"}],
+            "changes": [{"id": "PR-1", "items": ["c8"], "what": "rename the flag"}],
             "ask_user": [{"items": ["c9"], "question": "Drop the legacy screen too?", "recommendation": "no"}]}),
             encoding="utf-8")
         cli = Cli([
             {"next": "spawn", "agent": "aw-delivery", "stage": "Delivery"},
             {"next": "watch", "command": "CLI pr wait --target TARGET"},
-            {"next": "spawn", "agent": "aw-implementer", "stage": "Implementer", "mode": "fix", "ids": ["PR-1"],
-             "resume": True, "logged": True},
-            {"next": "wait", "agent": "aw-implementer"},
             {"next": "finish", "command": "CLI finish --target TARGET"},
             {"next": "watch", "command": "CLI pr wait --target TARGET"},
         ], pr_waits=[{"action": "merge", "auto_merge": False},
                      {"action": "respond", "items": [{"id": "c8"}, {"id": "c9"}], "ci": []},
                      lambda: driver.answer(self.target, "no, keep it") and {"action": "wait"},
                      {"action": "wait"}, {"action": "merged"}],
-            others={"pr feedback": [{"status": "ok", "changes": 1, "ask_user": 1}, {"status": "ok", "changes": 0}],
+            others={"pr feedback": [{"status": "ok", "changes": 1, "ask_user": 1}, {"status": "ok", "changes": 1}],
                     "artifact delivery": {"sha": "beef", "body_source": "artifacts"},
                     "deliver": {"sha": "f00d", "status": "pushed"}})
         states = iter([{"finished_fingerprint": "old"}, {"finished_fingerprint": "new"}])
@@ -615,7 +612,8 @@ class DriverTest(unittest.TestCase):
         first, deliver = cli.named("deliver")
         self.assertIn("--from-artifacts", first)
         self.assertNotIn("aw-delivery", agents.names())
-        self.assertIn("aw-implementer", agents.names())
+        self.assertEqual(agents.names().count("aw-implementer"), 1, "an answer does not repeat an earlier fix")
+        self.assertEqual(len([call for call in cli.named("next") if "--returned" in call]), 1)
         self.assertIn("--keep-body", deliver)
         self.assertIn("rename the flag", deliver[deliver.index("--subject") + 1])
         watcher_calls = [call for call in cli.named("log") if "PR Watcher" in call]
@@ -671,7 +669,7 @@ class DriverTest(unittest.TestCase):
     def test_new_captures_on_the_pr_send_the_watcher_to_check_the_description(self) -> None:
         (self.run_dir / "pr-feedback.json").write_text(json.dumps(
             {"changes": [{"id": "c1", "what": "new bar"}], "ask_user": []}), encoding="utf-8")
-        cli = Cli([{"next": "watch", "command": "CLI pr wait --target TARGET"}] * 3,
+        cli = Cli([{"next": "watch", "command": "CLI pr wait --target TARGET"}] * 2,
                   pr_waits=[{"action": "respond", "items": 1, "ci": []}, {"action": "merged"}],
                   others={"pr feedback": {"status": "ok", "changes": 1},
                           "deliver": {"sha": "f00d", "description": {"check": True}}})
@@ -691,6 +689,16 @@ class DriverTest(unittest.TestCase):
         self.assertEqual(self.drive(cli, agents)["status"], "merged")
         started = [call for call in cli.named("log") if "PR Watcher" in call and "started" in call]
         self.assertIn("1 comment(s), 0 check(s)", started[0])
+
+    def test_invalid_feedback_never_starts_the_implementer(self) -> None:
+        (self.run_dir / "pr-feedback.json").write_text(json.dumps({"changes": [{"id": "PR-1"}],
+                                                                "ask_user": [{"question": "Invalid?"}]}))
+        cli = Cli([{"next": "watch"}], pr_waits=[{"action": "respond"}, {"action": "closed"}],
+                  others={"pr feedback": {"status": "invalid", "changes": 1, "errors": ["missing decision"]}})
+        agents = Agents()
+        self.assertEqual(self.drive(cli, agents)["status"], "closed")
+        self.assertEqual(agents.names(), ["aw-pr-watcher"] * 4)
+        self.assertFalse(cli.named("deliver"))
 
     def test_the_same_comments_again_and_again_stop_starting_the_watcher(self) -> None:
         (self.run_dir / "pr-inbox.json").write_text(json.dumps({"items": [{"id": "c1"}], "ci": []}), encoding="utf-8")
@@ -721,7 +729,8 @@ class DriverTest(unittest.TestCase):
         watch_file.write_text(json.dumps({"asked": {"c1": 1, "c2": 1}, "handled": {"c2": {}}}), encoding="utf-8")
         cli = Cli([{"next": "watch", "command": "CLI pr wait --target TARGET"}],
                   pr_waits=[lambda: driver.answer(self.target, "short") and {"action": "wait"},
-                            {"action": "wait"}, {"action": "merged"}])
+                            {"action": "wait"}, {"action": "merged"}],
+                  others={"pr feedback": {"status": "ok", "changes": 0}})
         agents = Agents()
         self.assertEqual(self.drive(cli, agents)["status"], "merged")
         self.assertEqual([line for line in self.notices if line.endswith("?")], ["Short or long copy?"])
