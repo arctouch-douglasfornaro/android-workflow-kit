@@ -1569,18 +1569,19 @@ a permission rule; files generated at install time are copies, so an edit to the
   other `CODEX_*`, which can be the developer's own API key.
 - **Agents are copies, skills are links.** Copilot's Android Studio plugin has an open bug with linked agent
   files. A copy only points at `~/.ai`, so it goes out of date only when its model or description changes. VS Code also reads
-  `~/.claude/agents` and offers those nine agents a second time under generated names: they point at the same files.
-- **Two models per agent.** Copilot CLI and VS Code take the first one the plan has. The CLI reference
-  documents lists under `models`. Copilot CLI 1.0.129 also accepted a list under `model` with a stand-in provider.
-  With the chat on `Auto`, a CLI subagent inherits the session model.
+  `~/.claude/agents` and offers those nine agents a second time under generated names: they point at the same
+  files, but name a Claude model, so the chat spawns the ones called `aw-<role>`.
+- **The chat's model for every agent.** The agent files name no model. A list of Claude models used to win over
+  the model the developer had selected, whenever the plan had one of them, which nobody expects from a tool they pay
+  for and chose a model in. What is lost: the Reviewer shares the blind spots of the model that wrote the code
+  (it still starts with a clean context and reads the code before the author's notes), and a light model in the
+  chat also plans and reviews. The list left Opus 5.6 out because GitHub's page of supported models says Anthropic
+  keeps its prompts and outputs unless the company has a zero data retention agreement; now the developer's choice
+  decides. Copilot CLI lets a person give one agent another model (`/subagents`).
   [Copilot CLI command reference](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference).
-  For Android Studio, delegated model selection remains unverified. The plugin's 1.22.0 release notes describe
-  preferred models for custom agents in Local and Copilot agent chats. GitHub's subagent guide describes
-  inheritance from the main session.
-  [JetBrains plugin changelog](https://github.com/microsoft/copilot-intellij-feedback/blob/main/CHANGELOG.md)
-  and [GitHub's subagent guide](https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/use-copilot-agents/use-subagents?tool=jetbrains).
-  Opus 5.6 is omitted because GitHub's page of supported models says Anthropic keeps its prompts and outputs
-  unless the company has a zero data retention agreement.
+  For Android Studio, delegated model selection remains unverified: GitHub's subagent guide describes inheritance
+  from the main session.
+  [GitHub's subagent guide](https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/use-copilot-agents/use-subagents?tool=jetbrains).
 - **Waits of 90 seconds.** A Copilot command has a time limit that differs by editor, and its end wakes nobody.
   The gate runs in a process of its own (`gate --detach`) and `next --wait --timeout 90` is repeated. `next --wait`
   follows only what already runs, a gate queued for a build slot included. A base build that has to start and a

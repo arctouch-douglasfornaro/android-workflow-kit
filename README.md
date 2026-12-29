@@ -167,11 +167,8 @@ In Copilot CLI, VS Code and Android Studio, the chat runs tickets through checks
   `/android-workflow <ID> --watch` to check again and act on new comments or failing checks. With automatic
   merge enabled, the watch can merge once the required checks and reviews are satisfied.
   [PR Watcher settings](tools/android-workflow/README.md#autonomy).
-- **Models:** each agent names two Claude models in `~/.copilot/agents/aw-*.md`. By default Copilot CLI and VS Code
-  use the first one your plan has. If neither is available, the agent runs on the chat's model.
-- **`Auto` in Copilot CLI:** subagents inherit the model Copilot picked for the chat. Choose a session model
-  with `/model` to let the workflow's model preferences apply.
-  [Copilot CLI command reference](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference).
+- **Models:** every agent, the code reviewer included, runs on the model you selected in the chat, or on the one
+  `Auto` picked.
 - **Approvals in VS Code:** to stop it asking about every command of the kit, add this to your user settings. It
   covers only the kit's commands; Gradle, git and file edits keep asking as you configured.
 

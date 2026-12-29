@@ -1029,9 +1029,8 @@ uses `gpt-6.1-terra` with medium reasoning and Delivery uses `gpt-6-luna` with l
 If a named Codex role is unavailable in a session, `CLI codex-agent` starts it with the same profile.
 From Cursor and Gemini, `CLI run` starts `claude` by default, so it must be installed (`orchestrator.host`); with
 `orchestrator.mode: llm` the session runs the agents itself, on the session model.
-GitHub Copilot: Copilot CLI and VS Code default to the first available model in each
-`.copilot/agents/aw-*.md` file. In Copilot CLI with the chat's model on `Auto`, subagents inherit the
-model Copilot picked for the chat. With `review.second_engine: other`
+GitHub Copilot: every agent runs on the model selected in the chat, or on the one `Auto` picked;
+`.copilot/agents/aw-*.md` name none. With `review.second_engine: other`
 the panel's second Reviewer runs on the other provider (Codex `gpt-6.2-sol` under Claude Code, Opus
 under Codex), headless through `CLI review second`. Setup runs on the strong tier because
 it runs once per build configuration and every later run trusts what it records.
