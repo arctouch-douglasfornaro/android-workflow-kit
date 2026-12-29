@@ -1423,6 +1423,9 @@ driver's assumptions, not with the CLI.
   (`AGENT_INPUT`). It fails on a driver that mishandles any of the answers above.
 - The driver writes each step off its deterministic path to `RUN/driver/anomalies.jsonl`; the e2e evals check
   it is absent, so a real headless run of the whole loop also proves the contract.
+- With the PR open, `next` returns `watch` for the completed run. After `pr feedback` validates changes, the
+  driver logs a new Implementer round and passes it the change IDs. `next --returned Implementer` reopens the
+  run for the gate and review. The contract test uses the actual watch and feedback decisions from the CLI.
 
 ## New untracked files under `src/` are the change
 

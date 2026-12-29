@@ -711,18 +711,22 @@ class Driver:
             self.say(f"Developer note (the next agents read it): {text[:200]}")
             return None
         self.say(f"Developer note → Implementer: {text[:200]}")
-        self.log("Implementer", "started", "a note from the developer")
+        return self.implementer_round({"why": "the developer added a note"}, "a note from the developer",
+                                      extra=note_prompt(text, "aw-implementer"))
+
+    def implementer_round(self, answer: dict[str, Any], note: str, extra: str = "") -> dict[str, Any]:
+        """Run a fix initiated outside `next`, then return to its normal check loop."""
+        self.log("Implementer", "started", note)
         while True:
-            proc = self.launch("aw-implementer", {"stage": "Implementer", "mode": "fix",
-                                                   "why": "the developer added a note"}, resume=True,
-                               extra=note_prompt(text, "aw-implementer"))
+            proc = self.launch("aw-implementer", {"stage": "Implementer", "mode": "fix", **answer},
+                               resume=True, extra=extra)
             while proc.alive():
                 self.sleep(POLL_SECONDS)
             self.procs.pop(proc.key, None)
             result = self.ended(proc)
             if proc.key not in self.interrupted:
                 break
-            text = self.interrupted.pop(proc.key)
+            extra = note_prompt(self.interrupted.pop(proc.key), "aw-implementer")
         self.say(f"Implementer: {result.first_line}")
         return self.next(returned=proc, result=result)
 
@@ -1553,11 +1557,14 @@ class Driver:
         proc = self.launch("aw-pr-watcher", {"stage": "PR Watcher", "mode": "triage", "why": "new PR feedback"},
                            resume=True)
         self.finish_agent(proc)
-        feedback: dict[str, Any] = {}
-        for _ in range(3):
+        for attempt in range(4):
             code, feedback = self.cli("pr", "feedback", "--target", str(self.target), timeout=300)
-            if feedback.get("status") != "invalid":
+            if code == 0 and feedback.get("status") == "ok":
                 break
+            if feedback.get("status") != "invalid" or attempt == 3:
+                detail = feedback.get("errors") or feedback.get("error") or f"exit code {code}"
+                self.say(f"PR feedback validation failed: {str(detail)[:240]}")
+                return []
             self.finish_agent(self.launch("aw-pr-watcher", {"stage": "PR Watcher", "mode": "triage",
                                                              "why": "pr-feedback.json was refused"}, resume=True,
                                           extra="Fix these errors in RUN/pr-feedback.json: "
@@ -1600,29 +1607,44 @@ class Driver:
                                  "is a code change, record it as a `change` in RUN/pr-feedback.json instead.")
         self.finish_agent(proc)
         code, feedback = self.cli("pr", "feedback", "--target", str(self.target), timeout=300)
+        if code != 0 or feedback.get("status") != "ok":
+            self.notify(f"the PR feedback after your answer could not be validated: "
+                        f"{feedback.get('errors') or feedback.get('error')}")
+            return
         # Answered: a comment the watcher left without its reply is work again, not a question still open.
         watch = _read_json(self.run / "pr-watch.json")
-        closed = {str(item_id) for item_id in item.get("items") or []} & set(watch.get("asked") or {})
+        items = set(item.get("items") or [])
+        closed = items & set(watch.get("asked") or {})
         if closed:
             watch["asked"] = {key: at for key, at in watch["asked"].items() if key not in closed}
             _write_json(self.run / "pr-watch.json", watch)
         if int(feedback.get("changes") or 0):
-            self.pr_round()
+            changes = [change for change in self.changes() if items.intersection(change.get("items") or [])]
+            if changes:
+                self.pr_round(changes=changes)
 
-    def pr_round(self, answer: dict[str, Any] | None = None, subject: str = "") -> None:
+    def pr_round(self, answer: dict[str, Any] | None = None, subject: str = "", *,
+                 changes: list[dict[str, Any]] | None = None) -> None:
         """The fix round of PR feedback (or of a developer's note, `answer` and `subject` given): the same loop
         as before the PR, then `deliver --keep-body` and the watcher's replies with the pushed sha."""
         from android_workflow.cli import load_state
 
         before = (load_state(self.target) or {}).get("finished_fingerprint")
-        answer = self.loop(answer or self.next(), until={"watch", "done"})
+        if changes is None:
+            changes = [] if subject else self.changes()
+        ids = [str(item["id"]) for item in changes if item.get("id")]
+        if answer is None:
+            # Delivery left the run completed. Start the Implementer before asking `next` for checks.
+            answer = self.implementer_round({"why": "address the PR feedback", "ids": ids,
+                                             "read": ["pr-feedback.json"]},
+                                            "fix round: " + ", ".join(ids))
+        answer = self.loop(answer, until={"watch", "done"})
         for command in answer.get("also") or []:
             self.run_command(command)
         after = (load_state(self.target) or {}).get("finished_fingerprint")
         if not after or after == before:
             self.say("PR round: nothing new to push")
             return
-        changes = [] if subject else self.changes()
         subject = subject or f"{self.run.name}: " + ("; ".join(item.get("what", "") for item in changes
                                                                if item.get("what"))[:60] or "address review feedback")
         code, delivered = self.cli("deliver", "--target", str(self.target), "--subject", subject, "--keep-body",
@@ -1634,7 +1656,6 @@ class Driver:
             self.finish_agent(self.launch("aw-pr-watcher", {"stage": "PR Watcher", "mode": "describe",
                                                              "sha": delivered.get("sha"),
                                                              "why": "the PR shows a new UI"}, resume=True))
-        ids = [str(item.get("id")) for item in changes if item.get("id")]
         if not ids:
             self.say(f"PR round pushed: {delivered.get('sha')}")
             return
