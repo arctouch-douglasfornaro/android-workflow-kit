@@ -671,7 +671,9 @@ What a session writes, and when, is in `skills/android-workflow/execute.md` (*Ch
   agent's last request: it fits the office's live figure, but it leaves out the orchestrator and the cache
   reads, and a run's sum comes out far below what the host processed. `retro capture` already runs at the
   end of every workflow, so it also adds up the run's requests (`usage.run_cost`) and keeps them as `cost`
-  in `stage-metrics.json`. `tokens` stays as it was: the office and `log --tokens` use it.
+  in `stage-metrics.json`. Resumes and actionable PR checks take a bounded snapshot too. The dashboard
+  marks open runs partial and shows when the usage was last measured. `tokens` stays as it was: the office
+  and `log --tokens` use it.
 - **Each request once.** Claude Code writes a request once per content block with the same
   `message.id`; the last usage of that id counts, at the time of its first line.
 - **Which session is the orchestrator's.** The main session that names `<this app>/.ai/workflow/<run>`.
@@ -684,9 +686,19 @@ What a session writes, and when, is in `skills/android-workflow/execute.md` (*Ch
   in `usage.DEFAULT_PRICES`; `cost.prices_per_mtok` in the developer's or the project's config overrides a
   model or a kind. A model with no price keeps its tokens and is listed in `unpriced`, never priced as
   another model.
-- **Codex** bills by plan, so its transcript carries no price: its agents' tokens are the thread's last
-  `total_token_usage` minus the forked parent's, and credits and dollars are estimates from the Codex rate
-  cards (*The dashboard reads the retro records and borrows names from the office*).
+- **Codex** uses the transcript's token deltas after forked history and repeated counters are removed.
+  Each new development start already has a UUID. The driver and detached Watcher carry it in prompts, and
+  CLI actions associate interactive Codex threads with that UUID. Shared threads are measured once outside
+  ticket totals. Logs without the UUID still use path attribution. The dollar and credit estimates use the
+  respective Standard rate cards.
+- **Development captures use the run ID.** Several starts of the same ticket may produce different PRs.
+  Retro stores each start separately, and a salted ticket key joins them in the dashboard. A legacy snapshot
+  with the same ticket and start timestamp is superseded when the run is captured again. Names still come
+  from the local office index.
+- **Live browser refresh is opt-in.** The exported dashboard is a portable snapshot. The live HTML
+  opens a local file. Workflow captures replace the report alongside it, and the loader reads that
+  file afresh on each visit. This lets the browser refresh without a server or permission to read
+  raw transcripts.
 
 ## android-workflow: Retro guard
 
@@ -1190,7 +1202,16 @@ process runs the watch to the merge. Three choices shaped it:
 - **The developer through a file.** A question goes to `RUN/driver/question.json` with a notification and
   waits for `CLI run --answer`. The session that started the driver runs `CLI run` in the background and is
   woken only by a question or the end, so a run with no question costs the session two turns. In the watch,
-  questions wait while `pr wait --stay` goes on, as the skill already required.
+  questions wait while `pr wait --stay` goes on, as the skill already required. The driver takes an answer up
+  to a poll later, so `pending` hides a question whose answer is already on disk: a wait started in between
+  asked the developer the same thing twice. `--answer` goes on waiting by itself.
+- **The end outlives the worktree.** `pr finish` removes a merged PR's worktree with `RUN` in it before the
+  driver writes its end there. A wait then failed with "no active workflow run", so `pending` reads the end
+  from the live feed, which is outside the worktree.
+- **A long watch follows the kit.** Each CLI command runs the code on disk while the driver kept the code it
+  started with, so a fix to the driver never reached the run that needed it. In the watch it replaces its own
+  process (`execv`) when the package changed. Two equal looks, a compile and one `--status` come first,
+  because the kit is edited in place on `main`.
 - **A spawn for an agent that is still running waits for it.** `next` reads the run's files, not the driver's
   processes. A `missing_artifact` note stays until `completed` is logged, so `next` asks for the same
   resume while the resumed agent is still working. A driver that relaunches the Planner on every such
@@ -1219,6 +1240,13 @@ group, so they outlive the driver), one whose stage `next` still waits for is lo
 is resumed with its session id. `pr finish --keep-session` removes the worktree without stopping the
 session in the checkout: the driver is not that session, and the developer may be talking in it.
 `orchestrator.mode: llm` keeps the old loop.
+
+**A driver nobody asked for never stops a ticket.** `auto` used to start `claude` wherever the chat was not a
+recognized Copilot one, and died with `No such file or directory: 'claude'` where it was not installed. Now `auto` is
+`driver` only when the command of the driver's host is on PATH; without it `CLI run` answers `status: llm` and the
+session goes on. An explicit driver or host selection also applies in Copilot. A missing command stops the run
+before anything starts. To run it in the chat, set `ANDROID_WORKFLOW_ORCHESTRATOR_MODE=llm` and remove `--serve` if
+present. Where `claude` is installed, Cursor, Gemini and an unrecognized chat still get the driver by default.
 
 `CLI run` returns `office_message`: the session that starts the driver never sees `start`'s output, so it
 could not paste the office link the way the session loop did. Nothing opens a browser by itself; the
@@ -1368,6 +1396,16 @@ them with adb and answers pass or fail per check:
 - Only one line per check reaches the agent: the full dumps carry other apps' notifications and the
   database carries user data.
 
+## A bug that stopped for its reproduction goes on once the spec has one
+
+`start` stops a bug with no `reproduction` (`run-state.json`: `escalated` at the Planner), and `next` read only that
+state, while `update-spec` and a second `start` wrote only `ticket-spec.json`: the question came back forever. The spec
+is now what decides. `next`, `update-spec` and `start` all leave the stop when the reproduction is there, so a run left
+stuck by an older version goes on too. Saving only the reproduction leaves planning pending, including on a second
+edit. Leaving the stop clears a stale Planner mark when the Planner never completed. If the spec is missing or
+invalid, `next` reports the error and preserves the spec and run state. A blank reproduction does not count, and
+steps found in the ticket's text count once saved in the spec.
+
 ## A driver bug ends the run as `crashed`, and the session takes it over
 
 An exception in the driver (`pr wait` prints `items` as a count; the driver took its `len`) used to kill
@@ -1422,6 +1460,9 @@ driver's assumptions, not with the CLI.
   (`AGENT_INPUT`). It fails on a driver that mishandles any of the answers above.
 - The driver writes each step off its deterministic path to `RUN/driver/anomalies.jsonl`; the e2e evals check
   it is absent, so a real headless run of the whole loop also proves the contract.
+- With the PR open, `next` returns `watch` for the completed run. After `pr feedback` validates changes, the
+  driver logs a new Implementer round and passes it the change IDs. `next --returned Implementer` reopens the
+  run for the gate and review. The contract test uses the actual watch and feedback decisions from the CLI.
 
 ## New untracked files under `src/` are the change
 
@@ -1477,7 +1518,8 @@ A run followed the app's rule to treat every non-bot comment as human and asked 
 address these?". `pr wait` then returned the same comments at once, and the driver resumed the watcher
 over a hundred times in an hour. So `pr feedback` refuses that question, a comment already asked about
 (`asked` in `pr-watch.json`) leaves the inbox and holds the merge until it is answered, and the driver
-stops starting rounds when the same items come back `MAX_SAME_RESUME` times.
+stops starting rounds when the same items come back `MAX_SAME_RESUME` times. It then asks the developer: a
+notification alone woke no session, and the PR sat still until somebody asked for its status.
 
 The role file already said the app's rule was met. In the eval, Codex still ranked the app's `AGENTS.md`
 above a role file it had read and returned without triaging. The author's go-ahead therefore goes in the
@@ -1567,6 +1609,10 @@ a permission rule; files generated at install time are copies, so an edit to the
 - **Detection order.** VS Code runs Claude, Codex and Copilot sessions, and `AI_AGENT` can name Copilot in all
   of them. What Claude and Codex set in their own shells is read first, then Copilot's variables, then any
   other `CODEX_*`, which can be the developer's own API key.
+- **Android Studio.** The plugin's agent runtime sets `AI_AGENT=github_copilot_jetbrains_agent` (read in the plugin's
+  1.21.0, 1.22.0 and 1.23.1 releases), so it is recognized. The plugin can also run commands in the IDE's own
+  terminal, which sets nothing that names a chat: `COPILOT_CLI_INSTALL_EVENT_DIR` is in every IDE terminal, the
+  developer's own included, so it is not read as one. There `CLI run` says to set `ANDROID_WORKFLOW_HOST=copilot`.
 - **Agents are copies, skills are links.** Copilot's Android Studio plugin has an open bug with linked agent
   files. A copy only points at `~/.ai`, so it goes out of date only when its model or description changes. VS Code also reads
   `~/.claude/agents` and offers those nine agents a second time under generated names: they point at the same
@@ -1596,18 +1642,24 @@ a permission rule; files generated at install time are copies, so an edit to the
   without a model follows the chat's, `model` in the call wins, and an unknown one is refused.
 - **The other tool's review leaves the chat.** It can take 60 minutes, more than a Copilot command may, so
   `review second --detach` runs it like the gate and `next --wait` follows it in blocks of 90 seconds. A chat
-  that comes back waits for the run it finds; one whose process died counts as failed.
+  that comes back waits for the process already recorded for the request. The process writes its own result file
+  and publishes it only while it still owns the request. If the reviewed source tree changed, the workflow requests
+  a second review of the current tree before merging findings.
 - **Waits of 90 seconds.** A Copilot command has a time limit that differs by editor, and its end wakes nobody.
   The gate runs in a process of its own (`gate --detach`) and `next --wait --timeout 90` is repeated. `next --wait`
   follows only what already runs, a gate queued for a build slot included. A base build that has to start and a
   device in use keep their own command, with the same limit: `next --wait` starts no build, and answers at once
   when every emulator the run may open is taken. A late before capture waits for a busy device up to
-  `device.wait_max_seconds` before recording why it was skipped.
+  `device.wait_max_seconds` before recording why it was skipped, in a ticket and in `/android-review`.
+  Each wait uses the remaining budget up to 90 seconds. After it returns, the chat asks the workflow for the next step.
 - **Long device commands are jobs** (`device_jobs.py`). A build, an install, a replay, a login or a forced scenario
   runs in a process of its own; the call answers the result, or `running` after 90 seconds, and the same command
   again follows it. The command handles that polling because every host shares the agents' instructions.
-  A result is handed over once and only while the job's starting inputs still match. For a replay that
-  includes Maestro helpers. A run that a driver conducts has no jobs: the
+  A result is handed over once and only while the job's starting inputs still match. Repository files, replay
+  flows (including Maestro helpers) and scenario patches have separate keys. Input changes during the job give
+  it one retry, since a build may rewrite a tracked input itself. If inputs change again, the command exits with
+  `stale_inputs` and names the affected inputs. A change after the job ended starts a fresh attempt.
+  A run that a driver conducts has no jobs: the
   driver waits by itself. `emulator --wait` and `--wait-free` keep no state, so they are only cut short (`waiting`).
 - **A device goes back with its Copilot process.** The lease keeps the process that the stages keep, so a closed
   editor frees the device at once instead of after three hours. That process is one per editor: closing one chat

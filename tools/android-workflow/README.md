@@ -57,7 +57,7 @@ How the workflow runs (stages, agents, levels, stops) is described in one place 
 | `review run --target APP --pr N [--agent claude\|codex]` | Optional review driver. Starts the worktree, runs the checks handed out by `review next`, and writes a local draft. `review run --target WT` resumes the same worktree. Setup or missing context that needs the session is returned as a handoff. Reuse the original provider to resume running checks. The result carries a draft ID for preview. Publication stays in the existing review flow. |
 | `review inbox [--wait] \| launch --pr N --target APP` | Lists the open PRs that request your review and opens each in its own terminal tab. [Details](#review-inbox-and-launch) |
 | `review follow --pr N --target APP [--follow run\|start\|stop\|status]` / `review finish --pr N --target APP --approved` | Follows a reviewed PR with no model: new commits start a new round, an approval or a merge cleans up. [Details](#review-follow-and-finish) |
-| `review second --target APP` | The second Reviewer on another provider (`review.second_engine`, `panel.py`): reads `RUN/review.second.request.json` (written by `next`), runs the `aw-reviewer` role headless (`codex exec` or `claude -p --agent aw-reviewer`, up to 60 min, no session variables of the caller) and checks that it wrote a valid `RUN/review.second.json`, stamped `reviewed_by`. A run with no valid review is recorded as `failed`, and the next `next` spawns the second Reviewer on the host instead, once. Exit 1 unless `done`. In a GitHub Copilot chat: `--detach` runs it in a process of its own and answers at once (`next --wait` follows it), and `--refused "<answer>"` records that Copilot's subagent tool did not take `review.second_model`, so the next `next` hands the second Reviewer out on the chat's model with a `warning` |
+| `review second --target APP` | The second Reviewer on another provider (`review.second_engine`, `panel.py`): reads `RUN/review.second.request.json` (written by `next`), runs the `aw-reviewer` role headless (`codex exec` or `claude -p --agent aw-reviewer`, up to 60 min, no session variables of the caller) and checks that it wrote a valid `RUN/review.second.json`, stamped `reviewed_by`. A run with no valid review is recorded as `failed`, and the next `next` spawns the second Reviewer on the host instead, once. A review of a superseded source tree is requested again before merging findings. In a GitHub Copilot chat, `--detach` returns `started` or the existing `running` process (`next --wait` follows it). `--refused "<answer>"` records that Copilot's subagent tool did not take `review.second_model`, so the next `next` hands the second Reviewer out on the chat's model with a `warning` |
 | `autopilot start\|status\|pause\|resume\|stop --target APP [--agent claude\|codex] [--dry-run]` | A supervisor in the background that keeps your PRs watched, opens reviews and starts the next tickets in their own tabs. [Details](#autopilot) |
 | `work launch --ticket ID --title "…" [--agent claude\|codex] [--dry-run] \| work status --target APP` | The autopilot's tickets: opens one in a new tab, or lists what is in progress and what may start again. [Details](#work) |
 | `review measure --pr N [--mode pr\|workflow] \| stats [--repo owner/name] [--mode M] [--since-days N] --target APP` | How precise the review is: what people commented on a closed PR against what we found. [Details](#review-measure-and-stats) |
@@ -183,6 +183,10 @@ update-spec --target APP --surfaces ui --acceptance "a|b"
   `device_kind`; `phone` clears it): the run's device steps take a tablet AVD.
 - `--perf-level 0|1|2|none --perf-reason "…"` sets the performance level the CLI computed (`ticket-spec.json` →
   `perf.override`; later refreshes keep it, a reason is required).
+- `--reproduction "…"` saves the steps that show a bug and what happens (`ticket-spec.json` → `reproduction`; an empty
+  one is refused). A bug without it waits: `next` asks for it, and goes on to the Planner once it is saved here or by
+  `start --reproduction "…"`. Saving or editing the reproduction alone leaves the Planner step pending. If the spec
+  cannot be read, `next` reports the error before advancing. Steps in the ticket's text count once saved in the spec.
 - The answer carries `perf`: the level the new surfaces and AC settle, its reason and, at 1+, `read`.
 
 ### base
@@ -293,6 +297,11 @@ run --target APP [--id ID --title T [--description-file FILE] [--type bug --repr
   (a ready PR with `watch.auto_merge` off is announced once and stays watched); an unexpected error in the
   driver ends it `crashed` (the error and its line in `why`, the traceback in `driver.log`, its agents stopped
   and its claim released) so the session takes the run over with `next`; a zombie pid counts as no driver.
+- When `pr feedback` validates changes, the driver starts the Implementer with those change IDs. Once the
+  Implementer returns, `next` runs the checks for the changed source before delivery. When the same comments
+  or checks come back after `MAX_SAME_RESUME` rounds, it asks the developer how to go on.
+- A driver watching a PR reloads itself when the kit's code changes: same process id, session and claim, only
+  between rounds with no question open, and only onto code that starts.
 - Every step off the deterministic path (a refused `--returned`, a command that needed the model, a `next` with
   no handler, a stuck question, a crash) is appended to `RUN/driver/anomalies.jsonl` and counted in `--status`
   (`anomalies`); the e2e evals require none.
@@ -311,19 +320,26 @@ run --target APP [--id ID --title T [--description-file FILE] [--type bug --repr
   took, the PR, the merge) or `full` (every step of `driver.log`) answer `event: progress` with `lines`,
   `skipped` and the next `since`, from a cursor in `RUN/driver/await-cursor.json` so no line is relayed twice;
 - `--since N` starts after line N instead; `--await` alone does that wait (`--limit` answers `timeout`),
-  `--answer` answers and waits again, `--status` reads, `--stop` stops it and every agent it started.
+  `--answer` answers and waits again, `--status` reads (both waits and `--status` also report the end of a run
+  whose merged worktree is gone), `--stop` stops it and every agent it started.
 - The driver belongs to the interactive agent session that started it (Claude Code or Codex, found among the
   command's parents; a headless `claude -p`/`codex exec` and `--detach` tie it to none): when that session
   closes, the driver stops its agents, gives the device back and ends `cancelled`, resumable with `CLI run
   --target T`.
 - `--tell TEXT` is a note from the developer (`RUN/driver/notes.jsonl`): a Planner, Tech Lead or Implementer at
   work is stopped and resumed with it; once the code is written it becomes one more Implementer round (logged
-  as the Implementer's, then a new gate and review; after the PR, pushed with `deliver --keep-body`); every
+  as the Implementer's, then a new gate and review; after the PR, pushed with `deliver --keep-body`, together
+  with any PR feedback still open, whose reviewers then get their replies); every
   later agent's prompt lists all notes as requirements.
 - A restarted driver reads `RUN/driver/state.json`: an agent still alive is waited on, one that returned is
   logged, one that was cut off is resumed.
 - One line per step in `RUN/driver/driver.log`, and the same events plus each agent's actions in the live feed
   `CLI watch` draws. `orchestrator.mode: llm` answers `status: llm`.
+- **`claude` or `codex` not on PATH**: with no setting that asks for the driver, `run` answers `status: llm` (`why`
+  names the command it looked for, and `note` says what to do when the CLI cannot tell which chat it is in). A driver
+  asked for (`--host`, `--serve`, `orchestrator.mode: driver`, `orchestrator.host` or their environment variables) is
+  an error before anything starts, including in Copilot when an explicit host is configured. To run in the chat,
+  prefix the command with `ANDROID_WORKFLOW_ORCHESTRATOR_MODE=llm` and omit `--serve`.
 
 ### watch
 
@@ -448,7 +464,8 @@ device scaffold|build|install|release|again --target APP [--serial S] [--detach]
 - In a GitHub Copilot chat a `build`, `install`, `replay`, `login` or `scenario` that takes more than about 90
   seconds answers `running` and goes on by itself; the same command again follows it and answers its result.
   If the source, a replay's flows or helpers, or a scenario's patch changed since the job started, the
-  repeated command runs again for the current inputs.
+  repeated command runs again for the current inputs. Changes during a job trigger one automatic retry.
+  If inputs change during that retry too, it exits with `stale_inputs` and lists the affected inputs.
 - `install`: that APK `adb install`ed inside the device's lease, with its sha256 (Setup's Gradle install task
   only when there is no `build` command or it wrote no APK).
 - `release`: give back this run's device lease (a command still on the device keeps it until it exits). A
@@ -513,6 +530,7 @@ emulator … --wait-free [--for perf|tablet] [--min-api N]
 
 - Blocks until this run has a booted device of its own (another run finishes and gives one back, or one more
   emulator boots). In a GitHub Copilot chat, without `--timeout`, it answers `waiting` after 90 seconds: run it again.
+  For a late before capture, the workflow supplies the remaining device wait budget, capped at 90 seconds per call.
 - `--for tablet` (or the Planner's `update-spec --device-kind tablet`, or `device_kind: "tablet"` in
   review-spec.json) takes a tablet screen (smallest width >= 600 dp): a free tablet, else a tablet AVD starts
   (an idle phone of a full pool is closed to make room), else it waits for the run holding one; with no tablet
@@ -781,7 +799,7 @@ pr inbox [--once|--wait] | pr launch --pr N --target APP
 ### dashboard
 
 ```text
-dashboard [--since DAYS] [--workflow development|review|triage] [--app APP] [--format html|md|json] [--codex-usd-per-credit N] [--out PATH] [--no-open] [--share] [--store DIR]
+dashboard [--since DAYS] [--workflow development|review|triage] [--app APP] [--format html|md|json] [--codex-usd-per-credit N] [--out PATH] [--no-open] [--share] [--store DIR] [--live]
 ```
 
 - What the workflows did over a period (`dashboard.py`), from the retro records (`--since 30` by default, `0`
@@ -796,8 +814,12 @@ dashboard [--since DAYS] [--workflow development|review|triage] [--app APP] [--f
 - `--share` leaves them out and writes hashes and counts only. Writes `dashboard.<format>` (or
   `dashboard-share.<format>`) under the state folder's `dashboard/` or at `--out`; HTML is one self-contained
   file with inline SVG and opens in the browser unless `--no-open`.
-- Shows estimated cost by provider and stage, pricing coverage (priced measurements over all measurements),
-  published reviews, and the median, p90 and sample size of finished runs with a full price estimate.
+- With `--live`, the CLI creates a local `index.html` and opens it unless `--no-open`. Each workflow capture
+  updates the report file beside it. Open or reload the HTML to load that report with a loading indicator.
+  The CLI exits after opening the file. The standard HTML, Markdown and JSON exports are snapshots.
+- Shows estimated cost by provider, ticket and stage, pricing coverage (priced measurements over all measurements),
+  published reviews, and the median, p90 and sample size of finished runs with a full price estimate. Ticket
+  totals sum measured runs in the selected period. The run table keeps each launch and its measurement time.
 - The attempt table shows per-launch models, requests, input with and without cache, output and the local
   commit. Uncached input includes the tokens written to the cache.
 - Captured drafts and unfinished runs contribute to spend. Observed US$ per published review divides all priced
@@ -936,11 +958,11 @@ Every key of `.ai/android-workflow.json` (all may be left out; Setup writes the 
 | `autopilot.max_new_per_day` | `8` | new tickets the autopilot launches per day; `0`: no limit |
 | `autopilot.max_launches_per_ticket` | `3` | a ticket whose session ended with no PR is launched again by itself, at least an hour after the launch and its run's last change, up to this many launches in all; `1`: never again |
 | `autopilot.keep_awake` | `true` | macOS: `caffeinate -i` for as long as the supervisor runs |
-| `orchestrator.mode` | `auto` | `CLI run`: `auto` is `llm` in a GitHub Copilot chat (unless `--host` or `ANDROID_WORKFLOW_DRIVER_HOST` names a driver host) and `driver` everywhere else; `driver` runs a ticket's loop in code (`driver.py`), from `start` to the merge, with the agents headless and no orchestrator session; `llm` answers `status: llm` and the session loops on `next` itself, as before. `ANDROID_WORKFLOW_ORCHESTRATOR_MODE` wins (evals) |
+| `orchestrator.mode` | `auto` | `CLI run`: `auto` is `llm` in a GitHub Copilot chat (unless `--host` or `ANDROID_WORKFLOW_DRIVER_HOST` names a driver host) and where the driver's `claude` or `codex` is not installed and no setting asks for it, and `driver` everywhere else; `driver` runs a ticket's loop in code (`driver.py`), from `start` to the merge, with the agents headless and no orchestrator session; `llm` answers `status: llm` and the session loops on `next` itself, as before. `ANDROID_WORKFLOW_ORCHESTRATOR_MODE` wins (evals) |
 | `orchestrator.step_model` | `sonnet` | The model of the driver's judgment steps (the AC of an express ticket, a Figma frame, a command with a placeholder, an answer shape the driver does not know) and of the ticket read before `start` |
 | `orchestrator.progress` | `silent` | What wakes the developer's session while `CLI run` drives a ticket: `silent` (zero tokens: a question or the end; the run shows in the aw-live pane of Claude Code and in `CLI watch`), `milestones` (also each agent's verdict, a default taken, the PR and the merge: one short turn each) or `full` (every step of `driver.log`). The project's config wins over `~/.config/android-workflow/config.json`; `ANDROID_WORKFLOW_PROGRESS` wins over both |
 | `orchestrator.permission_mode` | `auto` | The driver's headless agents' permission mode (`claude -p --permission-mode`): `auto` or `dontAsk`, under the developer's allowlist and hooks. `bypassPermissions` is refused |
-| `orchestrator.host` | `claude` | Where the driver runs its agents: `claude` (`claude -p --agent aw-…`) or `codex` (`codex exec` with the role file); `CLI run --host` and `ANDROID_WORKFLOW_DRIVER_HOST` win; unset, the agent running `CLI run` when it is Claude Code or Codex (a run started from Codex stays on Codex), else `claude`: a run started from Cursor or Gemini needs `claude` installed |
+| `orchestrator.host` | `claude` | Where the driver runs its agents: `claude` (`claude -p --agent aw-…`) or `codex` (`codex exec` with the role file); `CLI run --host` and `ANDROID_WORKFLOW_DRIVER_HOST` win; unset, the agent running `CLI run` when it is Claude Code or Codex (a run started from Codex stays on Codex), else `claude`. When it is set and its command is not installed, `CLI run` stops with an error |
 | `office.alerts.sound`, `office.alerts.notify` | `true`, `true` | When a run waits for the developer (a Planner question, or `next`/`review next`/`triage next` answered `ask_user`): `sound` lets the office page ring once per new wait (the page's bell button mutes it in this browser; browsers play sound only after a first click on the page); `notify` posts one macOS notification per new question (`osascript`; never in tests, evals or with `ANDROID_WORKFLOW_NO_NOTIFY`). The tab title counts the runs waiting and the favicon gets a red mark either way |
 | `watch.auto_merge` | `true` | `pr`: merge when ready; `false` leaves the merge to the developer. The driver then says the PR is ready and keeps watching new feedback until it is merged or closed; a session that runs the watch without the driver (`orchestrator.mode: llm`, `--watch`) says so and stops |
 | `watch.post_replies` | `true` | `pr reply`: post answers on the PR; `false` holds each answer (`held`) until the developer's OK (`pr reply --item ID --approved`); fixes are still pushed |
@@ -1001,11 +1023,17 @@ this app, and each of its requests goes to the run it named last (the turns just
 the first run it names). A session the driver started is its own: one whose first prompt carries
 `AW_DRIVER=1` counts for the stage its `AW_STAGE=` names, one with `AW_DRIVER=step` for `orchestrator`.
 `cost.codex` keeps attributed Codex tokens, requests, models and estimated Standard credits. The
-collector binds driver prompts to the full run path and uses the parent session for child threads.
-An interactive session needs an identifiable workflow invocation and a single run path. Its
-measurement is marked partial. Forked history and repeated cumulative counters are excluded.
+collector uses the parent session for child threads without their own run ID. Interactive measurements
+remain partial. Forked history and repeated cumulative counters are excluded.
 Models without a known rate still contribute tokens. Claude cost fields and `retro report` keep
 the API dollar estimates. `ANDROID_WORKFLOW_NO_USAGE=1` turns transcript reading off.
+
+Each development start has a run ID. Resuming keeps it. The driver and the Codex PR Watcher carry the ID, and
+workflow commands from an interactive Codex thread associate that thread with the run. Usage from a thread
+shared by multiple runs appears once as coordination outside ticket totals. Older logs still use their paths.
+Retro keeps separate development starts under the same ticket and replaces the old snapshot when it sees the
+same start again. Resumes and actionable PR checks take a short cost snapshot. An open run's costs are partial.
+The merge or close capture includes the latest follow-up, even when its worktree is about to be removed.
 
 The dashboard uses the [Codex Standard credit rates](https://help.openai.com/en/articles/12642688-chatgpt-rate-card-for-plus-pro-and-business).
 The USD benchmark uses the [Enterprise Standard rate card for Codex signed in with ChatGPT](https://help.openai.com/en/articles/20001415-chatgpt-rate-card-for-enterprise-usd-pricing) and requires model totals covering the measured tokens. Both reflect standard token rates. They exclude account fees, discounts and speed multipliers.
@@ -1027,10 +1055,10 @@ uses each role's `model` and `model_reasoning_effort` in `.codex/agents/aw-*.tom
 resuming an agent. Planner and Reviewer use `gpt-6.2-sol` with high reasoning, Implementer
 uses `gpt-6.1-terra` with medium reasoning and Delivery uses `gpt-6-luna` with low reasoning.
 If a named Codex role is unavailable in a session, `CLI codex-agent` starts it with the same profile.
-From Cursor and Gemini, `CLI run` starts `claude` by default, so it must be installed (`orchestrator.host`); with
-`orchestrator.mode: llm` the session runs the agents itself, on the session model.
-GitHub Copilot: every agent runs on the model selected in the chat, or on the one `Auto` picked;
-`.copilot/agents/aw-*.md` name none. With `review.second_engine: other`
+From Cursor and Gemini, `CLI run` starts `claude` when it is installed (`orchestrator.host`); when it is not, or with
+`orchestrator.mode: llm`, the session runs the agents itself, on the session model.
+GitHub Copilot agents use the model selected in the chat or picked by `Auto`. The kit's `.copilot/agents/aw-*.md`
+files leave the model unset. With `review.second_engine: other`
 the panel's second Reviewer runs on the other provider (Codex `gpt-6.2-sol` under Claude Code, Opus
 under Codex), headless through `CLI review second`. Setup runs on the strong tier because
 it runs once per build configuration and every later run trusts what it records.

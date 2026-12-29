@@ -705,9 +705,16 @@ def _panel_focus() -> str:
     return FOCUS["first"]
 
 
+def _head_tree(target: Path, context: dict[str, Any]) -> str | None:
+    if not context.get("head"):
+        return None
+    tree = _git(target, "rev-parse", f"{context['head']}^{{tree}}")
+    return tree.stdout.strip() if tree.returncode == 0 else None
+
+
 def _second_entry(target: Path, agent_dir: Path, context: dict[str, Any], ticket_read: list[str], reason: str,
                   escalated: bool, unverified: list[str] | None = None, remote: bool = True,
-                  write: bool = True) -> dict[str, Any]:
+                  write: bool = True, *, refresh: bool = False) -> dict[str, Any]:
     """The second Reviewer's `run` entry: the diff, the claims and the ticket, never the first review. On
     another provider (`review.second_engine`) it is a background `command` instead of an agent. It reads a
     copy of the context without the author's text and everyone's comments, so it judges the code alone."""
@@ -716,10 +723,11 @@ def _second_entry(target: Path, agent_dir: Path, context: dict[str, Any], ticket
     if write:
         _write(agent_dir / SECOND_CONTEXT_FILE, {key: value for key, value in context.items() if key not in NOT_FOR_SECOND})
     entry = {**panel.second_spawn(reason, escalated, unverified), "mode": "pr", "stage": None,
+             "tree": _head_tree(target, context),
              "read": [f"RUN/{SECOND_CONTEXT_FILE}", f"RUN/{SPEC_FILE}", *ticket_read,
                       *[item["diff"] for item in context.get("copies") or []]]}
     entry["never_read"] = [*entry["never_read"], f"RUN/{CONTEXT_FILE}"]
-    return panel.remote(target, agent_dir, entry, write=write) if remote else entry
+    return panel.remote(target, agent_dir, entry, write=write, refresh=refresh) if remote else entry
 
 
 def _current_panel(context: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]:
@@ -736,7 +744,7 @@ def _panel_choice(target: Path, agent_dir: Path, context: dict[str, Any], state:
 
     decision = panel.decide(target, context["base"], context["head"], copies=len(context.get("copies") or []))
     if record:
-        panel.forget_request(agent_dir)
+        panel.forget_request(target, agent_dir)
         state["panel"] = {"head": context["head"], "size": decision["size"], "reason": decision["reason"],
                           "score": decision["score"], "signals": decision["signals"], "mode": decision["mode"],
                           "second": "started" if decision["size"] == 2 else None}
@@ -761,6 +769,10 @@ def _panel_step(target: Path, agent_dir: Path, context: dict[str, Any], state: d
     if not panel:
         return None
     if panel.get("second") == "started":
+        tree = _head_tree(target, context)
+        if rules.stale_second(agent_dir, tree):
+            return _second_entry(target, agent_dir, context, ticket_read, "the source changed during the second review",
+                                 bool(panel.get("escalated")), write=record, refresh=True)
         if rules.detached(agent_dir):
             return "waiting"
         failed = rules.remote_failed(agent_dir)
@@ -770,11 +782,11 @@ def _panel_step(target: Path, agent_dir: Path, context: dict[str, Any], state: d
             entry = _second_entry(target, agent_dir, context, ticket_read, str(panel.get("escalated") or panel.get("reason")),
                                   bool(panel.get("escalated")), write=False)
             if record:
-                rules.mark_fallback(agent_dir)
+                rules.mark_fallback(target, agent_dir)
             return entry
         if not record:
             return None
-        merged = rules.merge_files(agent_dir, {k: v for k, v in panel.items() if k not in {"second", "head"}})
+        merged = rules.merge_files(agent_dir, {k: v for k, v in panel.items() if k not in {"second", "head"}}, tree=tree)
         if merged is None:
             return {**_second_entry(target, agent_dir, context, ticket_read,
                                     f"RUN/{rules.SECOND_FILE} is not valid JSON", False, remote=False), "resume": True}
@@ -1059,6 +1071,9 @@ def start(main_target: Path, pr_ref: str, worktree: Path | None = None, download
     previous_head = state.get("head")
     delta_files: list[str] = []
     if previous_head and previous_head != head:
+        from android_workflow.panel import forget_request
+
+        forget_request(path, agent_dir)
         since = delta_start(path, previous_head, base)
         state["delta_from"] = since
         diff = _git(path, "diff", since, head).stdout
@@ -1827,7 +1842,7 @@ def _device_step(target: Path, agent_dir: Path, record: bool,
     if entry.get("status") == "completed" and verdict in {"pass", "fail", "blocked", "partial"}:
         if verdict in {"pass", "partial"}:
             spec = read_json(agent_dir / "ticket-spec.json")
-            late = decide._late_before(target, agent_dir, spec, load_state(target), record)
+            late = decide._late_before(target, agent_dir, spec, load_state(target), record, "review-decisions.jsonl")
             if late:
                 late["then"] = "CLI review next --target TARGET"
                 return late
@@ -2237,7 +2252,7 @@ def _before_missing(agent_dir: Path) -> str:
     if replayed.get("reason") or replayed.get("status") not in (None, "replayed", "partial"):
         return str(replayed.get("reason") or f"replay {replayed.get('status')}")
     note = str(_read(agent_dir / "run-state.json").get("device_before") or "")
-    return re.sub(r"^(late:\s*)?(skipped:?\s*)?", "", note).strip()
+    return re.sub(r"^(late:\s*)?(skipped[:,]?\s*)?", "", note).strip()
 
 
 def device_line(agent_dir: Path, status: str, report: str) -> str:
@@ -3763,14 +3778,16 @@ def dispatch(target: Path, args: Any) -> tuple[dict[str, Any], int]:
         if args.dry_run and (returned or args.wait):
             raise ValueError("--returned and --wait record; leave out --dry-run")
         if args.dry_run:
-            return panel.tell(agent_dir_for(target), next_action(target, record=False, no_device=args.no_device),
-                              record=False), 0
-        answer = answer_after(target, lambda record: next_action(target, record=record, no_device=args.no_device),
-                              returned=returned, wait=args.timeout if args.wait else None,
-                              conductor=args.conductor)
-        if getattr(args, "drive", False):
+            answer = next_action(target, record=False, no_device=args.no_device)
+        else:
+            answer = answer_after(target, lambda record: next_action(target, record=record, no_device=args.no_device),
+                                  returned=returned, wait=args.timeout if args.wait else None,
+                                  conductor=args.conductor)
+        if answer.get("next") == "start":
+            return answer, 0
+        if not args.dry_run and getattr(args, "drive", False):
             answer = drive(target, answer, no_device=args.no_device)
-        return panel.tell(agent_dir_for(target), answer), 0
+        return panel.tell(agent_dir_for(target), answer, record=not args.dry_run), 0
     if action == "ci":
         return ci(target), 0
     if action == "draft":

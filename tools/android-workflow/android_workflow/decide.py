@@ -567,13 +567,25 @@ def _choose(agent_dir: Path, level: str) -> None:
 def _decide(target: Path, agent_dir: Path, no_device: bool, no_watch: bool = False, record: bool = True) -> dict[str, Any]:
     from android_workflow.cli import (
         implementation_errors,
+        leave_reproduction_gate,
         load_state,
+        read_json,
         recorded_verdict,
+        run_lock,
         source_fingerprint,
     )
 
-    state = load_state(target)
-    spec = _read(agent_dir / "ticket-spec.json")
+    with run_lock(target):
+        state = load_state(target)
+        spec_path = agent_dir / "ticket-spec.json"
+        if state.get("status") == "escalated" and state.get("current_stage") == "T3":
+            try:
+                spec = read_json(spec_path)
+            except (OSError, ValueError) as error:
+                raise ValueError(f"cannot read {spec_path}: {error}") from error
+            leave_reproduction_gate(target, state, spec, record)  # saved after the run stopped for it
+        else:
+            spec = _read(spec_path)
     stages = state.get("stages") or {}
     no_device = no_device or bool(state.get("no_device"))  # `start --no-device`: the developer's flag, recorded
     if state.get("status") == "paused" and state.get("pending_question"):
@@ -583,7 +595,11 @@ def _decide(target: Path, agent_dir: Path, no_device: bool, no_watch: bool = Fal
         return _answer("ask_user", "a business question is open", question=question,
                        then=f'CLI resume --target TARGET --question-id {question.get("id")} --answer "…"')
     if state.get("status") == "escalated" and state.get("current_stage") == "T3":
-        return _answer("ask_user", "a bug needs a reproduction before planning",
+        return _answer("ask_user", "a bug needs a reproduction before planning, and this run has none saved "
+                                   "(`reproduction` in RUN/ticket-spec.json)",
+                       question="Which steps show the bug, and what happens?",
+                       how="when the ticket's text or a device run has them, save those without asking: they do not count "
+                           "until they are saved",
                        then='CLI update-spec --target TARGET --reproduction "…", then next')
 
     missing = missing_artifact_step(target, agent_dir, stages, record)
@@ -1543,11 +1559,11 @@ def device_wait_max_seconds(target: Path) -> float:
         return float(DEVICE_WAIT_MAX_SECONDS)
 
 
-def device_waiting_since(agent_dir: Path) -> float | None:
+def device_waiting_since(agent_dir: Path, log: str = DECISIONS_FILE) -> float | None:
     """When the current stretch of `wait_device` answers began: the trailing decisions that are only waits
     (`wait_device`, `wait`, `wait_prebuild`). Any other answer, an `ask_user` included, ends a stretch."""
     try:
-        lines = (agent_dir / DECISIONS_FILE).read_text(encoding="utf-8").splitlines()
+        lines = (agent_dir / log).read_text(encoding="utf-8").splitlines()
     except OSError:
         return None
     since = None
@@ -1563,9 +1579,14 @@ def device_waiting_since(agent_dir: Path) -> float | None:
     return since
 
 
+def _device_wait_remaining(target: Path, agent_dir: Path, log: str = DECISIONS_FILE) -> float:
+    since = device_waiting_since(agent_dir, log)
+    elapsed = max(0.0, time.time() - since) if since is not None else 0.0
+    return device_wait_max_seconds(target) - elapsed
+
+
 def _waited_too_long(target: Path, agent_dir: Path) -> bool:
-    since = device_waiting_since(agent_dir)
-    return since is not None and time.time() - since > device_wait_max_seconds(target)
+    return _device_wait_remaining(target, agent_dir) <= 0
 
 
 def _bounded_wait(target: Path, agent_dir: Path, waiting: dict[str, Any], renders: bool,
@@ -1603,10 +1624,10 @@ def _bounded_wait(target: Path, agent_dir: Path, waiting: dict[str, Any], render
 
 
 def _late_before(target: Path, agent_dir: Path, spec: dict[str, Any], state: dict[str, Any],
-                 record: bool) -> dict[str, Any] | None:
+                 record: bool, log: str = DECISIONS_FILE) -> dict[str, Any] | None:
     """The `before` the run could not take while the Implementer worked (no base APK yet, or the
     device was busy): the `after` round saved its flows, so the base APK replays them by code, with
-    no agent. Visual changes only, once per run."""
+    no agent. Visual changes only, once per run. `log`: where the caller records its decisions."""
     from android_workflow import copilot, device_jobs
 
     serial = device_jobs.replaying_before(agent_dir) if state.get("device_before") == "late: replaying" else None
@@ -1647,8 +1668,11 @@ def _late_before(target: Path, agent_dir: Path, spec: dict[str, Any], state: dic
     if waiting is not None:
         if waiting["why"].startswith(BOOTING) or waiting["next"] == "ask_user":
             return waiting
-        if waiting["next"] == "wait_device" and copilot.active() and not _waited_too_long(target, agent_dir):
-            return waiting
+        if waiting["next"] == "wait_device" and copilot.active():
+            remaining = _device_wait_remaining(target, agent_dir, log)
+            if remaining > 0:
+                waiting["command"] += f" --timeout {min(remaining, copilot.WAIT_BLOCK):g}"
+                return waiting
         reason = reason or waiting.get("reason") or waiting["why"]
     if not serial:
         if record:
@@ -1754,7 +1778,18 @@ def _panel_step(target: Path, agent_dir: Path, state: dict[str, Any], review: di
     panel = state.get("panel") or {}
     if not panel:
         return None
+    tree = review.get("reviewed_tree") or ((state.get("stages") or {}).get("T6") or {}).get("reviewed_tree")
     if panel.get("second") == "started":
+        if panel_rules.stale_second(agent_dir, tree):
+            why = "the source changed during the second review: review this tree again"
+            entry = panel_rules.remote(target, agent_dir, {
+                **panel_rules.second_spawn(why, bool(panel.get("escalated"))), "mode": "full", "tree": tree,
+            }, write=record, refresh=True)
+            if record:
+                append_stage_log(agent_dir, "T6", "panel", "cli", why)
+            if copilot.active() and entry.get("command"):
+                return _answer("wait", why, command=entry["command"], then="CLI next --target TARGET")
+            return _spawn("aw-reviewer", why, **{key: value for key, value in entry.items() if key not in {"agent", "why"}})
         detached = panel_rules.detached(agent_dir)
         if detached:
             return _answer("wait", detached["why"], then="CLI next --target TARGET" if "command" in detached else None,
@@ -1764,7 +1799,7 @@ def _panel_step(target: Path, agent_dir: Path, state: dict[str, Any], review: di
         if not failed and (agent_dir / panel_rules.SECOND_FILE).is_file():
             if not record:
                 return _answer("merge", "the second Reviewer is done: its findings join review.json")
-            merged = panel_rules.merge_files(agent_dir, {k: v for k, v in panel.items() if k != "second"})
+            merged = panel_rules.merge_files(agent_dir, {k: v for k, v in panel.items() if k != "second"}, tree=tree)
             if merged is None:
                 return _spawn("aw-reviewer", f"RUN/{panel_rules.SECOND_FILE} is not valid JSON: the second Reviewer "
                               "writes it again", role="second", resume=True, writes=f"RUN/{panel_rules.SECOND_FILE}")
@@ -1774,9 +1809,9 @@ def _panel_step(target: Path, agent_dir: Path, state: dict[str, Any], review: di
         if failed:
             entry = panel_rules.remote(target, agent_dir, {**panel_rules.second_spawn(
                 str(panel.get("escalated") or panel.get("reason")), bool(panel.get("escalated"))), "mode": "full",
-                "tree": review.get("reviewed_tree")}, write=False)
+                "tree": tree}, write=False)
             if record:
-                panel_rules.mark_fallback(agent_dir)
+                panel_rules.mark_fallback(target, agent_dir)
             return _spawn("aw-reviewer", "the second Reviewer did not run as configured: spawn it here"
                           if copilot.active() else "the second Reviewer on another provider failed: spawn it here",
                           **{key: value for key, value in entry.items() if key not in {"agent", "why"}})
@@ -1787,11 +1822,11 @@ def _panel_step(target: Path, agent_dir: Path, state: dict[str, Any], review: di
         failed = panel_rules.remote_failed(agent_dir)
         entry = panel_rules.remote(target, agent_dir, {**panel_rules.second_spawn(
             str(panel.get("escalated") or panel.get("reason")), bool(panel.get("escalated"))), "mode": "full",
-            "tree": review.get("reviewed_tree")}, write=record)
+            "tree": tree}, write=record)
         if record:
             _set_panel(target, second="started")
             if failed:
-                panel_rules.mark_fallback(agent_dir)
+                panel_rules.mark_fallback(target, agent_dir)
         return _spawn("aw-reviewer", "the second Reviewer's session stopped: review again",
                       **{key: value for key, value in entry.items() if key not in {"agent", "why"}})
     if panel.get("size") == 1 and not panel.get("checked"):
@@ -1807,10 +1842,10 @@ def _panel_step(target: Path, agent_dir: Path, state: dict[str, Any], review: di
         append_stage_log(agent_dir, "T6", "panel", "cli", f"second reviewer: {reason}")
         spawn = {key: value for key, value in panel_rules.remote(target, agent_dir, {
                      **panel_rules.second_spawn(reason, escalated=True, unverified=unverified or None),
-                     "tree": review.get("reviewed_tree"), "mode": "full"}).items()
+                     "tree": tree, "mode": "full"}).items()
                  if key not in {"agent", "why", "tree", "mode"}}
         return _spawn("aw-reviewer", "the first review asks for a second reviewer: " + reason, mode="full",
-                      **spawn, tree=review.get("reviewed_tree"))
+                      **spawn, tree=tree)
     return None
 
 

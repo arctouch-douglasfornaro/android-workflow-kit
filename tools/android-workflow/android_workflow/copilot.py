@@ -148,7 +148,12 @@ def foreground(target: Path, answer: dict[str, Any]) -> dict[str, Any]:
         answer["command"] = wait
     elif step in {"wait_prebuild", "wait_device"} and "--wait" in str(answer.get("command")):
         # Nothing is at work yet that `next --wait` could follow: this command starts the build or takes the device.
-        answer["command"] = f"{re.sub(r' --timeout [0-9]+', '', answer['command'])} --timeout {WAIT_BLOCK}"
+        command = answer["command"]
+        timeout = re.search(r" --timeout (\S+)", command)
+        if timeout is None:
+            answer["command"] += f" --timeout {WAIT_BLOCK}"
+        elif float(timeout[1]) > WAIT_BLOCK:
+            answer["command"] = f"{command[:timeout.start(1)]}{WAIT_BLOCK}{command[timeout.end(1):]}"
         answer["then"] = "CLI next --target TARGET, also when it answers `running` or `busy`"
     elif step == "replay_before":
         answer["then"] = f"the same command again while it answers `running`, then {answer['then']}"

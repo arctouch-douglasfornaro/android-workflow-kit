@@ -24,6 +24,7 @@ in a `warning` with who reviews instead.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -48,7 +49,7 @@ NAMES = {"codex": "Codex", "claude": "Claude Code", COPILOT: "GitHub Copilot"}
 CHAT_MODEL = "the chat's model"
 SECOND_RUNNING = "the second Reviewer is reviewing in a process of its own"
 DETACH = "CLI review second --target TARGET --detach"
-START_SECONDS = 15.0  # how long `review second --detach` waits to see its run recorded
+SECOND_WORKER_RUN = "AW_SECOND_WORKER_RUN"  # bind the detached child to the run that claimed its PID
 SECOND_TIMEOUT_SECONDS = 3600
 DEFAULT_THRESHOLD = 4
 FOCUS = {
@@ -263,15 +264,25 @@ def second_spawn(reason: str, escalated: bool, unverified: list[str] | None = No
 
 
 def remote(target: Path, agent_dir: Path, entry: dict[str, Any], host: str | None = None,
-           write: bool = True) -> dict[str, Any]:
+           write: bool = True, *, refresh: bool = False) -> dict[str, Any]:
     """`entry` (a second Reviewer's spawn) as a background command on another provider when
     `review.second_engine` asks for one; `entry` unchanged otherwise, or once that run has failed.
     `write` False (a dry `next`): the answer only, no request file."""
-    host = host or _host()
+    from android_workflow.cli import run_lock
+
+    with run_lock(target, agent_dir) if write else contextlib.nullcontext():
+        if write and refresh and stale_second(agent_dir, entry.get("tree")):
+            (agent_dir / REQUEST_FILE).unlink(missing_ok=True)
+            (agent_dir / SECOND_FILE).unlink(missing_ok=True)
+        return _remote(target, agent_dir, entry, host or _host(), write, refresh and not write)
+
+
+def _remote(target: Path, agent_dir: Path, entry: dict[str, Any], host: str | None, write: bool,
+            ignore_previous: bool) -> dict[str, Any]:
     if host == COPILOT:
-        return _on_copilot(target, agent_dir, entry, write)
+        return _on_copilot(target, agent_dir, entry, write, ignore_previous)
     engine = second_engine(target, host)
-    previous = _read(agent_dir / REQUEST_FILE)
+    previous = {} if ignore_previous else _read(agent_dir / REQUEST_FILE)
     if previous.get("status") in {"failed", "fallback"}:
         return {**entry, "note": f"the second Reviewer on {previous.get('engine')} failed "
                                  f"({str(previous.get('error') or 'no review')[:160]}): spawn it here instead. "
@@ -291,18 +302,19 @@ def remote(target: Path, agent_dir: Path, entry: dict[str, Any], host: str | Non
                     f"instead of spawning an agent; it writes RUN/{SECOND_FILE}, then CLI next --target TARGET"}
 
 
-def _on_copilot(target: Path, agent_dir: Path, entry: dict[str, Any], write: bool) -> dict[str, Any]:
+def _on_copilot(target: Path, agent_dir: Path, entry: dict[str, Any], write: bool,
+                ignore_previous: bool) -> dict[str, Any]:
     """`remote` in a GitHub Copilot chat, where a command may not outlive a turn and nothing changes in silence:
     Copilot's own subagent (on `second_model` when it is set), a run in a process of its own on another
     provider, or, when that provider is missing or failed, the subagent with a `warning` that says so."""
-    request = _request(agent_dir)
-    if request.get("status") in {"failed", "fallback"}:
-        return {**entry, "warning": _warning(request)}
+    previous = {} if ignore_previous else _request(agent_dir)
+    if previous.get("status") in {"failed", "fallback"}:
+        return {**entry, "warning": _warning(previous)}
     settings = config(target)
     asked, model = settings["asked_engine"] or "same", settings["second_model"]
     wanted = RUNNERS if asked == "other" else (asked,) if asked in RUNNERS else ()
     engine = next((name for name in wanted if shutil.which(name)), None)
-    base = {"host": COPILOT, "requested_at": int(time.time())}
+    base = {"host": COPILOT, "requested_at": int(time.time()), "tree": entry.get("tree")}
     if engine:
         default, effort = codex_profiles.profile("aw-reviewer") if engine == "codex" else ("opus", None)
         model = model or default
@@ -325,7 +337,10 @@ def _on_copilot(target: Path, agent_dir: Path, entry: dict[str, Any], write: boo
                  f"the workflow cannot run it (use {', '.join(ENGINES)} or {COPILOT})") + (" or on PATH" if wanted else "")
         request = {**base, "engine": asked, "model": model, "status": "fallback", "missing": True, "error": error}
         answer = {**entry, "warning": _warning(request)}
-    if write:
+    already_running = previous.get("status") == "running" and all(
+        previous.get(key) == request.get(key) for key in ("engine", "model", "tree")
+    )
+    if write and not already_running:
         _write(agent_dir / REQUEST_FILE, request)
         if answer.get("warning"):
             _log_warning(agent_dir, answer["warning"])
@@ -360,9 +375,10 @@ def _request(agent_dir: Path) -> dict[str, Any]:
 
     request = _read(agent_dir / REQUEST_FILE)
     if running(request) and not _process_alive(request.get("pid")):
-        request = _read(agent_dir / REQUEST_FILE)  # it may have ended well between the two looks
-        if running(request):
-            return {**request, "status": "failed", "error": "its process ended with no review"}
+        current = _read(agent_dir / REQUEST_FILE)  # it may have ended well between the two looks
+        if running(current) and current.get("pid") == request.get("pid"):
+            return {**current, "status": "failed", "error": "its process ended with no review"}
+        return current
     return request
 
 
@@ -380,42 +396,48 @@ def detached(agent_dir: Path) -> dict[str, str] | None:
 def detach_second(target: Path, agent_dir: Path) -> dict[str, Any]:
     """`CLI review second --detach`: the run in a process of its own, for a host whose commands end with the turn
     or the editor. Answers once it is recorded as running (or already over); `next --wait` follows it."""
-    request, then = _request(agent_dir), "CLI next --target TARGET (CLI review next in a PR review)"
-    if request.get("engine") not in RUNNERS or request.get("status") not in {"requested", "running"}:
-        return {"status": "error", "error": f"no second Reviewer is waiting to start on another provider ({REQUEST_FILE})"}
-    if request["status"] == "running":
-        return {"status": "running", "pid": request.get("pid"), "then": then}
-    launcher, log = Path(__file__).resolve().parents[3] / "bin" / "android-workflow", agent_dir / "review.second.log"
-    with log.open("w", encoding="utf-8") as output:
-        child = subprocess.Popen([sys.executable, str(launcher), "review", "second", "--target", str(target)],
-                                 cwd=str(target), stdout=output, stderr=output, stdin=subprocess.DEVNULL,
-                                 start_new_session=True)
-    deadline = time.monotonic() + START_SECONDS
-    while _read(agent_dir / REQUEST_FILE).get("status") == "requested" and child.poll() is None \
-            and time.monotonic() < deadline:
-        time.sleep(0.1)
-    if child.poll() is not None and _read(agent_dir / REQUEST_FILE).get("status") == "requested":
-        error = log.read_text(encoding="utf-8", errors="replace").strip()[-300:] or f"exit {child.returncode}"
-        _write(agent_dir / REQUEST_FILE, {**request, "status": "failed", "error": error})
+    from android_workflow.cli import run_lock
+
+    then = "CLI next --target TARGET (CLI review next in a PR review)"
+    with run_lock(target, agent_dir):
+        request = _request(agent_dir)
+        if request.get("engine") not in RUNNERS or request.get("status") not in {"requested", "running"}:
+            return {"status": "error",
+                    "error": f"no second Reviewer is waiting to start on another provider ({REQUEST_FILE})"}
+        if request["status"] == "running":
+            return {"status": "running", "pid": request.get("pid"), "then": then}
+        launcher = Path(__file__).resolve().parents[3] / "bin" / "android-workflow"
+        log = agent_dir / "review.second.log"
+        with log.open("w", encoding="utf-8") as output:
+            child = subprocess.Popen([sys.executable, str(launcher), "review", "second", "--target", str(target)],
+                                     cwd=str(target), stdout=output, stderr=output, stdin=subprocess.DEVNULL,
+                                     start_new_session=True,
+                                     env={**os.environ, SECOND_WORKER_RUN: agent_dir.name})
+        _write(agent_dir / REQUEST_FILE, {**request, "status": "running", "pid": child.pid})
     return {"status": "started", "pid": child.pid, "log": str(log), "then": then}
 
 
-def refuse_model(agent_dir: Path, said: str) -> dict[str, Any]:
-    """`CLI review second --refused`: Copilot's subagent tool did not take `review.second_model`. The next answer
-    hands the second Reviewer out again on the chat's model, with a warning."""
-    request = _request(agent_dir)
-    if request.get("engine") != COPILOT or request.get("status") != "spawned" or not request.get("model"):
-        return {"status": "error", "error": "no second Reviewer of this run is waiting on a review.second_model of Copilot"}
-    _write(agent_dir / REQUEST_FILE, {**request, "status": "failed", "error": said.strip() or "no reason given"})
+def refuse_model(target: Path, agent_dir: Path, said: str) -> dict[str, Any]:
+    """Record a refused Copilot model so the next answer hands out a fallback."""
+    from android_workflow.cli import run_lock
+
+    with run_lock(target, agent_dir):
+        request = _request(agent_dir)
+        if request.get("engine") != COPILOT or request.get("status") != "spawned" or not request.get("model"):
+            return {"status": "error", "error": "no second Reviewer of this run is waiting on a review.second_model of Copilot"}
+        _write(agent_dir / REQUEST_FILE, {**request, "status": "failed", "error": said.strip() or "no reason given"})
     return {"status": "recorded", "model": request["model"],
             "then": "go on as if the second Reviewer had returned: CLI next --target TARGET, with --returned Reviewer when "
                     "you have not told it yet that the first one returned (CLI review next in a PR review)"}
 
 
-def forget_request(agent_dir: Path) -> None:
-    """A new panel in a GitHub Copilot chat looks again at what is installed and configured."""
-    if _host() == COPILOT:
+def forget_request(target: Path, agent_dir: Path) -> None:
+    """Retire the previous panel's request and artifact before deciding a new one."""
+    from android_workflow.cli import run_lock
+
+    with run_lock(target, agent_dir):
         (agent_dir / REQUEST_FILE).unlink(missing_ok=True)
+        (agent_dir / SECOND_FILE).unlink(missing_ok=True)
 
 
 def tell(agent_dir: Path, answer: dict[str, Any], record: bool = True) -> dict[str, Any]:
@@ -455,16 +477,19 @@ def remote_failed(agent_dir: Path) -> bool:
     return _request(agent_dir).get("status") == "failed"
 
 
-def mark_fallback(agent_dir: Path) -> None:
+def mark_fallback(target: Path, agent_dir: Path) -> None:
     """The host's own second Reviewer was named after a failed run elsewhere: wait for it, never twice."""
-    request = _request(agent_dir)
-    if not request:
-        return
-    if _host() == COPILOT:
-        (agent_dir / SECOND_FILE).unlink(missing_ok=True)  # half a review of a run that died
-        _log_warning(agent_dir, _warning(request))
-        request["host"] = COPILOT
-    _write(agent_dir / REQUEST_FILE, {**request, "status": "fallback"})
+    from android_workflow.cli import run_lock
+
+    with run_lock(target, agent_dir):
+        request = _request(agent_dir)
+        if request.get("status") != "failed":
+            return
+        if _host() == COPILOT:
+            (agent_dir / SECOND_FILE).unlink(missing_ok=True)
+            _log_warning(agent_dir, _warning(request))
+            request["host"] = COPILOT
+        _write(agent_dir / REQUEST_FILE, {**request, "status": "fallback"})
 
 
 def _read(path: Path) -> dict[str, Any]:
@@ -481,7 +506,7 @@ def _write(path: Path, value: dict[str, Any]) -> None:
     temporary.replace(path)
 
 
-def second_prompt(target: Path, agent_dir: Path, request: dict[str, Any]) -> str:
+def second_prompt(target: Path, agent_dir: Path, request: dict[str, Any], output: Path | None = None) -> str:
     """What the headless second Reviewer reads: the role file, then the entry with RUN spelled out."""
     from android_workflow.paths import KIT_ROOT
 
@@ -489,26 +514,47 @@ def second_prompt(target: Path, agent_dir: Path, request: dict[str, Any]) -> str
     fields = {key: value for key, value in request.items()
               if key not in {"engine", "model", "effort", "status", "requested_at", "error", "finished_at",
                              "seconds", "exit_code", "host", "pid"}}
+    output = output or agent_dir / SECOND_FILE
+    fields["writes"] = str(output)
     text = json.dumps(fields, indent=2, ensure_ascii=False).replace("RUN/", run + "/")
     return (f"Read `{KIT_ROOT}/skills/android-workflow/agents/aw-reviewer.md` and act exactly as that role: it is "
             "the source of truth for this agent.\n\n"
             f"You are the second Reviewer (role second) of the run in `{run}` (RUN), for the app in `{target}`. "
             "TARGET in a command is that app folder; CLI is `python3 ~/.ai/bin/android-workflow`. Review the diff on "
-            f"your own with this entry, write `{run}/{SECOND_FILE}` only, never read the files under `never_read`, "
+            f"your own with this entry, write `{output}` only, never read the files under `never_read`, "
             "never log a stage and never edit source.\n\n" + text + "\n")
 
 
-def run_second(target: Path, agent_dir: Path, runner: Any = None) -> dict[str, Any]:
+def run_second(target: Path, agent_dir: Path, runner: Any = None, *, worker: bool = False) -> dict[str, Any]:
     """`CLI review second`: run the requested second Reviewer headless on its provider and check that it
     wrote a valid `review.second.json`. A failure is recorded, so the next answer spawns the host's own."""
-    request = _read(agent_dir / REQUEST_FILE)
-    engine = request.get("engine")
-    if engine not in ("claude", "codex"):
-        return {"status": "error", "error": f"no second Reviewer requested on another provider ({REQUEST_FILE})"}
+    from android_workflow.cli import run_lock
+    from android_workflow.decide import _process_alive
     from android_workflow.review_inbox import child_env
 
-    prompt = second_prompt(target, agent_dir, request)
-    reply = agent_dir / REPLY_FILE
+    missing = {"status": "error", "error": f"no second Reviewer requested on another provider ({REQUEST_FILE})"}
+    if not agent_dir.is_dir():
+        return missing
+    pid, started = os.getpid(), time.monotonic()
+    with run_lock(target, agent_dir):
+        request = _read(agent_dir / REQUEST_FILE)
+        engine, status = request.get("engine"), request.get("status")
+        if engine not in RUNNERS:
+            return missing
+        if worker:
+            if status != "running" or request.get("pid") != pid:
+                return {"status": "superseded"}
+        elif status == "running" and _process_alive(request.get("pid")):
+            return {"status": "running", "pid": request["pid"]}
+        elif request.get("host") == COPILOT and status not in {"requested", "running"}:
+            return missing
+        request.update({"status": "running", "started_at": int(time.time()), "pid": pid})
+        _write(agent_dir / REQUEST_FILE, request)
+    isolated = request.get("host") == COPILOT
+    artifact = agent_dir / (f".review.second.{pid}.json" if isolated else SECOND_FILE)
+    reply = agent_dir / (f".review.second.{pid}.md" if isolated else REPLY_FILE)
+    artifact.unlink(missing_ok=True)
+    prompt = second_prompt(target, agent_dir, request, artifact)
     if engine == "codex":
         default_model, default_effort = codex_profiles.profile("aw-reviewer")
         model = str(request.get("model") or default_model)
@@ -520,10 +566,6 @@ def run_second(target: Path, agent_dir: Path, runner: Any = None) -> dict[str, A
         model = str(request.get("model") or "opus")
         command = ["claude", "-p", "--agent", "aw-reviewer", "--model", model, "--permission-mode",
                    "bypassPermissions", "--strict-mcp-config", "--output-format", "text", "--", prompt]
-    (agent_dir / SECOND_FILE).unlink(missing_ok=True)
-    started = time.monotonic()
-    request.update({"status": "running", "started_at": int(time.time()), "pid": os.getpid()})
-    _write(agent_dir / REQUEST_FILE, request)
     run = runner or subprocess.run
     try:
         done = run(command, text=True, capture_output=True, check=False, cwd=str(target), stdin=subprocess.DEVNULL,
@@ -533,21 +575,33 @@ def run_second(target: Path, agent_dir: Path, runner: Any = None) -> dict[str, A
         code, output = 124, f"timed out after {SECOND_TIMEOUT_SECONDS} s"
     except OSError as error:
         code, output = 127, str(error)
-    if engine == "claude" and output.strip() and not reply.is_file():
-        reply.write_text(output, encoding="utf-8")
-    review = _read(agent_dir / SECOND_FILE)
     seconds = round(time.monotonic() - started, 1)
-    if review.get("status") not in {"approved", "changes_requested"}:
-        error = f"{engine} exited {code} with no valid {SECOND_FILE}: " + output.strip()[-300:]
-        request.update({"status": "failed", "error": error, "exit_code": code, "seconds": seconds})
+    with run_lock(target, agent_dir):
+        if _read(agent_dir / REQUEST_FILE) != request:
+            if isolated:
+                artifact.unlink(missing_ok=True)
+                reply.unlink(missing_ok=True)
+            return {"status": "superseded"}
+        if reply.is_file() and isolated:
+            reply.replace(agent_dir / REPLY_FILE)
+        elif engine == "claude" and output.strip() and not (agent_dir / REPLY_FILE).is_file():
+            (agent_dir / REPLY_FILE).write_text(output, encoding="utf-8")
+        review = _read(artifact)
+        if isolated:
+            artifact.unlink(missing_ok=True)
+        if review.get("status") not in {"approved", "changes_requested"}:
+            error = f"{engine} exited {code} with no valid {SECOND_FILE}: " + output.strip()[-300:]
+            request.update({"status": "failed", "error": error, "exit_code": code, "seconds": seconds})
+            _write(agent_dir / REQUEST_FILE, request)
+            (agent_dir / SECOND_FILE).unlink(missing_ok=True)
+            return {"status": "failed", "engine": engine, "model": model, "error": error, "seconds": seconds,
+                    "next": "CLI next --target TARGET (spawns the second Reviewer on this host instead)"}
+        if request.get("tree") and not review.get("reviewed_tree"):
+            review["reviewed_tree"] = request["tree"]
+        review["reviewed_by"] = {"engine": engine, "model": model}
+        _write(agent_dir / SECOND_FILE, review)
+        request.update({"status": "done", "exit_code": code, "seconds": seconds, "finished_at": int(time.time())})
         _write(agent_dir / REQUEST_FILE, request)
-        (agent_dir / SECOND_FILE).unlink(missing_ok=True)
-        return {"status": "failed", "engine": engine, "model": model, "error": error, "seconds": seconds,
-                "next": "CLI next --target TARGET (spawns the second Reviewer on this host instead)"}
-    review["reviewed_by"] = {"engine": engine, "model": model}
-    _write(agent_dir / SECOND_FILE, review)
-    request.update({"status": "done", "exit_code": code, "seconds": seconds, "finished_at": int(time.time())})
-    _write(agent_dir / REQUEST_FILE, request)
     return {"status": "done", "engine": engine, "model": model, "verdict": review.get("status"),
             "blocking": len(review.get("blocking") or []), "seconds": seconds, "next": "CLI next --target TARGET"}
 
@@ -640,7 +694,16 @@ def _merge_acceptance(first: list[Any], second: list[Any]) -> list[Any]:
     return rows
 
 
-def merge_files(agent_dir: Path, panel: dict[str, Any]) -> dict[str, Any] | None:
+def stale_second(agent_dir: Path, tree: str | None) -> bool:
+    """The request or the second review describes a different source tree."""
+    if not tree:
+        return False
+    request = _read(agent_dir / REQUEST_FILE)
+    reviewed = _read(agent_dir / SECOND_FILE).get("reviewed_tree")
+    return any(value and value != tree for value in (request.get("tree"), reviewed))
+
+
+def merge_files(agent_dir: Path, panel: dict[str, Any], *, tree: str | None = None) -> dict[str, Any] | None:
     """Fold `review.second.json` into `review.json` (the first review is kept as `review.first.json`).
     None while either file is missing or unreadable, or while `CLI review second` is still running (its
     Reviewer writes the file before the CLI checks it and stamps `reviewed_by`); the merged review otherwise."""
@@ -654,6 +717,9 @@ def merge_files(agent_dir: Path, panel: dict[str, Any]) -> dict[str, Any] | None
     except (OSError, ValueError):
         return None
     if not isinstance(first, dict) or not isinstance(second, dict):
+        return None
+    expected = tree or first.get("reviewed_tree")
+    if expected and any(value and value != expected for value in (request.get("tree"), second.get("reviewed_tree"))):
         return None
     if isinstance(first.get("panel"), dict) and first["panel"].get("confirmed") is not None:
         return first  # already merged

@@ -7,16 +7,19 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier
 from unittest import mock
 
 import test_copilot  # first: it sets the throwaway folders every import reads
 from test_copilot import ChatCase, shell
 
 from android_workflow import copilot, panel
-from android_workflow.cli import read_json
+from android_workflow.cli import read_json, snapshot_tree
 
 cli = test_copilot.cli
 RISKY = "@Entity\nclass Row\n@Module\nobject Graph\nval scope = GlobalScope\n"
@@ -205,6 +208,69 @@ class OtherToolTests(ReviewersCase):
         self.assertIn("the second review on Codex (gpt-6.2-sol) failed", answer["warning"])
         self.assertFalse((self.rundir / panel.SECOND_FILE).exists())
 
+    def test_concurrent_detach_claims_the_request_once(self) -> None:
+        self.installed = {"codex"}
+        with self.chat():
+            self.checks(second_engine="codex")
+            both = Barrier(2)
+
+            def detach():
+                both.wait(timeout=5)
+                return panel.detach_second(self.root, self.rundir)
+
+            def launch(*args, **kwargs):
+                time.sleep(0.1)  # leave a window between reading the request and recording the child
+                return mock.Mock(pid=os.getpid())
+
+            with mock.patch.object(panel.subprocess, "Popen", side_effect=launch) as start:
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    results = list(pool.map(lambda _: detach(), range(2)))
+            start.assert_called_once()
+            self.assertCountEqual([result["status"] for result in results], ["started", "running"])
+            self.assertEqual({result["pid"] for result in results}, {os.getpid()})
+
+    def test_an_earlier_second_review_cannot_supply_proof_for_the_new_tree(self) -> None:
+        from test_decide import SCREEN
+
+        self.installed = {"codex"}
+        with self.chat():
+            self.checks(second_engine="codex")
+            self.request(status="done")
+            (self.rundir / panel.SECOND_FILE).write_text(json.dumps({
+                **APPROVED, "reviewed_tree": self.request()["tree"],
+                "acceptance": [{"id": "AC1", "status": "met", "evidence": "earlier tree"}],
+            }))
+            (self.root / SCREEN).write_text("package com.example\nval a = 2\n")
+            tree = snapshot_tree(self.root)
+            answer = self.reviewed(reviewed_tree=tree, acceptance=[{"id": "AC1", "status": "unverified"}])
+            self.assertEqual((answer["next"], answer["command"]), ("wait", panel.DETACH))
+            self.assertEqual(self.request()["tree"], tree)
+            self.assertFalse((self.rundir / panel.SECOND_FILE).exists())
+            first = read_json(self.rundir / "review.json")
+            self.assertEqual(first["acceptance"][0]["status"], "unverified")
+
+    def test_a_superseded_worker_cannot_publish_into_a_new_request(self) -> None:
+        from test_decide import SCREEN
+
+        self.installed = {"codex"}
+        with self.chat():
+            self.checks(second_engine="codex")
+            (self.root / SCREEN).write_text("package com.example\nval a = 2\n")
+            tree = snapshot_tree(self.root)
+
+            def finish_older_review(command, **kwargs):
+                prompt = command[-1]
+                output = prompt.split("write `", 1)[1].split("` only", 1)[0]
+                panel.remote(self.root, self.rundir, {**panel.second_spawn("new tree", False), "tree": tree},
+                             refresh=True)
+                Path(output).write_text(json.dumps(APPROVED))
+                return subprocess.CompletedProcess(command, 0, "", "")
+
+            answer = panel.run_second(self.root, self.rundir, runner=finish_older_review)
+            self.assertEqual(answer["status"], "superseded")
+            self.assertEqual((self.request()["status"], self.request()["tree"]), ("requested", tree))
+            self.assertFalse((self.rundir / panel.SECOND_FILE).exists())
+
     def test_detach_runs_the_installed_tool_and_answers_at_once(self) -> None:
         self.installed = {"codex"}
         with self.chat():
@@ -212,15 +278,31 @@ class OtherToolTests(ReviewersCase):
         tools = self.root.parent / f"{self.root.name}-bin"
         tools.mkdir()
         fake = tools / "codex"
-        fake.write_text(f"#!/bin/sh\nsleep 2\necho '{json.dumps(APPROVED)}' > '{self.rundir}/{panel.SECOND_FILE}'\n",
-                        encoding="utf-8")
+        release = tools / "release"
+        fake.write_text(f"""#!{sys.executable}
+from pathlib import Path
+import re, sys, time
+release = Path({str(release)!r})
+for _ in range(600):
+    if release.exists():
+        break
+    time.sleep(0.1)
+else:
+    sys.exit(1)
+output = re.search(r"write `([^`]+)` only", sys.argv[-1]).group(1)
+assert Path(output).name.startswith(".review.second.")
+Path(output).write_text({json.dumps(APPROVED)!r})
+""", encoding="utf-8")
         fake.chmod(0o755)
         self.addCleanup(shutil.rmtree, tools)
         with self.chat(), mock.patch.dict(os.environ, {"PATH": f"{tools}:{os.environ['PATH']}"}):
             started = cli("review", "second", "--target", self.target, "--detach")
-            self.assertEqual(started["status"], "started")
-            self.assertEqual(self.request()["status"], "running")
-            self.assertEqual(self.reviewed()["why"], panel.SECOND_RUNNING)
+            try:
+                self.assertEqual(started["status"], "started")
+                self.assertEqual(self.request()["pid"], started["pid"])
+                self.assertEqual(self.reviewed()["why"], panel.SECOND_RUNNING)
+            finally:
+                release.touch()
             answer = self.next("--wait", "--timeout", "30")
         self.assertEqual(answer["next"], "finish")
         self.assertIn("second review: Codex, gpt-6.2-sol", answer["reviewed_by"])
@@ -228,6 +310,13 @@ class OtherToolTests(ReviewersCase):
 
 class PullRequestTests(ReviewersCase):
     """android-review in a Copilot chat follows the same rules."""
+
+    def test_next_without_an_active_review_says_how_to_start_one(self) -> None:
+        with self.chat():
+            for options in ((), ("--dry-run",)):
+                answer = cli("review", "next", "--target", self.target, *options)
+                self.assertEqual((answer["next"], answer["command"]),
+                                 ("start", "CLI review start --target MAIN --pr N"))
 
     def test_a_pr_review_warns_and_waits_for_a_detached_run(self) -> None:
         from android_workflow import review
