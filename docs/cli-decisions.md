@@ -1615,7 +1615,8 @@ a permission rule; files generated at install time are copies, so an edit to the
   again follows it. The command handles that polling because every host shares the agents' instructions.
   A result is handed over once and only while the job's starting inputs still match. Repository files, replay
   flows (including Maestro helpers) and scenario patches have separate keys. Input changes during the job give
-  it one retry, since a build may rewrite a tracked input itself. If inputs change again, the command exits with
+  it one retry, since a build may rewrite a tracked input itself (a `build` then runs its retry in the
+  [base checkout](#a-build-that-writes-the-changes-files-runs-away-from-them)). If inputs change again, the command exits with
   `stale_inputs` and names the affected inputs. A change after the job ended starts a fresh attempt.
   A run that a driver conducts has no jobs: the
   driver waits by itself. `emulator --wait` and `--wait-free` keep no state, so they are only cut short (`waiting`).

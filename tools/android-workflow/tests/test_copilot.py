@@ -364,15 +364,25 @@ class DeviceJobTests(ChatCase):
 
     STAMP = "app/src/main/java/com/example/Stamp.kt"
 
-    def stamping_build(self) -> None:
+    def stamping_build(self, stamp: str = STAMP) -> None:
         """The build also writes a source file, another content each time."""
         path = cache_dir(self.root) / "project-config.json"
         mark = f"echo x >> {self.builds}"
-        command = read_json(path)["commands"]["build"].replace(mark, f"{mark}; cp {self.builds} {self.STAMP}", 1)
+        command = read_json(path)["commands"]["build"].replace(mark, f"{mark}; cp {self.builds} {stamp}", 1)
         path.write_text(json.dumps({"commands": {"build": command}}), encoding="utf-8")
 
-    def test_a_build_that_rewrites_a_source_stops_after_one_retry_with_stale_inputs(self) -> None:
+    def test_a_build_that_rewrites_a_source_answers_its_retry_which_runs_away_from_the_ticket(self) -> None:
         self.stamping_build()
+        self.go.touch()
+        with self.chat():
+            answer = self.completed_build()
+        self.assertEqual(answer["status"], "passed")
+        self.assertEqual(self.builds.read_text(encoding="utf-8").count("x"), 2)
+        self.assertIn(self.STAMP, answer["note"])
+        self.assertEqual((self.root / self.STAMP).read_text(encoding="utf-8"), "x\n")  # the first build's, not the retry's
+
+    def test_a_source_of_the_ticket_rewritten_during_both_builds_stops_with_stale_inputs(self) -> None:
+        self.stamping_build(str(self.root / self.STAMP))  # in the ticket's checkout, wherever the build runs
         self.go.touch()
         with self.chat():
             answer = self.completed_build()
