@@ -1586,12 +1586,16 @@ a permission rule; files generated at install time are copies, so an edit to the
   follows only what already runs, a gate queued for a build slot included. A base build that has to start and a
   device in use keep their own command, with the same limit: `next --wait` starts no build, and answers at once
   when every emulator the run may open is taken. A late before capture waits for a busy device up to
-  `device.wait_max_seconds` before recording why it was skipped.
+  `device.wait_max_seconds` before recording why it was skipped, in a ticket and in `/android-review`.
+  Each wait uses the remaining budget up to 90 seconds. After it returns, the chat asks the workflow for the next step.
 - **Long device commands are jobs** (`device_jobs.py`). A build, an install, a replay, a login or a forced scenario
   runs in a process of its own; the call answers the result, or `running` after 90 seconds, and the same command
   again follows it. The command handles that polling because every host shares the agents' instructions.
-  A result is handed over once and only while the job's starting inputs still match. For a replay that
-  includes Maestro helpers. A run that a driver conducts has no jobs: the
+  A result is handed over once and only while the job's starting inputs still match. Repository files, replay
+  flows (including Maestro helpers) and scenario patches have separate keys. Input changes during the job give
+  it one retry, since a build may rewrite a tracked input itself. If inputs change again, the command exits with
+  `stale_inputs` and names the affected inputs. A change after the job ended starts a fresh attempt.
+  A run that a driver conducts has no jobs: the
   driver waits by itself. `emulator --wait` and `--wait-free` keep no state, so they are only cut short (`waiting`).
 - **A device goes back with its Copilot process.** The lease keeps the process that the stages keep, so a closed
   editor frees the device at once instead of after three hours. That process is one per editor: closing one chat
