@@ -1552,8 +1552,10 @@ a permission rule; files generated at install time are copies, so an edit to the
 
 ## GitHub Copilot: the chat drives, and nothing depends on it staying open
 
-Experimental. All of it was exercised with a scripted model, in VS Code and in Copilot CLI: that shows the
-mechanics, not that a real model follows the instructions. Android Studio was never tried.
+Experimental in the three apps. In VS Code and in Copilot CLI it was exercised with a scripted model, up to the
+commit: that shows the mechanics, not that a real model follows the instructions. In Android Studio one ticket went
+from the start to the open PR with a real model, without the device check. The device check, the listeners,
+`/android-review`, `/android-bug-triage`, the autopilot and the cost of a run are not adapted or not tested yet.
 
 - **No driver.** The driver starts `claude -p` or `codex exec`, which a Copilot user may not have, so
   `orchestrator.mode: auto` (the default) is `llm` in a Copilot chat. A mode that is set, `--host` and
@@ -1564,7 +1566,14 @@ mechanics, not that a real model follows the instructions. Android Studio was ne
 - **Agents are copies, skills are links.** Copilot's Android Studio plugin has an open bug with linked agent
   files. A copy only points at `~/.ai`, so it goes out of date only when its model or description changes. VS Code also reads
   `~/.claude/agents` and offers those nine agents a second time under generated names: they point at the same files.
-- **Two models per agent.** An editor takes the first one the plan has. Opus 5.6 is left out: GitHub's page
+- **Two models per agent.** Copilot CLI and VS Code take the first one the plan has. GitHub documents a list for
+  the CLI only in the field `models`, but 1.0.129 takes one in `model` too (tried with a stand-in provider). For Android
+  Studio the sources disagree and it was not checked: the plugin's
+  [changelog](https://github.com/microsoft/copilot-intellij-feedback/blob/main/CHANGELOG.md) (1.22.0) says that a
+  custom agent gets the first available model, GitHub's
+  [page on subagents](https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/use-copilot-agents/use-subagents?tool=jetbrains)
+  that a subagent uses the chat's. In the CLI with the chat on `Auto`, a subagent
+  [always runs on the model `Auto` picked](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference). Opus 5.6 is left out: GitHub's page
   of supported models says that Anthropic keeps prompts and outputs with it, unless the company has an
   agreement for zero data retention.
 - **Waits of 90 seconds.** A Copilot command has a time limit that differs by editor, and its end wakes nobody.

@@ -147,13 +147,25 @@ if [ -L "$HOME/.ai" ]; then rm "$HOME/.ai"; fi
 ### Hosts
 
 Each agent has a tier. On Claude Code: strong is opus, standard is sonnet, fast is haiku. Codex uses the
-model and reasoning effort in `.codex/agents/aw-*.toml`. Cursor and Gemini use the session's model. More in the
-CLI reference → [Hosts and models](tools/android-workflow/README.md#hosts-and-models).
+model and reasoning effort in `.codex/agents/aw-*.toml`. More in the CLI reference →
+[Hosts and models](tools/android-workflow/README.md#hosts-and-models).
+
+**Cursor and Gemini:** by default the ticket's agents run on Claude Code, so `claude` must be installed and logged
+in: `android-workflow run`, which `/android-workflow` calls, starts it. To keep the ticket in the session, on the
+session's model, set `"orchestrator": {"mode": "llm"}` in the project's `.ai/android-workflow.json`.
 
 #### GitHub Copilot (experimental)
 
-**What was tested:** only the mechanics, with a scripted model in VS Code and in Copilot CLI. It was never run
-with a real model, nor in Android Studio. Expect to help it along, and look at what it did before you merge.
+**What was tested:**
+
+| App | Model | How far it went |
+| --- | --- | --- |
+| Copilot CLI | Scripted | From the plan to the commit, and going on after the chat was closed halfway |
+| VS Code | Scripted | The same |
+| Android Studio | Real | One ticket, from the start to the open PR, without the device check |
+
+A scripted model shows that the mechanics work, not that a real model follows the instructions. Expect to help it
+along, and look at what it did before you merge.
 
 - **Start** in the agent mode of a Copilot chat: `/android-workflow <ID> <title>`, or `/android-workflow` and the
   ticket's text pasted after it. No configuration is needed:
@@ -163,8 +175,11 @@ with a real model, nor in Android Studio. Expect to help it along, and look at w
   it asks you first: never let two chats work on one ticket.
 - **After the PR opens** the chat reads the PR once and stops. Send `/android-workflow <ID> --watch` to have it
   read new comments and checks.
-- **Models:** each agent names two Claude models in `~/.copilot/agents/aw-*.md`, and VS Code uses the first one
-  your plan has. With neither, the agent runs on the chat's model.
+- **Models:** each agent names two Claude models in `~/.copilot/agents/aw-*.md`. Copilot CLI and VS Code use the
+  first one your plan has; with neither, the agent runs on the chat's model. In Android Studio this was not checked.
+- **`Auto` in Copilot CLI:** with the chat's model on `Auto`, the agents
+  [ignore their own model](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference)
+  and run on the one `Auto` picked for the chat. Choose a model with `/model` before you start.
 - **Approvals in VS Code:** to stop it asking about every command of the kit, add this to your user settings. It
   covers only the kit's commands; Gradle, git and file edits keep asking as you configured.
 
@@ -174,10 +189,20 @@ with a real model, nor in Android Studio. Expect to help it along, and look at w
 }
 ```
 
-- **Android Studio:** if the chat answers that a driver was started, the kit did not recognize Copilot there. Set
+- **Subagents in Android Studio:** the workflow needs them. In the settings of GitHub Copilot, under **Chat**, check
+  that [**Enable Subagent**](https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/use-copilot-agents/use-subagents?tool=jetbrains)
+  is on.
+- **Android Studio not recognized:** if the chat answers that a driver was started, the kit did not recognize Copilot there. Set
   `"orchestrator": {"mode": "llm"}` in the project's `.ai/android-workflow.json` and
   `ANDROID_WORKFLOW_HOST=copilot` in the environment that opens Android Studio.
-- **Not adapted yet:** `/android-review`, `/android-bug-triage`, the autopilot and the cost of a run.
+- **Not adapted or not tested yet:**
+  - The device check never ran with Copilot, and its waits are not adapted: the before capture can be missing.
+    `--no-device` skips it.
+  - `/android-review` and `/android-bug-triage` are not adapted.
+  - The listeners (`/android-workflow` or `/android-review` with nothing after it) open Claude Code tabs, or Codex
+    ones if you set `review.inbox.agent`.
+  - The autopilot starts only with `--agent claude` or `--agent codex`, and its tabs run on that agent.
+  - The cost of a run is not measured: tokens are read only from Claude Code and Codex.
 
 ## Use
 

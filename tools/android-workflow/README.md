@@ -935,7 +935,7 @@ Every key of `.ai/android-workflow.json` (all may be left out; Setup writes the 
 | `orchestrator.step_model` | `sonnet` | The model of the driver's judgment steps (the AC of an express ticket, a Figma frame, a command with a placeholder, an answer shape the driver does not know) and of the ticket read before `start` |
 | `orchestrator.progress` | `silent` | What wakes the developer's session while `CLI run` drives a ticket: `silent` (zero tokens: a question or the end; the run shows in the aw-live pane of Claude Code and in `CLI watch`), `milestones` (also each agent's verdict, a default taken, the PR and the merge: one short turn each) or `full` (every step of `driver.log`). The project's config wins over `~/.config/android-workflow/config.json`; `ANDROID_WORKFLOW_PROGRESS` wins over both |
 | `orchestrator.permission_mode` | `auto` | The driver's headless agents' permission mode (`claude -p --permission-mode`): `auto` or `dontAsk`, under the developer's allowlist and hooks. `bypassPermissions` is refused |
-| `orchestrator.host` | `claude` | Where the driver runs its agents: `claude` (`claude -p --agent aw-…`) or `codex` (`codex exec` with the role file); `CLI run --host` and `ANDROID_WORKFLOW_DRIVER_HOST` win; unset, the agent running `CLI run` (a run started from Codex stays on Codex) |
+| `orchestrator.host` | `claude` | Where the driver runs its agents: `claude` (`claude -p --agent aw-…`) or `codex` (`codex exec` with the role file); `CLI run --host` and `ANDROID_WORKFLOW_DRIVER_HOST` win; unset, the agent running `CLI run` when it is Claude Code or Codex (a run started from Codex stays on Codex), else `claude`: a run started from Cursor or Gemini needs `claude` installed |
 | `office.alerts.sound`, `office.alerts.notify` | `true`, `true` | When a run waits for the developer (a Planner question, or `next`/`review next`/`triage next` answered `ask_user`): `sound` lets the office page ring once per new wait (the page's bell button mutes it in this browser; browsers play sound only after a first click on the page); `notify` posts one macOS notification per new question (`osascript`; never in tests, evals or with `ANDROID_WORKFLOW_NO_NOTIFY`). The tab title counts the runs waiting and the favicon gets a red mark either way |
 | `watch.auto_merge` | `true` | `pr`: merge when ready; `false` leaves the merge to the developer. The driver then says the PR is ready and keeps watching new feedback until it is merged or closed; a session that runs the watch without the driver (`orchestrator.mode: llm`, `--watch`) says so and stops |
 | `watch.post_replies` | `true` | `pr reply`: post answers on the PR; `false` holds each answer (`held`) until the developer's OK (`pr reply --item ID --approved`); fixes are still pushed |
@@ -1022,8 +1022,11 @@ uses each role's `model` and `model_reasoning_effort` in `.codex/agents/aw-*.tom
 resuming an agent. Planner and Reviewer use `gpt-6.2-sol` with high reasoning, Implementer
 uses `gpt-6.1-terra` with medium reasoning and Delivery uses `gpt-6-luna` with low reasoning.
 If a named Codex role is unavailable in a session, `CLI codex-agent` starts it with the same profile.
-Cursor and Gemini use the session model. GitHub Copilot (experimental) uses the first available model of the
-list in `.copilot/agents/aw-*.md`. With `review.second_engine: other`
+From Cursor and Gemini, `CLI run` starts `claude` by default, so it must be installed (`orchestrator.host`); with
+`orchestrator.mode: llm` the session runs the agents itself, on the session model.
+GitHub Copilot (experimental): Copilot CLI and VS Code use the first model the plan has in the list of
+`.copilot/agents/aw-*.md`; in Android Studio this was not checked. In Copilot CLI with the chat's model on `Auto`,
+the agents ignore that list and run on the model `Auto` picked. With `review.second_engine: other`
 the panel's second Reviewer runs on the other provider (Codex `gpt-6.2-sol` under Claude Code, Opus
 under Codex), headless through `CLI review second`. Setup runs on the strong tier because
 it runs once per build configuration and every later run trusts what it records.
