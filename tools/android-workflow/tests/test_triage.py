@@ -114,6 +114,16 @@ class SequenceTests(unittest.TestCase):
                 self.assertEqual(triage.next_action(self.root)["agent"], "aw-planner")
         self.assertIn("no device boots", read_json(run_dir(self.root) / triage.STATE_FILE)["repro_skipped"])
 
+    def test_the_same_report_again_keeps_what_was_added_to_it(self) -> None:
+        report = "The save button does nothing on the editor"
+        triage.start(self.root, report)
+        triage.add(self.root, "Thread: https://acme.slack.com/archives/C01/p1732800000123456")
+        before = read_json(run_dir(self.root) / triage.BUG_FILE)
+        triage.start(self.root, report)
+        after = read_json(run_dir(self.root) / triage.BUG_FILE)
+        self.assertEqual((after["text"], after["sources"]), (before["text"], before["sources"]))
+        self.assertEqual([item["kind"] for item in after["sources"]], ["slack"])
+
     def test_from_a_tracker_key_to_the_offer_to_fix(self) -> None:
         started = triage.start(self.root, "APP-77")
         self.assertEqual((started["id"], started["source"]), ("APP-77", "jira"))

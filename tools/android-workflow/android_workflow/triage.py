@@ -282,6 +282,10 @@ def start(target: Path, text: str, no_device: bool = False) -> dict[str, Any]:
         "fixed_hints": fixed_hints(target, source.get("key"), stack.get("frames") or []),
         "created_at": int(time.time()),
     }
+    previous = _read(agent_dir / BUG_FILE)
+    if state.get("resumed") and str(previous.get("text") or "").startswith(report_text):
+        # The same report again: what `triage add` and the sources read brought in stays.
+        bug.update({key: previous[key] for key in ("text", "redacted", "stack", "sources", "created_at") if key in previous})
     _write(agent_dir / BUG_FILE, bug)
     existing = _read(agent_dir / STATE_FILE)
     _write(agent_dir / STATE_FILE, {**existing, "started_at": existing.get("started_at") or int(time.time()),
