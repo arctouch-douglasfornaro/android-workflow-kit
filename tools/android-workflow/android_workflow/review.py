@@ -1813,7 +1813,7 @@ def _device_step(target: Path, agent_dir: Path, record: bool,
     if entry.get("status") == "completed" and verdict in {"pass", "fail", "blocked", "partial"}:
         if verdict in {"pass", "partial"}:
             spec = read_json(agent_dir / "ticket-spec.json")
-            late = decide._late_before(target, agent_dir, spec, load_state(target), record)
+            late = decide._late_before(target, agent_dir, spec, load_state(target), record, "review-decisions.jsonl")
             if late:
                 late["then"] = "CLI review next --target TARGET"
                 return late

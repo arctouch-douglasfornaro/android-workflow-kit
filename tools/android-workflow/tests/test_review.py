@@ -1124,6 +1124,36 @@ class DeviceTests(unittest.TestCase):
         drafted = review.draft(worktree)
         return drafted, read_json(agent_dir / review.DRAFT_FILE)
 
+    def test_in_a_copilot_chat_a_late_before_that_waited_past_the_limit_is_skipped(self) -> None:
+        busy = {"status": "busy", "reason": "the emulator pool is full"}
+        with Project({SCREEN: "package com.example\n\n@Composable\nfun ProfileScreen() {}\n"}) as project, \
+                mock.patch("android_workflow.copilot.active", return_value=True), \
+                mock.patch("android_workflow.prebuild.current_status", return_value={"status": "passed"}), \
+                mock.patch("android_workflow.emulator.claim", return_value=busy):
+            result = project.start()
+            worktree, agent_dir = Path(result["worktree_path"]), Path(result["run"])
+            write_profile(worktree)
+            review.next_action(worktree)
+            (agent_dir / review.SPEC_FILE).write_text(json.dumps({"status": "ready", "acceptance": []}))
+            log_stage(worktree, "Planner", "completed", "0 AC", "host")
+            review.next_action(worktree)
+            (agent_dir / "review.json").write_text(json.dumps({"status": "approved", "blocking": []}))
+            log_stage(worktree, "Reviewer", "completed", "done", "host")
+            (agent_dir / review.CI_FILE).write_text(json.dumps({"status": "passed", "passed": 1}))
+            (agent_dir / "device-report.md").write_text("# Status\n\nPASS\n", encoding="utf-8")
+            (agent_dir / "media/flows").mkdir(parents=True)
+            (agent_dir / "media/flows/profile.yaml").write_text("appId: com.example\n---\n- launchApp\n", encoding="utf-8")
+            state = read_json(agent_dir / "run-state.json")
+            state["stages"]["T7"] = {"status": "completed"}
+            (agent_dir / "run-state.json").write_text(json.dumps(state), encoding="utf-8")
+            self.assertEqual(review.next_action(worktree)["next"], "wait_device")
+            log = agent_dir / "review-decisions.jsonl"
+            *earlier, waited = log.read_text(encoding="utf-8").splitlines()
+            old = {**json.loads(waited), "at": json.loads(waited)["at"] - 3600}
+            log.write_text("\n".join([*earlier, json.dumps(old)]) + "\n", encoding="utf-8")
+            self.assertEqual(review.next_action(worktree)["next"], "draft")
+            self.assertIn("the emulator pool is full", read_json(agent_dir / "run-state.json")["device_before"])
+
     def test_our_device_gap_or_a_base_failure_does_not_hold_the_approval(self) -> None:
         ui = {SCREEN: "package com.example\n\n@Composable\nfun ProfileScreen() {}\n"}
         blocked = "# Status\n\nBLOCKED\n\n# Not verified\n\n- The login wall hides the profile.\n"

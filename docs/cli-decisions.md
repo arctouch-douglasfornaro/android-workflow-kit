@@ -1586,7 +1586,7 @@ a permission rule; files generated at install time are copies, so an edit to the
   follows only what already runs, a gate queued for a build slot included. A base build that has to start and a
   device in use keep their own command, with the same limit: `next --wait` starts no build, and answers at once
   when every emulator the run may open is taken. A late before capture waits for a busy device up to
-  `device.wait_max_seconds` before recording why it was skipped.
+  `device.wait_max_seconds` before recording why it was skipped, in a ticket and in `/android-review`.
 - **Long device commands are jobs** (`device_jobs.py`). A build, an install, a replay, a login or a forced scenario
   runs in a process of its own; the call answers the result, or `running` after 90 seconds, and the same command
   again follows it. The command handles that polling because every host shares the agents' instructions.
