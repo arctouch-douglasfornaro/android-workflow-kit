@@ -723,7 +723,7 @@ class Driver:
         flags = [flag for flag, on in (("--no-device", self.no_device), ("--no-commit", self.no_commit),
                                        ("--no-watch", self.no_watch)) if on]
         return [sys.executable, str(cli_script()), "run", "--target", str(self.target), "--serve",
-                "--host", self.host.name, *flags, *self.deliver_flags,
+                "--host", self.host.name, *([] if self.asked else ["--by-default"]), *flags, *self.deliver_flags,
                 *(["--owner", str(self.owner)] if self.owner else [])]
 
     def reload(self) -> None:

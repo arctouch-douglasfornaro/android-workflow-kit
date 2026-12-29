@@ -5241,6 +5241,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                             help="a note from the developer for the running ticket: the agent at work takes it now, "
                                  "a finished change gets one more Implementer round")
     run_parser.add_argument("--owner", type=int, help=argparse.SUPPRESS)  # the session whose closing cancels the run
+    run_parser.add_argument("--by-default", action="store_true",  # a reload names its --host: nobody asked for it
+                            help=argparse.SUPPRESS)
     watch_parser = subparsers.add_parser(
         "watch", help="draw a driven run live in this terminal (each stage, what its agent does, a spinner): "
                       "reads a local file, costs no tokens")
@@ -6108,7 +6110,7 @@ def run_command(args: Any) -> dict[str, Any]:
         return driver.Driver(target, host=driver.host_for(target, args.host), no_device=args.no_device,
                              no_watch=args.no_watch, no_commit=args.no_commit, no_push=args.no_push,
                              no_pr=args.no_pr, owner=args.owner,
-                             asked=bool(driver.asked_for(target, args.host))).drive()
+                             asked=not args.by_default and bool(driver.asked_for(target, args.host))).drive()
     running = driver.alive(target) if has_run else None
     if not running:
         driver.require_host(target, args.host)

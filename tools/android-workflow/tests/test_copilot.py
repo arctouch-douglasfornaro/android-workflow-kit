@@ -176,6 +176,15 @@ class SessionOrDriverTests(unittest.TestCase):
                 self.command("--serve", *extra, has=True, **values)
             self.assertIs(driver.driver_state(self.root)["asked"], asked)
 
+    def test_a_driver_that_reloads_keeps_whether_it_was_asked_for(self) -> None:
+        self.driven()
+        for asked in (True, False):
+            before = driver.Driver(self.root, host=driver.host_for(self.root, "claude"), asked=asked)
+            argv = before.reload_args()
+            with mock.patch.object(driver.Driver, "drive", autospec=True, side_effect=lambda one: one.save() or {}):
+                self.command(*argv[argv.index("--serve"):], has=True, CLAUDECODE="1")
+            self.assertIs(driver.driver_state(self.root)["asked"], asked)
+
     def test_a_driver_asked_for_is_an_error_that_says_how_to_go_on(self) -> None:
         for extra, values, asked in (
                 (["--host", "codex"], {}, "--host codex"), (["--serve"], {}, "--serve"),

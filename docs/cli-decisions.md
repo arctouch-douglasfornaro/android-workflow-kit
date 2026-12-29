@@ -1262,7 +1262,8 @@ Copilot included. A missing command then stops the run before anything starts. T
 
 - **A run keeps the driver it was given.** `RUN/driver/state.json` records `asked`, so `CLI run --target T` without the
   flag resumes a driver that was asked for, on the same host. A driver another session started is followed while it is
-  alive: `next` would refuse the session anyway.
+  alive: `next` would refuse the session anyway. A driver that reloads itself names its `--host`, so it passes the
+  hidden `--by-default` when nobody asked for it.
 - **A person at a terminal is not told apart from an unnamed chat.** Both have no agent variable, and a TTY proves
   nothing: Copilot in Android Studio can run commands in the IDE's own terminal, which has one. So both get
   `status: llm`, and its `terminal` field says that `--host claude` or `--host codex` starts the driver. Guessing
