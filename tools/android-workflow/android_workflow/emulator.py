@@ -1102,16 +1102,21 @@ def wait_free(target: Path, timeout: float | None = None, poll: float = 5.0,
         run = _run_of(target)
         need = {**(run_need(run) or {}), **need}  # a tablet asked for keeps the run's GPU need, and back
         save_need(run, need)
+    current = claim(target, need=need)
     while True:
-        current = claim(target, need=need)
         if current.get("status") in {"ready", "connected"}:
             return {**current, "status": "free"}
         if current.get("status") in {"unavailable", "unauthorized", "no_device"}:
             return current
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        time.sleep(min(poll, remaining))
         if time.monotonic() >= deadline:
-            return {**current, "status": "busy", "serial": None,
-                    "reason": f"no device was free for this run in {int(limit)}s: {current.get('reason') or current.get('status')}"}
-        time.sleep(poll)
+            break
+        current = claim(target, need=need)
+    return {**current, "status": "busy", "serial": None,
+            "reason": f"no device was free for this run in {int(limit)}s: {current.get('reason') or current.get('status')}"}
 
 
 def dispatch_emulator(target: Path, args: argparse.Namespace) -> tuple[dict[str, Any], int]:

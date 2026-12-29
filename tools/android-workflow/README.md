@@ -448,8 +448,8 @@ device scaffold|build|install|release|again --target APP [--serial S] [--detach]
 - In a GitHub Copilot chat a `build`, `install`, `replay`, `login` or `scenario` that takes more than about 90
   seconds answers `running` and goes on by itself; the same command again follows it and answers its result.
   If the source, a replay's flows or helpers, or a scenario's patch changed since the job started, the
-  repeated command runs again for the current inputs. A build that writes one of those files itself is run
-  again only once: its result then carries a `warning` with the files, because an edit made meanwhile looks the same.
+  repeated command runs again for the current inputs. Changes during a job trigger one automatic retry.
+  If inputs change during that retry too, it exits with `stale_inputs` and lists the affected inputs.
 - `install`: that APK `adb install`ed inside the device's lease, with its sha256 (Setup's Gradle install task
   only when there is no `build` command or it wrote no APK).
 - `release`: give back this run's device lease (a command still on the device keeps it until it exits). A
@@ -514,6 +514,7 @@ emulator … --wait-free [--for perf|tablet] [--min-api N]
 
 - Blocks until this run has a booted device of its own (another run finishes and gives one back, or one more
   emulator boots). In a GitHub Copilot chat, without `--timeout`, it answers `waiting` after 90 seconds: run it again.
+  For a late before capture, the workflow supplies the remaining device wait budget, capped at 90 seconds per call.
 - `--for tablet` (or the Planner's `update-spec --device-kind tablet`, or `device_kind: "tablet"` in
   review-spec.json) takes a tablet screen (smallest width >= 600 dp): a free tablet, else a tablet AVD starts
   (an idle phone of a full pool is closed to make room), else it waits for the run holding one; with no tablet

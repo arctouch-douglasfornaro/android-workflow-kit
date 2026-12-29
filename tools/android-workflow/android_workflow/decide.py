@@ -1562,9 +1562,14 @@ def device_waiting_since(agent_dir: Path, log: str = DECISIONS_FILE) -> float | 
     return since
 
 
-def _waited_too_long(target: Path, agent_dir: Path, log: str = DECISIONS_FILE) -> bool:
+def _device_wait_remaining(target: Path, agent_dir: Path, log: str = DECISIONS_FILE) -> float:
     since = device_waiting_since(agent_dir, log)
-    return since is not None and time.time() - since > device_wait_max_seconds(target)
+    elapsed = max(0.0, time.time() - since) if since is not None else 0.0
+    return device_wait_max_seconds(target) - elapsed
+
+
+def _waited_too_long(target: Path, agent_dir: Path) -> bool:
+    return _device_wait_remaining(target, agent_dir) <= 0
 
 
 def _bounded_wait(target: Path, agent_dir: Path, waiting: dict[str, Any], renders: bool,
@@ -1646,8 +1651,11 @@ def _late_before(target: Path, agent_dir: Path, spec: dict[str, Any], state: dic
     if waiting is not None:
         if waiting["why"].startswith(BOOTING) or waiting["next"] == "ask_user":
             return waiting
-        if waiting["next"] == "wait_device" and copilot.active() and not _waited_too_long(target, agent_dir, log):
-            return waiting
+        if waiting["next"] == "wait_device" and copilot.active():
+            remaining = _device_wait_remaining(target, agent_dir, log)
+            if remaining > 0:
+                waiting["command"] += f" --timeout {min(remaining, copilot.WAIT_BLOCK):g}"
+                return waiting
         reason = reason or waiting.get("reason") or waiting["why"]
     if not serial:
         if record:

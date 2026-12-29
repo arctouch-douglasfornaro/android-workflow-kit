@@ -1128,6 +1128,7 @@ class DeviceTests(unittest.TestCase):
         busy = {"status": "busy", "reason": "the emulator pool is full"}
         with Project({SCREEN: "package com.example\n\n@Composable\nfun ProfileScreen() {}\n"}) as project, \
                 mock.patch("android_workflow.copilot.active", return_value=True), \
+                mock.patch("android_workflow.decide.device_wait_max_seconds", return_value=5), \
                 mock.patch("android_workflow.prebuild.current_status", return_value={"status": "passed"}), \
                 mock.patch("android_workflow.emulator.claim", return_value=busy):
             result = project.start()
@@ -1146,12 +1147,17 @@ class DeviceTests(unittest.TestCase):
             state = read_json(agent_dir / "run-state.json")
             state["stages"]["T7"] = {"status": "completed"}
             (agent_dir / "run-state.json").write_text(json.dumps(state), encoding="utf-8")
-            self.assertEqual(review.next_action(worktree)["next"], "wait_device")
+            waiting = review.next_action(worktree)
+            self.assertEqual(waiting["next"], "wait_device")
+            self.assertTrue(waiting["command"].endswith("--wait-free --timeout 5"))
             log = agent_dir / "review-decisions.jsonl"
-            *earlier, waited = log.read_text(encoding="utf-8").splitlines()
-            old = {**json.loads(waited), "at": json.loads(waited)["at"] - 3600}
-            log.write_text("\n".join([*earlier, json.dumps(old)]) + "\n", encoding="utf-8")
-            self.assertEqual(review.next_action(worktree)["next"], "draft")
+            started = json.loads(log.read_text(encoding="utf-8").splitlines()[-1])["at"]
+            with mock.patch("android_workflow.decide.time.time", return_value=started + 2):
+                waiting = review.next_action(worktree)
+            self.assertTrue(waiting["command"].endswith("--wait-free --timeout 3"))
+            self.assertEqual(waiting["then"], "CLI review next --target TARGET")
+            with mock.patch("android_workflow.decide.time.time", return_value=started + 5):
+                self.assertEqual(review.next_action(worktree)["next"], "draft")
             self.assertIn("the emulator pool is full", read_json(agent_dir / "run-state.json")["device_before"])
 
     def test_our_device_gap_or_a_base_failure_does_not_hold_the_approval(self) -> None:

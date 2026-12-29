@@ -112,8 +112,8 @@ def _follow(target: Path, path: Path, args: argparse.Namespace, words: list[str]
                 if record.get("text") == text and not record.get("delivered"):
                     now = _inputs(target, args)
                     changed = _changed(record.get("inputs"), now) if "code" in record else []
-                    # A change since the job ended is an edit. One while it ran may be the job's own writing: only
-                    # that is taken for the answer, after one more run.
+                    # Edits after the job ended start a fresh attempt. Changes during a job may come from the
+                    # command itself: retry once, then report stale inputs if it happens again.
                     while_it_ran = record.get("ended") == now
                     if not changed or record.get("again") and while_it_ran:
                         _write(path, {**record, "delivered": True})
@@ -130,12 +130,12 @@ def _inputs(target: Path, args: argparse.Namespace) -> dict[str, str | None]:
     from android_workflow.cli import fingerprint_paths
     from android_workflow.replay import _digest, flow_digest, flows
 
-    files = {name: target / name for name in fingerprint_paths(target)}
+    files = {f"source:{name}": target / name for name in fingerprint_paths(target)}
     if args.action == "scenario":
-        files[str(args.patch)] = args.patch.expanduser()
+        files[f"patch:{args.patch}"] = args.patch.expanduser()
     inputs = {name: _digest(path) if path.is_file() else None for name, path in files.items()}
     if args.action == "replay":
-        inputs.update({f"flows/{flow.name}": flow_digest(flow) for flow in flows(target)})
+        inputs.update({f"flow:{flow.name}": flow_digest(flow) for flow in flows(target)})
     return inputs
 
 
@@ -190,12 +190,14 @@ def _result(record: dict[str, Any], changed: list[str]) -> tuple[dict[str, Any],
     answer = _read(Path(record["out"]))
     if not answer:
         raise ValueError(_tail(record["log"]).removeprefix("error: ") or f"device {record['action']} answered nothing")
-    if changed:
-        action, names = record["action"], ", ".join(changed[:5]) + (f" and {len(changed) - 5} more" if len(changed) > 5 else "")
-        answer["warning"] = (f"this is the second {action}, and files changed again while it ran: {names}. Either the {action} "
-                             "writes them itself or someone edited them: the kit cannot tell. After an edit, run this same "
-                             "command again: this result does not have it")
-    return answer, int(record["code"])
+    code = int(record["code"])
+    if changed and code == 0:
+        return {"status": "stale_inputs", "action": record["action"], "changed_inputs": changed,
+                "reason": "inputs changed during both attempts, so the result may be out of date",
+                "log": answer.get("log") or record["log"],
+                "next": "finish editing before running the command again. If the build writes these inputs, "
+                        "move its writes to generated outputs before retrying"}, 1
+    return answer, code
 
 
 def _running(record: dict[str, Any], mine: bool, detach: bool) -> dict[str, Any]:
