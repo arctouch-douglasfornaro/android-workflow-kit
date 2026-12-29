@@ -8,7 +8,8 @@ area unverified (`unverified_risk`). The second Reviewer writes `review.second.j
 into `review.json`, so every reader of `review.json` (verdict, fix rounds, drafts) stays the same.
 
 `review.panel` in `.ai/android-workflow.json`: `auto` (default), `single` (never two) or `always` (two on
-every first round); `review.panel_threshold` moves the score that calls the second one (default 4).
+every first round); `review.panel_threshold` moves the score that calls the second one (default 4). In a GitHub
+Copilot chat an unset `review.panel` is one Reviewer, or two once `second_engine` or `second_model` is set.
 
 `review.second_engine` puts the second Reviewer on another provider than the host: `other` (Codex when the
 host is Claude Code, Claude Code when it is Codex), `codex` or `claude`; `same` (default) keeps it a subagent
@@ -16,6 +17,10 @@ of the host. A second Reviewer on another provider is not a subagent: `next` nam
 (`CLI review second`) that runs the same `aw-reviewer` role headless (`codex exec` or `claude -p`) with the
 entry's fields, from `RUN/review.second.request.json`. When that run ends with no valid review, the next
 answer falls back to the host's own subagent, once.
+
+In a GitHub Copilot chat (`_on_copilot`): `second_model` alone is another model of Copilot's own, a run on
+another provider leaves the chat (`review second --detach`), and whatever could not run as configured is named
+in a `warning` with who reviews instead.
 """
 from __future__ import annotations
 
@@ -24,6 +29,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -36,6 +42,13 @@ REQUEST_FILE = "review.second.request.json"  # the second Reviewer's entry when 
 REPLY_FILE = "review.second.reply.md"
 MODES = ("auto", "single", "always")
 ENGINES = ("same", "other", "claude", "codex")
+RUNNERS = ("codex", "claude")  # the providers `CLI review second` can run; `other` in Copilot takes the first installed
+COPILOT = "copilot"
+NAMES = {"codex": "Codex", "claude": "Claude Code", COPILOT: "GitHub Copilot"}
+CHAT_MODEL = "the chat's model"
+SECOND_RUNNING = "the second Reviewer is reviewing in a process of its own"
+DETACH = "CLI review second --target TARGET --detach"
+START_SECONDS = 15.0  # how long `review second --detach` waits to see its run recorded
 SECOND_TIMEOUT_SECONDS = 3600
 DEFAULT_THRESHOLD = 4
 FOCUS = {
@@ -172,7 +185,15 @@ def config(target: Path) -> dict[str, Any]:
     model = review.get("second_model") if isinstance(review, dict) else None
     return {"mode": mode if mode in MODES else "auto", "threshold": max(1, threshold),
             "second_engine": engine if engine in ENGINES else "same",
-            "second_model": model.strip() if isinstance(model, str) and model.strip() else None}
+            "second_model": model.strip() if isinstance(model, str) and model.strip() else None,
+            "asked_engine": engine if review.get("second_engine") else None,
+            "panel_set": str(review.get("panel") or "").lower() in MODES}
+
+
+def _host() -> str | None:
+    from android_workflow.cli import agent_host
+
+    return agent_host()
 
 
 def second_engine(target: Path, host: str | None = None) -> str | None:
@@ -181,10 +202,7 @@ def second_engine(target: Path, host: str | None = None) -> str | None:
     choice = config(target)["second_engine"]
     if choice == "same":
         return None
-    if host is None:
-        from android_workflow.cli import agent_host
-
-        host = agent_host()
+    host = host or _host()
     engine = {"claude": "codex", "codex": "claude"}.get(host or "") if choice == "other" else choice
     if not engine or engine == host or not shutil.which(engine):
         return None
@@ -195,6 +213,13 @@ def decide(target: Path, base: str, head: str | None = None, copies: int = 0) ->
     """How many Reviewers the first round gets, and why (the stage log records `reason`)."""
     settings = config(target)
     found = risk(target, base, head, copies)
+    if not settings["panel_set"] and _host() == COPILOT:
+        asked = [f"review.{key}" for key, value in (("second_engine", settings["asked_engine"]),
+                                                    ("second_model", settings["second_model"])) if value]
+        size, reason = (2, f"{' and '.join(asked)} set") if asked else (
+            1, "one Reviewer is the default in GitHub Copilot (review.second_model or review.second_engine adds one)")
+        return {"size": size, "reason": reason, "mode": "always" if asked else "single",
+                "threshold": settings["threshold"], **found}
     if settings["mode"] == "single":
         size, reason = 1, "review.panel is single"
     elif settings["mode"] == "always":
@@ -242,6 +267,9 @@ def remote(target: Path, agent_dir: Path, entry: dict[str, Any], host: str | Non
     """`entry` (a second Reviewer's spawn) as a background command on another provider when
     `review.second_engine` asks for one; `entry` unchanged otherwise, or once that run has failed.
     `write` False (a dry `next`): the answer only, no request file."""
+    host = host or _host()
+    if host == COPILOT:
+        return _on_copilot(target, agent_dir, entry, write)
     engine = second_engine(target, host)
     previous = _read(agent_dir / REQUEST_FILE)
     if previous.get("status") in {"failed", "fallback"}:
@@ -263,16 +291,180 @@ def remote(target: Path, agent_dir: Path, entry: dict[str, Any], host: str | Non
                     f"instead of spawning an agent; it writes RUN/{SECOND_FILE}, then CLI next --target TARGET"}
 
 
+def _on_copilot(target: Path, agent_dir: Path, entry: dict[str, Any], write: bool) -> dict[str, Any]:
+    """`remote` in a GitHub Copilot chat, where a command may not outlive a turn and nothing changes in silence:
+    Copilot's own subagent (on `second_model` when it is set), a run in a process of its own on another
+    provider, or, when that provider is missing or failed, the subagent with a `warning` that says so."""
+    request = _request(agent_dir)
+    if request.get("status") in {"failed", "fallback"}:
+        return {**entry, "warning": _warning(request)}
+    settings = config(target)
+    asked, model = settings["asked_engine"] or "same", settings["second_model"]
+    wanted = RUNNERS if asked == "other" else (asked,) if asked in RUNNERS else ()
+    engine = next((name for name in wanted if shutil.which(name)), None)
+    base = {"host": COPILOT, "requested_at": int(time.time())}
+    if engine:
+        default, effort = codex_profiles.profile("aw-reviewer") if engine == "codex" else ("opus", None)
+        model = model or default
+        fields = {key: value for key, value in entry.items() if key != "agent"}
+        request = {**{key: value for key, value in fields.items() if key != "note"}, **base, "engine": engine,
+                   "model": model, "effort": effort, "status": "requested"}
+        answer = {**fields, "engine": engine, "model": model, "command": DETACH,
+                  "note": f"second reviewer on {NAMES[engine]} ({model}): run `command` in the foreground before you spawn "
+                          "anything. It starts the review in a process of its own and answers at once; never spawn an "
+                          "agent for it: `next` waits for it"}
+    elif asked in {"same", COPILOT}:
+        request = {**base, "engine": COPILOT, "model": model, "status": "spawned"}
+        answer = {**entry, **({"model": model, "note": (
+            f"{entry.get('note') or ''}. Spawn it with the subagent tool's `model` set to `{model}`. When the tool refuses "
+            "that model or takes none, spawn nothing: CLI review second --target TARGET --refused \"<what it answered>\", "
+            "then go on as if this Reviewer had returned").lstrip(". ")} if model else {})}
+    else:
+        error = ("neither `codex` nor `claude` is installed" if asked == "other" else
+                 f"`{asked}` is not installed" if wanted else
+                 f"the workflow cannot run it (use {', '.join(ENGINES)} or {COPILOT})") + (" or on PATH" if wanted else "")
+        request = {**base, "engine": asked, "model": model, "status": "fallback", "missing": True, "error": error}
+        answer = {**entry, "warning": _warning(request)}
+    if write:
+        _write(agent_dir / REQUEST_FILE, request)
+        if answer.get("warning"):
+            _log_warning(agent_dir, answer["warning"])
+    return answer
+
+
+def _warning(request: dict[str, Any]) -> str:
+    """What the developer is told when the second Reviewer does not run as configured, and who reviews instead."""
+    engine, model = str(request.get("engine") or "?"), request.get("model")
+    error = " ".join(str(request.get("error") or "no review").split())[:300].rstrip(".")
+    if request.get("missing"):
+        why = f'review.second_engine is "{engine}", but {error}'
+    elif engine == COPILOT:
+        why = f"GitHub Copilot did not take the model `{model}` of review.second_model ({error})"
+    else:
+        why = f"the second review on {NAMES.get(engine, engine)} ({model}) failed ({error})"
+    return f"{why}. The second review runs on GitHub Copilot instead, on {CHAT_MODEL}."
+
+
+def _log_warning(agent_dir: Path, text: str) -> None:
+    from android_workflow.cli import append_stage_log
+
+    append_stage_log(agent_dir, "T6", "warning", "cli", text)
+
+
+def _request(agent_dir: Path) -> dict[str, Any]:
+    """The second Reviewer's request; a detached run whose process is gone with no result counts as failed."""
+    from android_workflow.decide import _process_alive
+
+    def running(value: dict[str, Any]) -> bool:
+        return value.get("host") == COPILOT and value.get("status") == "running"
+
+    request = _read(agent_dir / REQUEST_FILE)
+    if running(request) and not _process_alive(request.get("pid")):
+        request = _read(agent_dir / REQUEST_FILE)  # it may have ended well between the two looks
+        if running(request):
+            return {**request, "status": "failed", "error": "its process ended with no review"}
+    return request
+
+
+def detached(agent_dir: Path) -> dict[str, str] | None:
+    """In a GitHub Copilot chat, the second Reviewer on another provider that has no result yet: `why` the run
+    waits, and the `command` that starts it when nobody did. None once it ended, and on every other host."""
+    request = _request(agent_dir)
+    if request.get("host") != COPILOT or request.get("engine") not in RUNNERS:
+        return None
+    if request.get("status") == "requested":
+        return {"why": f"the second Reviewer on {NAMES[request['engine']]} was not started yet", "command": DETACH}
+    return {"why": SECOND_RUNNING} if request.get("status") == "running" else None
+
+
+def detach_second(target: Path, agent_dir: Path) -> dict[str, Any]:
+    """`CLI review second --detach`: the run in a process of its own, for a host whose commands end with the turn
+    or the editor. Answers once it is recorded as running (or already over); `next --wait` follows it."""
+    request, then = _request(agent_dir), "CLI next --target TARGET (CLI review next in a PR review)"
+    if request.get("engine") not in RUNNERS or request.get("status") not in {"requested", "running"}:
+        return {"status": "error", "error": f"no second Reviewer is waiting to start on another provider ({REQUEST_FILE})"}
+    if request["status"] == "running":
+        return {"status": "running", "pid": request.get("pid"), "then": then}
+    launcher, log = Path(__file__).resolve().parents[3] / "bin" / "android-workflow", agent_dir / "review.second.log"
+    with log.open("w", encoding="utf-8") as output:
+        child = subprocess.Popen([sys.executable, str(launcher), "review", "second", "--target", str(target)],
+                                 cwd=str(target), stdout=output, stderr=output, stdin=subprocess.DEVNULL,
+                                 start_new_session=True)
+    deadline = time.monotonic() + START_SECONDS
+    while _read(agent_dir / REQUEST_FILE).get("status") == "requested" and child.poll() is None \
+            and time.monotonic() < deadline:
+        time.sleep(0.1)
+    if child.poll() is not None and _read(agent_dir / REQUEST_FILE).get("status") == "requested":
+        error = log.read_text(encoding="utf-8", errors="replace").strip()[-300:] or f"exit {child.returncode}"
+        _write(agent_dir / REQUEST_FILE, {**request, "status": "failed", "error": error})
+    return {"status": "started", "pid": child.pid, "log": str(log), "then": then}
+
+
+def refuse_model(agent_dir: Path, said: str) -> dict[str, Any]:
+    """`CLI review second --refused`: Copilot's subagent tool did not take `review.second_model`. The next answer
+    hands the second Reviewer out again on the chat's model, with a warning."""
+    request = _request(agent_dir)
+    if request.get("engine") != COPILOT or request.get("status") != "spawned" or not request.get("model"):
+        return {"status": "error", "error": "no second Reviewer of this run is waiting on a review.second_model of Copilot"}
+    _write(agent_dir / REQUEST_FILE, {**request, "status": "failed", "error": said.strip() or "no reason given"})
+    return {"status": "recorded", "model": request["model"],
+            "then": "go on as if the second Reviewer had returned: CLI next --target TARGET, with --returned Reviewer when "
+                    "you have not told it yet that the first one returned (CLI review next in a PR review)"}
+
+
+def forget_request(agent_dir: Path) -> None:
+    """A new panel in a GitHub Copilot chat looks again at what is installed and configured."""
+    if _host() == COPILOT:
+        (agent_dir / REQUEST_FILE).unlink(missing_ok=True)
+
+
+def tell(agent_dir: Path, answer: dict[str, Any], record: bool = True) -> dict[str, Any]:
+    """`answer` of `next` or `review next` in a GitHub Copilot chat, with what the developer must hear at its top:
+    the second Reviewer's `warning`, and `reviewed_by` once both reviews are in. Unchanged on every other host."""
+    if _host() != COPILOT:
+        return answer
+    for item in [answer.get("second"), *(answer.get("run") or [])]:
+        if isinstance(item, dict) and item.get("warning"):
+            answer["warning"] = item.pop("warning")
+    request = _read(agent_dir / REQUEST_FILE)
+    if request.get("status") == "merged":
+        by = (_read(agent_dir / "review.json").get("panel") or {}).get("second_by") or {}
+        answer["reviewed_by"] = f"first review: GitHub Copilot (`aw-reviewer`); second review: {_who(by)}"
+        if record:
+            _write(agent_dir / REQUEST_FILE, {**request, "status": "told"})
+    return answer
+
+
+def _second_by(request: dict[str, Any]) -> dict[str, Any]:
+    """Who the second Reviewer in a GitHub Copilot chat was, when it was a subagent of the chat."""
+    if request.get("status") != "fallback":
+        return {"engine": COPILOT, "model": request.get("model") or CHAT_MODEL}
+    engine = str(request.get("engine"))
+    asked = " ".join(filter(None, (NAMES.get(engine, f'"{engine}"'), request.get("model"))))
+    return {"engine": COPILOT, "model": CHAT_MODEL, "instead_of": asked, "why": str(request.get("error") or "")[:300]}
+
+
+def _who(by: dict[str, Any]) -> str:
+    return (f"{NAMES.get(str(by.get('engine')), by.get('engine'))}, {by.get('model')}"
+            + (f", instead of {by['instead_of']} ({by.get('why')})" if by.get("instead_of") else ""))
+
+
 def remote_failed(agent_dir: Path) -> bool:
-    """The second Reviewer's run on another provider ended with no review, and no fallback was spawned yet."""
-    return _read(agent_dir / REQUEST_FILE).get("status") == "failed"
+    """The second Reviewer did not run as configured (another provider ended with no review, Copilot refused the
+    model), and no fallback was spawned yet."""
+    return _request(agent_dir).get("status") == "failed"
 
 
 def mark_fallback(agent_dir: Path) -> None:
     """The host's own second Reviewer was named after a failed run elsewhere: wait for it, never twice."""
-    request = _read(agent_dir / REQUEST_FILE)
-    if request:
-        _write(agent_dir / REQUEST_FILE, {**request, "status": "fallback"})
+    request = _request(agent_dir)
+    if not request:
+        return
+    if _host() == COPILOT:
+        (agent_dir / SECOND_FILE).unlink(missing_ok=True)  # half a review of a run that died
+        _log_warning(agent_dir, _warning(request))
+        request["host"] = COPILOT
+    _write(agent_dir / REQUEST_FILE, {**request, "status": "fallback"})
 
 
 def _read(path: Path) -> dict[str, Any]:
@@ -296,7 +488,7 @@ def second_prompt(target: Path, agent_dir: Path, request: dict[str, Any]) -> str
     run = str(agent_dir)
     fields = {key: value for key, value in request.items()
               if key not in {"engine", "model", "effort", "status", "requested_at", "error", "finished_at",
-                             "seconds", "exit_code"}}
+                             "seconds", "exit_code", "host", "pid"}}
     text = json.dumps(fields, indent=2, ensure_ascii=False).replace("RUN/", run + "/")
     return (f"Read `{KIT_ROOT}/skills/android-workflow/agents/aw-reviewer.md` and act exactly as that role: it is "
             "the source of truth for this agent.\n\n"
@@ -330,7 +522,7 @@ def run_second(target: Path, agent_dir: Path, runner: Any = None) -> dict[str, A
                    "bypassPermissions", "--strict-mcp-config", "--output-format", "text", "--", prompt]
     (agent_dir / SECOND_FILE).unlink(missing_ok=True)
     started = time.monotonic()
-    request.update({"status": "running", "started_at": int(time.time())})
+    request.update({"status": "running", "started_at": int(time.time()), "pid": os.getpid()})
     _write(agent_dir / REQUEST_FILE, request)
     run = runner or subprocess.run
     try:
@@ -453,7 +645,8 @@ def merge_files(agent_dir: Path, panel: dict[str, Any]) -> dict[str, Any] | None
     None while either file is missing or unreadable, or while `CLI review second` is still running (its
     Reviewer writes the file before the CLI checks it and stamps `reviewed_by`); the merged review otherwise."""
     first_path, second_path = agent_dir / "review.json", agent_dir / SECOND_FILE
-    if _read(agent_dir / REQUEST_FILE).get("status") in {"requested", "running"}:
+    request = _read(agent_dir / REQUEST_FILE)
+    if request.get("status") in {"requested", "running"}:
         return None
     try:
         first = json.loads(first_path.read_text(encoding="utf-8"))
@@ -464,11 +657,16 @@ def merge_files(agent_dir: Path, panel: dict[str, Any]) -> dict[str, Any] | None
         return None
     if isinstance(first.get("panel"), dict) and first["panel"].get("confirmed") is not None:
         return first  # already merged
+    in_copilot = request.get("host") == COPILOT and request.get("status") in {"spawned", "fallback", "done"}
+    if in_copilot and request["status"] != "done":
+        second["reviewed_by"] = _second_by(request)
     shutil.copyfile(first_path, agent_dir / FIRST_FILE)
     merged = merge(first, second, panel)
     temporary = first_path.with_name(".review.json.merge")
     temporary.write_text(json.dumps(merged, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     temporary.replace(first_path)
+    if in_copilot:
+        _write(agent_dir / REQUEST_FILE, {**request, "status": "merged"})
     return merged
 
 
@@ -476,6 +674,7 @@ def summary(merged: dict[str, Any]) -> str:
     panel = merged.get("panel") or {}
     by = panel.get("second_by") or {}
     on = f", second on {by.get('engine')} {by.get('model')}" if by.get("engine") else ""
+    on += f" instead of {by['instead_of']}: {by.get('why')}" if by.get("instead_of") else ""
     return (f"panel of 2 ({panel.get('reason') or panel.get('why') or ''}{on}): {panel.get('confirmed', 0)} finding(s) "
             f"confirmed by both, {panel.get('added_by_second', 0)} added by the second; {merged.get('status')}, "
             f"{len(merged.get('blocking') or [])} blocking")

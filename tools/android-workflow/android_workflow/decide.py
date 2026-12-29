@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from android_workflow import autonomy, copilot
+from android_workflow.panel import SECOND_RUNNING
 from android_workflow.paths import run_dir
 
 LEVELS = ("express", "standard", "full")
@@ -439,7 +440,7 @@ def watchable(answer: dict[str, Any]) -> bool:
         return False  # commands to start now (an emulator): the host runs them first
     if answer.get("next") == "wait_prebuild":
         return "still running" in why
-    if answer.get("next") == "wait" and why.startswith(GATE_RUNNING):  # or queued for a build slot: `note_build_wait`
+    if answer.get("next") == "wait" and why.startswith((GATE_RUNNING, SECOND_RUNNING)):  # the gate may be queued: `note_build_wait`
         return True
     return answer.get("next") == "wait_device" and why.startswith(BOOTING)
 
@@ -1778,7 +1779,13 @@ def _panel_step(target: Path, agent_dir: Path, state: dict[str, Any], review: di
     if not panel:
         return None
     if panel.get("second") == "started":
-        if (agent_dir / panel_rules.SECOND_FILE).is_file():
+        detached = panel_rules.detached(agent_dir)
+        if detached:
+            return _answer("wait", detached["why"], then="CLI next --target TARGET" if "command" in detached else None,
+                           command=detached.get("command")
+                           or f"CLI next --target TARGET --wait --timeout {copilot.WAIT_BLOCK}")
+        failed = panel_rules.remote_failed(agent_dir)
+        if not failed and (agent_dir / panel_rules.SECOND_FILE).is_file():
             if not record:
                 return _answer("merge", "the second Reviewer is done: its findings join review.json")
             merged = panel_rules.merge_files(agent_dir, {k: v for k, v in panel.items() if k != "second"})
@@ -1788,25 +1795,29 @@ def _panel_step(target: Path, agent_dir: Path, state: dict[str, Any], review: di
             _set_panel(target, second="merged")
             append_stage_log(agent_dir, "T6", "merged", "cli", panel_rules.summary(merged))
             return None
-        if panel_rules.remote_failed(agent_dir):
+        if failed:
             entry = panel_rules.remote(target, agent_dir, {**panel_rules.second_spawn(
                 str(panel.get("escalated") or panel.get("reason")), bool(panel.get("escalated"))), "mode": "full",
                 "tree": review.get("reviewed_tree")}, write=False)
             if record:
                 panel_rules.mark_fallback(agent_dir)
-            return _spawn("aw-reviewer", "the second Reviewer on another provider failed: spawn it here",
+            return _spawn("aw-reviewer", "the second Reviewer did not run as configured: spawn it here"
+                          if copilot.active() else "the second Reviewer on another provider failed: spawn it here",
                           **{key: value for key, value in entry.items() if key not in {"agent", "why"}})
         return _answer("wait", "the second Reviewer is still reviewing", agent="aw-reviewer", role="second",
                        if_returned=f"resume the second Reviewer (role second) to write RUN/{panel_rules.SECOND_FILE}, "
                                    "then CLI next --target TARGET")
     if panel.get("second") == "stopped":  # its session died (`copilot.release`)
+        failed = panel_rules.remote_failed(agent_dir)
+        entry = panel_rules.remote(target, agent_dir, {**panel_rules.second_spawn(
+            str(panel.get("escalated") or panel.get("reason")), bool(panel.get("escalated"))), "mode": "full",
+            "tree": review.get("reviewed_tree")}, write=record)
         if record:
             _set_panel(target, second="started")
-        return _spawn("aw-reviewer", "the second Reviewer's session stopped: review again", mode="full",
-                      tree=review.get("reviewed_tree"),
-                      **{key: value for key, value in panel_rules.second_spawn(
-                          str(panel.get("escalated") or panel.get("reason")), bool(panel.get("escalated"))).items()
-                         if key not in {"agent", "why"}})
+            if failed:
+                panel_rules.mark_fallback(agent_dir)
+        return _spawn("aw-reviewer", "the second Reviewer's session stopped: review again",
+                      **{key: value for key, value in entry.items() if key not in {"agent", "why"}})
     if panel.get("size") == 1 and not panel.get("checked"):
         reason = panel_rules.escalation(review, str(panel.get("mode") or "auto"))
         if not record:

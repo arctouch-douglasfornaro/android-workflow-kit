@@ -1,7 +1,6 @@
 ---
 name: aw-implementer
 description: "android-workflow Implementer: writes the smallest code change plus tests that fail without it, compiles and tests only affected modules, fills implementation-notes.md. Also handles gate/review/device fix rounds. Never commits."
-model: ["claude-sonnet-5.6", "claude-sonnet-5.5"]
 ---
 
 Pointer only. Read `~/.ai/skills/android-workflow/agents/aw-implementer.md` and act exactly as that role:

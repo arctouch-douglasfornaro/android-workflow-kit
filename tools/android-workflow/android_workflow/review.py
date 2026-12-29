@@ -28,6 +28,7 @@ import hashlib
 import html
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import time
@@ -735,6 +736,7 @@ def _panel_choice(target: Path, agent_dir: Path, context: dict[str, Any], state:
 
     decision = panel.decide(target, context["base"], context["head"], copies=len(context.get("copies") or []))
     if record:
+        panel.forget_request(agent_dir)
         state["panel"] = {"head": context["head"], "size": decision["size"], "reason": decision["reason"],
                           "score": decision["score"], "signals": decision["signals"], "mode": decision["mode"],
                           "second": "started" if decision["size"] == 2 else None}
@@ -759,8 +761,11 @@ def _panel_step(target: Path, agent_dir: Path, context: dict[str, Any], state: d
     if not panel:
         return None
     if panel.get("second") == "started":
-        if not (agent_dir / rules.SECOND_FILE).is_file():
-            if not rules.remote_failed(agent_dir):
+        if rules.detached(agent_dir):
+            return "waiting"
+        failed = rules.remote_failed(agent_dir)
+        if failed or not (agent_dir / rules.SECOND_FILE).is_file():
+            if not failed:
                 return "waiting"
             entry = _second_entry(target, agent_dir, context, ticket_read, str(panel.get("escalated") or panel.get("reason")),
                                   bool(panel.get("escalated")), write=False)
@@ -1666,6 +1671,15 @@ def _decide(target: Path, record: bool, no_device: bool, preview_only: bool = Fa
             _write(agent_dir / STATE_FILE, state)
             _log_posted(agent_dir, f"no new review: {why}")
         return _done(state, context, why)
+    if waiting == ["aw-reviewer (second)"]:
+        from android_workflow.copilot import WAIT_BLOCK
+        from android_workflow.panel import detached
+
+        alone = detached(agent_dir)
+        if alone:
+            return _answer("wait", alone["why"], then="CLI review next --target TARGET" if "command" in alone else None,
+                           command=alone.get("command")
+                           or f"CLI review next --target TARGET --wait --timeout {WAIT_BLOCK}")
     if waiting:
         return _answer("wait", "waiting for " + ", ".join(waiting), agents=waiting,
                        if_returned=(decide._returned("Reviewer", "<status>, N blocking", "CLI review next --target TARGET")
@@ -3715,6 +3729,8 @@ def drive(target: Path, answer: dict[str, Any], no_device: bool = False) -> dict
 def dispatch(target: Path, args: Any) -> tuple[dict[str, Any], int]:
     action = args.review_action
     if action == "run":
+        from android_workflow import copilot
+        from android_workflow.cli import HOST_ENV
         from android_workflow.driver import host_for
         from android_workflow.review_driver import ReviewDriver
 
@@ -3729,13 +3745,17 @@ def dispatch(target: Path, args: Any) -> tuple[dict[str, Any], int]:
             if bootstrap.get("error") or any(value.startswith("failed:") for value in (bootstrap.get("submodules") or {}).values()):
                 return {**started, "status": "handoff", "action": {"next": "bootstrap", **bootstrap}}, 0
             target = Path(started["worktree_path"])
-        result = ReviewDriver(target, host=host_for(target, args.agent), no_device=args.no_device).drive()
+        host = host_for(target, args.agent)
+        if copilot.active():  # started from a Copilot chat, but every agent of this run is that tool's
+            os.environ[HOST_ENV] = host.name
+        result = ReviewDriver(target, host=host, no_device=args.no_device).drive()
         return result, 0 if result["status"] in {"drafted", "done", "handoff"} else 1
     if action == "start":
         result = start(target, args.pr, worktree=args.worktree, download=not args.no_media,
                        allow_untrusted=args.allow_untrusted)
         return result, 0 if result["status"] == "ready" else 1
     if action == "next":
+        from android_workflow import panel
         from android_workflow.cli import returned_of
         from android_workflow.decide import answer_after
 
@@ -3743,13 +3763,14 @@ def dispatch(target: Path, args: Any) -> tuple[dict[str, Any], int]:
         if args.dry_run and (returned or args.wait):
             raise ValueError("--returned and --wait record; leave out --dry-run")
         if args.dry_run:
-            return next_action(target, record=False, no_device=args.no_device), 0
+            return panel.tell(agent_dir_for(target), next_action(target, record=False, no_device=args.no_device),
+                              record=False), 0
         answer = answer_after(target, lambda record: next_action(target, record=record, no_device=args.no_device),
                               returned=returned, wait=args.timeout if args.wait else None,
                               conductor=args.conductor)
         if getattr(args, "drive", False):
             answer = drive(target, answer, no_device=args.no_device)
-        return answer, 0
+        return panel.tell(agent_dir_for(target), answer), 0
     if action == "ci":
         return ci(target), 0
     if action == "draft":
