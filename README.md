@@ -1,7 +1,7 @@
 # Android Workflow Kit
 
 A tool-agnostic kit for running Android tickets end to end with coding agents
-(Claude Code, Codex, Cursor, Gemini CLI, GitHub Copilot as an experiment, and any
+(Claude Code, Codex, Cursor, Gemini CLI, GitHub Copilot, and any
 [Agent Skills](https://agentskills.io) host). The agent writes the code; a
 standard-library Python CLI detects the project, localizes the change, runs the
 quality gate and device checks, and refuses to finish without a real source diff.
@@ -154,20 +154,15 @@ model and reasoning effort in `.codex/agents/aw-*.toml`. More in the CLI referen
 in: `android-workflow run`, which `/android-workflow` calls, starts it. To keep the ticket in the session, on the
 session's model, set `"orchestrator": {"mode": "llm"}` in the project's `.ai/android-workflow.json`.
 
-#### GitHub Copilot (experimental)
+#### GitHub Copilot
 
-The workflow takes the ticket to the PR and its merge, in Copilot CLI, VS Code and Android Studio: plan, code and
-unit tests, quality gate, code review, device check with before and after captures, PR, comments and merge.
+In Copilot CLI, VS Code and Android Studio, the chat runs the whole workflow, from the ticket to the merged PR, one
+agent at a time.
 
 - **Start** in the agent mode of a Copilot chat: `/android-workflow <ID> <title>`, or `/android-workflow` and the
-  ticket's text pasted after it. No configuration is needed:
-  the chat itself runs the ticket, one agent at a time. An `orchestrator.mode` you set still wins.
+  ticket's text pasted after it.
 - **The chat or the editor closed halfway?** Open the project again and send "continue" with the ticket's ID.
-  A stage that was in the middle of its work is done again. If another chat may still be working on the ticket,
-  it asks you first: never let two chats work on one ticket.
-- **Device check:** the chat waits in blocks of about 90 seconds. A longer build, install or replay goes on by
-  itself, and the chat repeats the command until it answers the result. If a late before capture needs a busy
-  device, the chat waits up to the configured device wait limit. `--no-device` skips the device check.
+  Never let two chats work on one ticket.
 - **After the PR opens** the chat reads the PR once and stops. Send `/android-workflow <ID> --watch` to have it
   answer new comments, fix failing checks and merge the PR when it is approved.
 - **Models:** each agent names two Claude models in `~/.copilot/agents/aw-*.md`. Copilot CLI and VS Code use the
@@ -187,13 +182,12 @@ unit tests, quality gate, code review, device check with before and after captur
 - **Subagents in Android Studio:** the workflow needs them. In the settings of GitHub Copilot, under **Chat**, check
   that [**Enable Subagent**](https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/use-copilot-agents/use-subagents?tool=jetbrains)
   is on.
-- **Android Studio not recognized:** if the chat answers that a driver was started, the kit did not recognize
-  Copilot there. Set
-  `"orchestrator": {"mode": "llm"}` in the project's `.ai/android-workflow.json` and
-  `ANDROID_WORKFLOW_HOST=copilot` in the environment that opens Android Studio.
-- **Still on Claude Code or Codex:** the listeners (`/android-workflow` or `/android-review` with nothing after it)
-  open Claude Code tabs, or Codex ones if you set `review.inbox.agent`. Start the autopilot with `--agent claude` or
-  `--agent codex`.
+- **If the chat in Android Studio answers that a driver was started**, set `"orchestrator": {"mode": "llm"}` in the
+  project's `.ai/android-workflow.json` and `ANDROID_WORKFLOW_HOST=copilot` in the environment that opens Android
+  Studio.
+- **The listeners and the autopilot need Claude Code or Codex.** The listeners (`/android-workflow` or
+  `/android-review` with nothing after it) open Claude Code tabs, or Codex ones if you set `review.inbox.agent`.
+  Start the autopilot with `--agent claude` or `--agent codex`.
 
 ## Use
 

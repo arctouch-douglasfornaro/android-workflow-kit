@@ -1552,13 +1552,14 @@ a permission rule; files generated at install time are copies, so an edit to the
 
 ## GitHub Copilot: the chat drives, and nothing depends on it staying open
 
-Experimental in the three apps. The README describes the whole flow; what was proved is kept only here:
+The README describes the whole flow; what was proved is kept only here:
 
 - **Copilot CLI and VS Code:** a scripted model, from the plan to the commit, and going on after a closed chat. That
   shows the mechanics, not that a real model follows the instructions.
 - **Android Studio:** a real model took one ticket from the start to the open PR, without the device check.
-- **Not proved in a Copilot chat:** the device check from end to end (*Long device commands are jobs*, below, says
-  how far it went) and the merge.
+- **Device check:** a scripted model in Copilot CLI drove its builds and waits. The before and after captures ran on
+  a real emulator, with the Copilot host set by hand.
+- **Not proved with a real model:** the device check and the merge.
 - **Not adapted:** `/android-review`, `/android-bug-triage`, the listeners, the autopilot and the cost of a run.
 
 How it works:
@@ -1594,7 +1595,6 @@ How it works:
   A result is handed over once and only while the job's starting inputs still match. For a replay that
   includes Maestro helpers. A run that a driver conducts has no jobs: the
   driver waits by itself. `emulator --wait` and `--wait-free` keep no state, so they are only cut short (`waiting`).
-  This was exercised with a scripted model in Copilot CLI only, with an emulator and a stand-in for the Gradle build.
 - **A device goes back with its Copilot process.** The lease keeps the process that the stages keep, so a closed
   editor frees the device at once instead of after three hours. That process is one per editor: closing one chat
   of an open editor frees nothing. A job outlives the chat's commands, so it is told that process

@@ -2,7 +2,7 @@
 # One-time setup after cloning this kit, to ~/.ai or to any other folder: point every coding tool at it.
 #
 # Each tool reads its own folder in your home (~/.claude, ~/.codex, ~/.cursor, ~/.gemini, ~/.gemini/antigravity for Antigravity, ~/.agents,
-# ~/.copilot for GitHub Copilot, experimental).
+# ~/.copilot for GitHub Copilot).
 # This creates links from those folders to the matching folder in this kit, so every tool reads the
 # same source of truth, and allows the workflow's own commands in Claude Code. When the kit lives in
 # another folder, ~/.ai becomes a link to it. Edits to the kit apply at once; re-run only after the kit
@@ -219,4 +219,4 @@ settings.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encod
 print(f"claude: the aw-live mod loads in every session ({settings} env.CLAUDE_CODE_PLUGIN_DIRS)")
 PY
 
-echo "done: Claude Code, Codex, Cursor, Gemini and GitHub Copilot (experimental) now read the android-workflow kit from $HERE"
+echo "done: Claude Code, Codex, Cursor, Gemini and GitHub Copilot now read the android-workflow kit from $HERE"

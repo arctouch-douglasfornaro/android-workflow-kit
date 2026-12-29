@@ -1,6 +1,6 @@
 """What is different when a GitHub Copilot chat drives a ticket (docs/cli-decisions.md → GitHub Copilot).
 
-Experimental. The chat follows `next` itself, and nothing may depend on a background notice, on resuming an
+The chat follows `next` itself, and nothing may depend on a background notice, on resuming an
 agent or on the chat staying open: `foreground` words each answer for that, and `release` hands a stage out
 again when the session that was working on it is gone. No other host's answers or runs change.
 """
