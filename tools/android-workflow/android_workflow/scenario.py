@@ -6,8 +6,9 @@ server decides, a rare data shape). The Device writes the smallest patch that fo
 checkout, builds the APK, copies it to `RUN/scenarios/<name>.apk` and reverts the patch in the same
 call, checking the checkout is byte for byte as before. `device replay --scenario N --flow F` then runs
 those flows on that APK. The patch never reaches a commit: while `RUN/scenario-applied.json` exists
-(a call that died between apply and revert), `next`, `gate`, `finish`, `deliver` and `pr sync` refuse
-until `CLI device scenario --revert`. When the build writes files git tracks (`build_writes.py`), the
+(a call that died between apply and revert), or the code still has the patch without it, `next`, `gate`,
+`delta`, `device build`, `finish`, `deliver` and `pr sync` refuse for every ticket of the checkout until
+`CLI device scenario --revert`. When the build writes files git tracks (`build_writes.py`), the
 patch goes to the base checkout instead, and the run's checkout is not touched.
 """
 
@@ -22,13 +23,12 @@ import time
 from pathlib import Path
 from typing import Any
 
-from android_workflow.paths import cache_dir, run_dir
+from android_workflow.paths import cache_dir, run_dir, workflow_root
 
 APPLIED_FILE = "scenario-applied.json"
 RECORD_FILE = "scenarios.json"
 FOLDER = "scenarios"
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,40}$")
-GUARDED = frozenset({"next", "gate", "finish", "deliver", "sync"})
 
 
 def _git(target: Path, *args: str, stdin: bytes | None = None) -> subprocess.CompletedProcess:
@@ -46,26 +46,38 @@ def tree_state(target: Path) -> str:
 
 
 def applied(target: Path) -> dict[str, Any] | None:
-    """The scenario patch still applied to the checkout (a call that died before reverting), or None."""
-    try:
-        path = run_dir(target) / APPLIED_FILE
-    except FileNotFoundError:
-        return None
-    if not path.is_file():
-        return None
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except ValueError:
-        return {"name": "unknown"}
+    """The scenario patch still applied to the checkout (a call that died before reverting), or None. Any ticket's:
+    they share the files. A patch found in the code counts with no marker too (somebody deleted it)."""
+    root = workflow_root(target)
+    for marker in sorted(root.glob(f"*/{APPLIED_FILE}")):
+        try:
+            left = json.loads(marker.read_text(encoding="utf-8"))
+        except ValueError:
+            left = {"name": "unknown"}
+        return {**left, "ticket": marker.parent.name, "marker": str(marker)}
+    for patch in sorted(root.glob(f"*/{FOLDER}/*.patch")):
+        files = _in_code(target, patch)
+        if files:
+            return {"name": patch.stem, "patch": str(patch), "ticket": patch.parent.parent.name, "files": files}
+    return None
+
+
+def _in_code(target: Path, patch: Path) -> list[str]:
+    """The files that carry the patch now: it comes off them and does not go on again."""
+    def fits(name: str, *way: str) -> bool:
+        return _git(target, "apply", "--check", *way, f"--include={name}", str(patch)).returncode == 0
+
+    return [name for name in _patch_files(patch.read_text("utf-8", "replace")) if fits(name, "-R") and not fits(name)]
 
 
 def refusal(target: Path) -> str | None:
-    """Why a command that commits, checks or decides must not run now, or None."""
+    """Why a command that builds, commits, checks or decides must not run now, or None."""
     left = applied(target)
     if not left:
         return None
-    return (f"the forced scenario `{left.get('name')}` is still applied to the checkout: run "
-            "`CLI device scenario --target TARGET --revert` first (the patch never reaches a commit)")
+    return (f"the forced scenario `{left.get('name')}` of {left['ticket']} is still applied to the checkout"
+            + (f" (patch: {left['patch']})" if left.get("patch") else "")
+            + ": run `CLI device scenario --target TARGET --revert` first (the patch never reaches a commit)")
 
 
 def _patch_files(text: str) -> list[str]:
@@ -177,17 +189,21 @@ def revert(target: Path) -> dict[str, Any]:
     left = applied(target)
     if not left:
         return {"status": "clean"}
-    marker = run_dir(target) / APPLIED_FILE
-    patch = Path(str(left.get("patch") or ""))
+    marker, patch, refused = left.get("marker"), Path(str(left.get("patch") or "")), ""
     if patch.is_file() and tree_state(target) != left.get("before"):
-        back = _git(target, "apply", "-R", str(patch))
-        if back.returncode:
-            return {"status": "failed", "reason": "`git apply -R` refused: " + back.stderr.decode()[-300:]
-                    + " (revert the files the patch lists by hand, then delete " + str(marker) + ")"}
-    if left.get("before") and tree_state(target) != left.get("before"):
-        return {"status": "failed", "reason": "the checkout differs from before the patch: compare with "
-                f"{patch} and fix it by hand, then delete {marker}"}
-    marker.unlink(missing_ok=True)
+        only = [f"--include={name}" for name in left.get("files") or []]
+        back = _git(target, "apply", "-R", *only, str(patch))
+        refused = back.stderr.decode()[-300:].strip() if back.returncode else ""
+    if refused or left.get("before") and tree_state(target) != left.get("before"):
+        if patch.is_file() and (not refused or _git(target, "apply", "--check", str(patch)).returncode == 0):
+            return {"status": "failed", "reason": "the patch is out of the code, but the checkout differs from before it "
+                    f"(a build or an edit changed a file meanwhile): check `git diff`, then delete {marker}"}
+        return {"status": "failed", "reason": "the patch may still be in the code"
+                + (f" (`git apply -R` refused: {refused})" if refused else "")
+                + f": take out by hand every line {patch if patch.is_file() else 'it'} added and put back every line it "
+                "removed" + (f". Only when none is left, delete {marker}" if marker else "")}
+    if marker:
+        Path(marker).unlink(missing_ok=True)
     return {"status": "reverted", "name": left.get("name")}
 
 

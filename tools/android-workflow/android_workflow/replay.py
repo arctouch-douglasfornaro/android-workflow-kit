@@ -433,7 +433,11 @@ def build_current(target: Path, config: dict[str, Any] | None = None) -> dict[st
     from android_workflow.base import _run as run_build, find_apks
     from android_workflow.cli import append_stage_log, read_json, source_fingerprint
     from android_workflow.locks import PRIORITY_DEVICE, build_slot, exclusive
+    from android_workflow.scenario import refusal
 
+    refused = refusal(target)
+    if refused:
+        raise ValueError(refused)
     if config is None:
         config_path = cache_dir(target) / "project-config.json"
         config = read_json(config_path) if config_path.is_file() else {}

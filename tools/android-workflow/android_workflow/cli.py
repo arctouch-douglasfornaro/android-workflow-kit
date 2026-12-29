@@ -5476,7 +5476,7 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
 
         return run_codex_agent(target, args.role, args.prompt_file.read_text(encoding="utf-8"), args.resume)
     ensure_gitignore(target)
-    guarded = args.command if args.command in {"next", "gate", "finish", "deliver"} else (
+    guarded = args.command if args.command in {"next", "gate", "delta", "finish", "deliver"} else (
         "sync" if args.command == "pr" and getattr(args, "action", None) == "sync" else None)
     if guarded and not getattr(args, "dry_run", False):
         from android_workflow.scenario import refusal
@@ -5743,7 +5743,8 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
             from android_workflow import scenario
 
             if args.revert:
-                result = scenario.revert(target)
+                with worktree_build_lock(target):  # a scenario still building takes its own patch off
+                    result = scenario.revert(target)
                 return result, 0 if result["status"] in {"reverted", "clean"} else 1
             if not args.name and not args.patch:
                 return scenario.listed(target), 0

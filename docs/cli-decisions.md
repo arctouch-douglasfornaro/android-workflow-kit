@@ -923,7 +923,12 @@ the APK and reverts it in one call that holds the checkout's build lock. A throw
 dirty the run's checkout, but it would rebuild the app from cold every time. The in-place call costs one
 incremental build, and the tree check (tracked diff plus untracked bytes, before against after) proves
 the checkout came back. A call that dies midway leaves `scenario-applied.json`, and every command that
-checks, decides or commits refuses until `--revert`, so the patch cannot reach a commit. The APK is kept
+builds, checks, reviews, decides or commits refuses until `--revert`, so the patch cannot reach a commit. The
+tickets of one checkout share its files, so any ticket's patch stops them all. The file alone is not trusted: a
+patch of a run that comes off the code and does not go on again is still applied, marker or not. That check
+misses a patch whose own or nearest lines were edited since, so the marker stays the first proof, and `--revert`
+says whether the patch is out before it names the marker as a file to delete. A change that is meant to have the
+patch's very lines is stopped too: its way out is to delete that `.patch`. The APK is kept
 per source fingerprint: after a code change it has to be built again. Its replay writes its own
 `replay-scenario-<name>.json`, so the run's own `replay.json` (the plain build's evidence) stays as it was.
 

@@ -511,7 +511,9 @@ device replay … --scenario N --flow F
   When a build of this repository was seen writing files git tracks, all of it happens in the base checkout and
   the ticket's checkout is not touched.
 - With no arguments it lists them. A patch left applied (`RUN/scenario-applied.json`, a call that died midway)
-  makes `next`, `gate`, `finish`, `deliver` and `pr sync` refuse until `--revert`.
+  makes `next`, `gate`, `delta`, `device build` (and the install or replay that needs it), `finish`, `deliver` and
+  `pr sync` refuse until `--revert`, for every ticket of that checkout. Deleting the file does not lift that while
+  the code still has the patch of a `RUN/scenarios/*.patch`.
 - `replay --scenario` installs that APK and runs only the named flows, into `RUN/replay-scenario-<name>.json`.
 
 ### emulator --wait-free
