@@ -96,6 +96,7 @@ def compare(records: list[dict], labels: dict[str, dict], archived: tuple[int, l
     rows = []
     stage_rows = []
     attempts = []
+    coordination = {}
 
     def breakdown(row: dict, values: dict, scope: str) -> None:
         for name, item in values.items():
@@ -128,25 +129,36 @@ def compare(records: list[dict], labels: dict[str, dict], archived: tuple[int, l
         at = cost.get("usage_started_at") or record.get("started_at") or when(record)
         if at < cutoff:
             continue
-        run = {"key": key, "workflow": record["workflow"], "outcome": record["outcome"], "at": at,
+        run = {"key": key, "ticket_key": record.get("ticket_key") or key, "workflow": record["workflow"],
+               "outcome": record["outcome"], "at": at, "measured_at": cost.get("measured_at"),
                "ticket": label.get("ticket"), "project": label.get("project"),
                "pr": label.get("pr"), "scope": "run"}
+        open_run = run["outcome"] in {"pr_open", "unfinished", "draft"}
         if run["workflow"] == "review":
             run["published_reviews"] = record.get("published_reviews", int(run["outcome"] == "posted"))
         if (claude := _claude(cost, run)) is not None:
+            claude["partial"] |= open_run
             rows.append(claude)
             breakdown(claude, _claude_stages(cost), "stage")
             breakdown(claude, cost.get("attempts") or {}, "attempt")
         codex = cost.get("codex")
         already_imported = ("codex", key) in imported_keys and (record.get("started_at") or at) <= through
-        if codex and not already_imported:
-            row = _codex(codex, run, bool(codex.get("partial")), "capture")
+        if codex and codex.get("tokens") and not already_imported:
+            row = _codex(codex, run, open_run or bool(codex.get("partial") or cost.get("incomplete")), "capture")
             rows.append(row)
             if codex.get("stages"):
                 breakdown(row, codex["stages"], "stage")
             else:
                 unknown_stage(row)
             breakdown(row, codex.get("attempts") or {}, "attempt")
+        for ident, values in ((codex or {}).get("coordination") or {}).items():
+            if values["at"] >= cutoff and values["requests"] > (coordination.get(ident) or {}).get("requests", 0):
+                coordination[ident] = values
+
+    for ident, values in coordination.items():
+        run = {"key": ident, "workflow": "shared", "outcome": "unfinished", "at": values["at"],
+               "scope": "coordination"}
+        rows.append(_codex(values, run, True, "capture"))
 
     seen = set()
     for r in history_rows:
@@ -164,6 +176,9 @@ def compare(records: list[dict], labels: dict[str, dict], archived: tuple[int, l
             continue
         seen.add(ident)
         run = {k: r.get(k) for k in ("key", "workflow", "outcome", "at", "scope")}
+        if r["scope"] == "run":
+            match_key = r.get("match_key")
+            run["ticket_key"] = match_key if isinstance(match_key, str) and KEY.fullmatch(match_key) else ident
         if not share:
             run.update({k: r.get(k) for k in ("ticket", "project", "pr")})
         if r["provider"] == "codex":
@@ -203,6 +218,7 @@ def compare(records: list[dict], labels: dict[str, dict], archived: tuple[int, l
     by_provider = defaultdict(list)
     by_workflow = defaultdict(list)
     by_week = defaultdict(list)
+    by_ticket = defaultdict(list)
     for row in [*rows, *stage_rows, *attempts]:
         if row["provider"] == "codex" and codex_usd_per_credit is not None:
             row["usd"] = None if row["credits"] is None else round(row["credits"] * codex_usd_per_credit, 4)
@@ -211,6 +227,8 @@ def compare(records: list[dict], labels: dict[str, dict], archived: tuple[int, l
         by_provider[provider].append(row)
         by_workflow[provider, row["workflow"]].append(row)
         by_week[week_start(row["at"]), provider].append(row)
+        if row.get("ticket_key") and row["scope"] == "run":
+            by_ticket[provider, row["workflow"], row["ticket_key"]].append(row)
         row["day"] = datetime.fromtimestamp(row.pop("at")).date().isoformat()
     by_stage = defaultdict(list)
     for stage in stage_rows:
@@ -224,6 +242,9 @@ def compare(records: list[dict], labels: dict[str, dict], archived: tuple[int, l
         "weekly": [{"week": week, "provider": p, **totals(items)} for (week, p), items in sorted(by_week.items())],
         "stages": [{"provider": p, "workflow": w, "stage": stage, **totals(items)}
                    for (p, w, stage), items in sorted(by_stage.items())],
+        "tickets": [{"provider": p, "workflow": w, "key": key, "ticket": items[0].get("ticket"),
+                     "project": items[0].get("project"), **totals(items)}
+                    for (p, w, key), items in sorted(by_ticket.items())],
         "attempts": sorted(attempts, key=lambda r: (r["day"], r["key"], r["attempt"]), reverse=True),
         "runs": sorted(rows, key=lambda r: (r["day"], r["key"], r["provider"]), reverse=True),
     }

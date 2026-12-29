@@ -672,7 +672,9 @@ What a session writes, and when, is in `skills/android-workflow/execute.md` (*Ch
   agent's last request: it fits the office's live figure, but it leaves out the orchestrator and the cache
   reads, and a run's sum comes out far below what the host processed. `retro capture` already runs at the
   end of every workflow, so it also adds up the run's requests (`usage.run_cost`) and keeps them as `cost`
-  in `stage-metrics.json`. `tokens` stays as it was: the office and `log --tokens` use it.
+  in `stage-metrics.json`. Resumes and actionable PR checks take a bounded snapshot too. The dashboard
+  marks open runs partial and shows when the usage was last measured. `tokens` stays as it was: the office
+  and `log --tokens` use it.
 - **Each request once.** Claude Code writes a request once per content block with the same
   `message.id`; the last usage of that id counts, at the time of its first line.
 - **Which session is the orchestrator's.** The main session that names `<this app>/.ai/workflow/<run>`.
@@ -685,9 +687,19 @@ What a session writes, and when, is in `skills/android-workflow/execute.md` (*Ch
   in `usage.DEFAULT_PRICES`; `cost.prices_per_mtok` in the developer's or the project's config overrides a
   model or a kind. A model with no price keeps its tokens and is listed in `unpriced`, never priced as
   another model.
-- **Codex** bills by plan, so its transcript carries no price: its agents' tokens are the thread's last
-  `total_token_usage` minus the forked parent's, and credits and dollars are estimates from the Codex rate
-  cards (*The dashboard reads the retro records and borrows names from the office*).
+- **Codex** uses the transcript's token deltas after forked history and repeated counters are removed.
+  Each new development start already has a UUID. The driver and detached Watcher carry it in prompts, and
+  CLI actions associate interactive Codex threads with that UUID. Shared threads are measured once outside
+  ticket totals. Logs without the UUID still use path attribution. The dollar and credit estimates use the
+  respective Standard rate cards.
+- **Development captures use the run ID.** Several starts of the same ticket may produce different PRs.
+  Retro stores each start separately, and a salted ticket key joins them in the dashboard. A legacy snapshot
+  with the same ticket and start timestamp is superseded when the run is captured again. Names still come
+  from the local office index.
+- **Live browser refresh is opt-in.** The exported dashboard is a portable snapshot. The live HTML
+  opens a local file. Workflow captures replace the report alongside it, and the loader reads that
+  file afresh on each visit. This lets the browser refresh without a server or permission to read
+  raw transcripts.
 
 ## android-workflow: Retro guard
 
@@ -1231,6 +1243,13 @@ is resumed with its session id. `pr finish --keep-session` removes the worktree 
 session in the checkout: the driver is not that session, and the developer may be talking in it.
 `orchestrator.mode: llm` keeps the old loop.
 
+**A driver nobody asked for never stops a ticket.** `auto` used to start `claude` wherever the chat was not a
+recognized Copilot one, and died with `No such file or directory: 'claude'` where it was not installed. Now `auto` is
+`driver` only when the command of the driver's host is on PATH; without it `CLI run` answers `status: llm` and the
+session goes on. An explicit driver or host selection also applies in Copilot. A missing command stops the run
+before anything starts. To run it in the chat, set `ANDROID_WORKFLOW_ORCHESTRATOR_MODE=llm` and remove `--serve` if
+present. Where `claude` is installed, Cursor, Gemini and an unrecognized chat still get the driver by default.
+
 `CLI run` returns `office_message`: the session that starts the driver never sees `start`'s output, so it
 could not paste the office link the way the session loop did. Nothing opens a browser by itself; the
 developer opens a page with `/android-workflow office` or `/android-workflow dashboard`, which run
@@ -1378,6 +1397,16 @@ them with adb and answers pass or fail per check:
   change is not there to find.
 - Only one line per check reaches the agent: the full dumps carry other apps' notifications and the
   database carries user data.
+
+## A bug that stopped for its reproduction goes on once the spec has one
+
+`start` stops a bug with no `reproduction` (`run-state.json`: `escalated` at the Planner), and `next` read only that
+state, while `update-spec` and a second `start` wrote only `ticket-spec.json`: the question came back forever. The spec
+is now what decides. `next`, `update-spec` and `start` all leave the stop when the reproduction is there, so a run left
+stuck by an older version goes on too. Saving only the reproduction leaves planning pending, including on a second
+edit. Leaving the stop clears a stale Planner mark when the Planner never completed. If the spec is missing or
+invalid, `next` reports the error and preserves the spec and run state. A blank reproduction does not count, and
+steps found in the ticket's text count once saved in the spec.
 
 ## A driver bug ends the run as `crashed`, and the session takes it over
 
@@ -1602,6 +1631,10 @@ a permission rule; files generated at install time are copies, so an edit to the
 - **Detection order.** VS Code runs Claude, Codex and Copilot sessions, and `AI_AGENT` can name Copilot in all
   of them. What Claude and Codex set in their own shells is read first, then Copilot's variables, then any
   other `CODEX_*`, which can be the developer's own API key.
+- **Android Studio.** The plugin's agent runtime sets `AI_AGENT=github_copilot_jetbrains_agent` (read in the plugin's
+  1.21.0, 1.22.0 and 1.23.1 releases), so it is recognized. The plugin can also run commands in the IDE's own
+  terminal, which sets nothing that names a chat: `COPILOT_CLI_INSTALL_EVENT_DIR` is in every IDE terminal, the
+  developer's own included, so it is not read as one. There `CLI run` says to set `ANDROID_WORKFLOW_HOST=copilot`.
 - **Agents are copies, skills are links.** Copilot's Android Studio plugin has an open bug with linked agent
   files. A copy only points at `~/.ai`, so it goes out of date only when its model or description changes. VS Code also reads
   `~/.claude/agents` and offers those nine agents a second time under generated names: they point at the same files.

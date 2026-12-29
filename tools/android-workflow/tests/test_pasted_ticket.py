@@ -172,7 +172,7 @@ class WholeTextTests(PastedCase):
             launched.append(argv)
             return mock.Mock(pid=1)
 
-        with mock.patch("subprocess.Popen", side_effect=record):
+        with mock.patch("subprocess.Popen", side_effect=record), mock.patch.object(driver, "installed", return_value=True):
             self.assertEqual(self.paste("--no-id", "--detach", env={"CLAUDECODE": "1"})["status"], "started")
         argv = launched[0]
         kept = argv[argv.index("--description-file") + 1]
@@ -192,7 +192,7 @@ class WholeTextTests(PastedCase):
             return mock.Mock(pid=1)
 
         claude = {"CLAUDECODE": "1"}
-        with mock.patch("subprocess.Popen", side_effect=blocked):
+        with mock.patch("subprocess.Popen", side_effect=blocked), mock.patch.object(driver, "installed", return_value=True):
             first = self.paste("--no-id", env=claude)
             self.assertEqual(first["ended"], "blocked")
             self.assertIn("--description-file", first["then"])

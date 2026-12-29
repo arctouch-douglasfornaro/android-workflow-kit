@@ -3076,6 +3076,8 @@ def update_spec(target: Path, args: argparse.Namespace) -> dict[str, Any]:
         spec["acceptance_criteria"] = [item.strip() for item in args.acceptance.split("|") if item.strip()]
     for field in ("type", "complexity", "risk", "reproduction"):
         value = getattr(args, field)
+        if field == "reproduction" and value is not None and not value.strip():
+            raise ValueError("--reproduction is empty: write the steps that show the bug and what happens")
         if value is not None:
             spec[field] = value
     # An AC about audio or events is a runtime behavior: it keeps its device surface whatever the list says
@@ -3133,7 +3135,11 @@ def update_spec(target: Path, args: argparse.Namespace) -> dict[str, Any]:
     # The rules may raise the level (a Planner found a risky surface), never lower it; an express
     # the rules forbid (a bug, an open question, risk above low) is refused.
     apply_level(spec, explicit=getattr(args, "level", None), planner=bool(getattr(args, "level", None)))
-    spec["planner_updated"] = True  # a later `start` of this ticket keeps these decisions
+    reproduction_only = args.reproduction is not None and not any(
+        value is not None for field, value in vars(args).items() if field not in {"command", "target", "reproduction", "gh_args"}
+    )
+    if not reproduction_only:
+        spec["planner_updated"] = True  # a later `start` of this ticket keeps these decisions
     asked = [item.strip() for item in (getattr(args, "question", None) or "").split("|") if item.strip()]
     if asked:
         require_question_defaults(target, asked)
@@ -3148,7 +3154,10 @@ def update_spec(target: Path, args: argparse.Namespace) -> dict[str, Any]:
     if errors:
         raise ValueError("; ".join(errors))
     write_json(agent_dir / "ticket-spec.json", spec)
-    append_stage_log(agent_dir, "T1", "completed", "host", "ticket-spec.json updated by Planner")
+    append_stage_log(agent_dir, "T1", "completed", "host",
+                     "bug reproduction saved" if reproduction_only else "ticket-spec.json updated by Planner")
+    with run_lock(target):
+        leave_reproduction_gate(target, load_state(target), spec)
     if asked:
         pause_for_planner(target, spec)
     return {**spec, "evidence_warnings": evidence_warnings} if evidence_warnings else spec
@@ -3336,11 +3345,12 @@ def measured_tokens(target: Path, agent_dir: Path, stage: str, slice_id: str | N
 
 
 @contextlib.contextmanager
-def run_lock(target: Path):
+def run_lock(target: Path, agent_dir: Path | None = None):
     """One writer at a time for a run's state files: parallel agents log at the same moment, and a
     read-modify-write without it loses one of the updates."""
-    path = run_dir(target) / ".state.lock"
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path = (agent_dir if agent_dir is not None else run_dir(target)) / ".state.lock"
+    if agent_dir is None:
+        path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a+") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
         try:
@@ -4526,7 +4536,7 @@ def execute_pipeline(target: Path, state: dict[str, Any], spec: dict[str, Any]) 
     if "T3" in spec["route"]:
         if not (spec.get("planner_updated") and (agent_dir / "plan.md").is_file()):
             write_plan(agent_dir, spec, change_set)  # a restart keeps the plan the Planner wrote
-        if spec["type"] == "bug" and not spec.get("reproduction"):
+        if reproduction_missing(spec):
             stage_end(state, metrics, "T3", started, "escalated", reason="bug_reproduction_missing")
             state.update({"status": "escalated", "current_stage": "T3"})
             save_state(target, state, metrics)
@@ -4541,6 +4551,44 @@ def execute_pipeline(target: Path, state: dict[str, Any], spec: dict[str, Any]) 
     state.update({"status": "awaiting_host", "current_stage": "T4"})
     save_state(target, state, metrics)
     return state
+
+
+def reproduction_missing(spec: dict[str, Any]) -> bool:
+    reproduction = spec.get("reproduction")
+    return spec.get("type") == "bug" and (not isinstance(reproduction, str) or not reproduction.strip())
+
+
+def leave_reproduction_gate(target: Path, state: dict[str, Any], spec: dict[str, Any], record: bool = True) -> bool:
+    """A bug stopped for its reproduction goes on to the Planner once the spec has one (or is no bug any more).
+
+    `state` and `spec` change in place, and on disk with `record` (the caller holds `run_lock`)."""
+    if state.get("status") != "escalated" or state.get("current_stage") != "T3":
+        return False
+    errors = validate_artifact("ticket-spec.json", spec)
+    if errors:
+        raise ValueError("invalid ticket-spec.json: " + "; ".join(errors))
+    if reproduction_missing(spec):
+        return False
+    agent_dir = run_dir(target)
+    stages = state.setdefault("stages", {})
+    unplanned = (stages.get("T3") or {}).get("status") == "escalated"
+    if unplanned:
+        # Clear a Planner mark written before this gate opened, including one saved by an older CLI.
+        spec.pop("planner_updated", None)
+        stages["T3"] = {"status": "completed"}
+    if not stages.get("T4"):
+        stages["T4"] = {"status": "awaiting_host", "reason": "host_must_implement"}
+    state.update({"status": "awaiting_host", "current_stage": "T4"})
+    if not record:
+        return True
+    write_json(agent_dir / "ticket-spec.json", spec)
+    metrics = read_json(agent_dir / "stage-metrics.json")
+    if unplanned:  # the Planner's first round is no rework of this stop
+        metrics.setdefault("stages", {}).setdefault("T3", {}).update(
+            {"status": "completed", "last_close": {"status": "completed", "actor": "cli"}})
+    append_stage_log(agent_dir, "T3", "resumed", "cli", "the bug has its reproduction: the plan is next")
+    save_state(target, state, metrics)
+    return True
 
 
 VERDICT_STAGES = {"review.json": "T6", "device-report.md": "T7"}
@@ -4613,6 +4661,8 @@ def mark_moved_copies(target: Path, ticket_id: str) -> list[str]:
 
 def run(target: Path, ticket: dict[str, Any], take_over: bool = False,
         review_files: list[str] | None = None, no_device: bool = False, autonomy: str | None = None) -> dict[str, Any]:
+    from android_workflow.codex_usage import bind_thread
+
     started = time.monotonic()
     ensure_gitignore(target)
     bootstrap(target)
@@ -4681,8 +4731,11 @@ def run(target: Path, ticket: dict[str, Any], take_over: bool = False,
     if question:
         state.update({"status": "paused", "pending_question": question})
         write_json(agent_dir / "run-state.json", state)
+        bind_thread(agent_dir)
         return state
-    return execute_pipeline(target, state, spec)
+    result = execute_pipeline(target, state, spec)
+    bind_thread(agent_dir)
+    return result
 
 
 PLANNER_FIELDS = ("surfaces", "acceptance_criteria", "type", "risk", "complexity", "reproduction")
@@ -4748,7 +4801,7 @@ def resume_run(target: Path, agent_dir: Path, ticket: dict[str, Any], no_device:
             if (field in explicit or value not in (None, "", default)) and value and value != spec.get(field):
                 spec[field] = str(value)
                 notes.append(f"{field} {value}")
-        if ticket.get("reproduction") and ticket["reproduction"] != spec.get("reproduction"):
+        if str(ticket.get("reproduction") or "").strip() and ticket["reproduction"] != spec.get("reproduction"):
             spec["reproduction"] = ticket["reproduction"]
             notes.append("reproduction")
         more = [item for item in infer_surfaces(ticket) if item not in (spec.get("surfaces") or [])] \
@@ -4767,6 +4820,7 @@ def resume_run(target: Path, agent_dir: Path, ticket: dict[str, Any], no_device:
         if autonomy and state.get("autonomy") != autonomy:
             state["autonomy"] = autonomy
             notes.append("--autonomy " + autonomy)
+        leave_reproduction_gate(target, state, spec)
         released = copilot.release(state, agent_dir, take_over) if copilot.active() else []
         if released:
             notes.append(f"{', '.join(released)} stopped with its session: handed out again")
@@ -4774,6 +4828,11 @@ def resume_run(target: Path, agent_dir: Path, ticket: dict[str, Any], no_device:
         refresh_toolkit_fingerprint(agent_dir, "T1")
         append_stage_log(agent_dir, "T1", "resumed", "cli",
                          f"start again: the run continues ({kept} AC kept" + (", " + ", ".join(notes) if notes else "") + ")")
+    from android_workflow.codex_usage import bind_thread
+    from android_workflow.retro import checkpoint_cost
+
+    bind_thread(agent_dir)
+    checkpoint_cost(target, agent_dir)
     return {**state, "resumed": True, "acceptance_kept": kept, "acceptance_added": added}
 
 
@@ -4787,7 +4846,7 @@ def keep_planner_decisions(agent_dir: Path, spec: dict[str, Any], ticket: dict[s
         return spec
     explicit = {
         "surfaces": bool(ticket.get("surfaces")), "acceptance_criteria": bool(ticket.get("acceptance_criteria")),
-        "reproduction": bool(ticket.get("reproduction")),
+        "reproduction": bool(str(ticket.get("reproduction") or "").strip()),
         "type": "type" in (ticket.get("explicit") or []) or ticket.get("type") not in (None, "", "feature"),
         "risk": "risk" in (ticket.get("explicit") or []) or ticket.get("risk") not in (None, "", "low"),
         "complexity": "complexity" in (ticket.get("explicit") or []) or ticket.get("complexity") not in (None, "", "low"),
@@ -5256,6 +5315,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     dashboard_parser.add_argument("--format", choices=("html", "md", "json"), default="html")
     dashboard_parser.add_argument("--out", type=Path, help="where to write it (default the state folder: ~/.cache/android-workflow/dashboard/)")
     dashboard_parser.add_argument("--no-open", action="store_true", help="html: do not open it in the browser")
+    dashboard_parser.add_argument("--live", action="store_true",
+                                  help="open HTML that reads the latest report saved by the workflow")
     dashboard_parser.add_argument("--codex-usd-per-credit", type=float,
                                   help="replace the Codex USD benchmark with a supplied USD-per-credit rate")
     dashboard_parser.add_argument("--share", action="store_true",
@@ -5455,6 +5516,10 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
     if args.command == "office" and not args.target:
         return _office(args)
     if args.command == "dashboard":  # reads the retro records and the office index, never an app's run
+        if args.live:
+            from android_workflow.dashboard_live import run as run_live_dashboard
+
+            return run_live_dashboard(args)
         from android_workflow.dashboard import run as run_dashboard
 
         return run_dashboard(args)
@@ -5484,6 +5549,18 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
         refused = refusal(target)
         if refused:
             raise ValueError(refused)
+    pr_action = getattr(args, "action", None) if args.command == "pr" else None
+    if args.command in {"next", "resume", "finish", "deliver"} or pr_action in {"wait", "finish"}:
+        from android_workflow.codex_usage import bind_thread
+
+        ticket = current_ticket_id(target)
+        if ticket:
+            folder = run_dir(target, ticket)
+            number = getattr(args, "pr", None) if pr_action else None
+            with contextlib.suppress(OSError, ValueError):
+                watch = read_json(folder / "pr-watch.json") if number else {}
+                if not number or (watch.get("pr") or {}).get("number") == number:
+                    bind_thread(folder)
     if args.command == "start":
         from android_workflow import pasted_ticket
 
@@ -5523,7 +5600,12 @@ def _dispatch(args: argparse.Namespace) -> tuple[Any, int]:
             return conductors.hand_back(target, args.handback, args.why), 0
         return (conductors.release(target) if args.release else conductors.status(target)), 0
     if args.command == "resume":
-        return resume(target, args.question_id, args.answer, correct=args.correct), 0
+        from android_workflow.retro import checkpoint_cost, detect_workflow
+
+        result = resume(target, args.question_id, args.answer, correct=args.correct)
+        if detect_workflow(run_dir(target)) == "development":
+            checkpoint_cost(target)
+        return result, 0
     if args.command == "log":
         if getattr(args, "no_code", None):
             if resolve_stage(args.stage)[0] not in {"T4", "T4L"} or args.status != "completed":
@@ -5989,7 +6071,7 @@ def run_command(args: Any) -> dict[str, Any]:
         if ask:
             return ask
         if driver.mode(target, args.host) == "llm":
-            answer = {"status": "llm", "why": "this session loops on `next` itself (orchestrator.mode, or a GitHub Copilot chat)"}
+            answer = {"status": "llm", **driver.session_loop(target)}
             if args.description_file:
                 answer.update({"id": args.id, "title": args.title, "description_file": str(args.description_file),
                                "then": "execute.md from step 1 with this id and title; `CLI start` also gets "
@@ -6000,6 +6082,7 @@ def run_command(args: Any) -> dict[str, Any]:
     else:
         has_run = True
     if args.serve:
+        driver.require_host(target, args.host, serve=True)
         if agent_host() == "copilot":  # a driver asked for in a Copilot chat: its steps are its own host's, not the chat's
             os.environ[HOST_ENV] = driver.host_for(target, args.host).name
         if args.id and not (workflow_root(target) / ticket_slug(args.id) / "run-state.json").is_file():
@@ -6024,6 +6107,7 @@ def run_command(args: Any) -> dict[str, Any]:
                              no_pr=args.no_pr, owner=args.owner).drive()
     running = driver.alive(target) if has_run else None
     if not running:
+        driver.require_host(target, args.host)
         argv = ["run", "--target", str(target), "--serve"]
         for flag, value in (("--id", args.id), ("--title", args.title), ("--description-file", args.description_file),
                             ("--type", args.ticket_type), ("--reproduction", args.reproduction),

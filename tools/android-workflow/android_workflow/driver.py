@@ -26,6 +26,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -46,6 +47,7 @@ QUESTION_FILE = "question.json"
 ANSWER_FILE = "answer.json"
 NOTES_FILE = "notes.jsonl"  # what the developer told the run while it went (`CLI run --tell`)
 LOG_FILE = "driver.log"
+MODE_ENV, DRIVER_HOST_ENV = "ANDROID_WORKFLOW_ORCHESTRATOR_MODE", "ANDROID_WORKFLOW_DRIVER_HOST"
 ANOMALIES_FILE = "anomalies.jsonl"  # every step off the deterministic path: what tests and evals count
 CLAUDE_MODELS = {"strong": "opus", "standard": "sonnet", "fast": "haiku"}
 ROLES = {"aw-planner": "Planner", "aw-implementer": "Implementer", "aw-tech-lead": "Tech Lead",
@@ -104,16 +106,64 @@ def config(target: Path) -> dict[str, Any]:
 
 def mode(target: Path, host: str | None = None) -> str:
     """`driver` (this file runs the loop) or `llm` (the session loops on `next`). `auto`, the default, is `llm`
-    in a GitHub Copilot chat, for which there is no driver, unless a driver host was named (`--host`)."""
+    in a GitHub Copilot chat unless a driver host was named, and where nobody asked for a driver and its
+    host's command is not installed."""
     from android_workflow import copilot
 
-    chosen = str(os.environ.get("ANDROID_WORKFLOW_ORCHESTRATOR_MODE") or config(target).get("mode") or "auto").lower()
+    configured = config(target)
+    chosen = str(os.environ.get(MODE_ENV) or configured.get("mode") or "auto").lower()
     if chosen == "auto":
-        named = host or os.environ.get("ANDROID_WORKFLOW_DRIVER_HOST")
-        return "llm" if copilot.active() and not named else "driver"
+        named = host or os.environ.get(DRIVER_HOST_ENV) or configured.get("host")
+        if copilot.active() and not named:
+            return "llm"
+        return "driver" if asked_for(target, host) or installed(host_for(target, host)) else "llm"
     if chosen not in {"driver", "llm"}:
         raise ValueError(f"orchestrator.mode {chosen!r}: use auto, driver or llm")
     return chosen
+
+
+def asked_for(target: Path, host: str | None = None) -> str | None:
+    """The setting that asks for the driver or names its host; None when `auto` alone would start it."""
+    configured = config(target)
+    for name, value in (("--host", host), *((key, os.environ.get(key)) for key in (DRIVER_HOST_ENV, MODE_ENV)),
+                        ("orchestrator.host:", configured.get("host")), ("orchestrator.mode:", configured.get("mode"))):
+        if value and str(value).lower() not in {"auto", "llm"}:
+            return f"{name} {value}" if name.startswith(("--", "orch")) else f"{name}={value}"
+    return None
+
+
+def installed(host: Host) -> bool:
+    return shutil.which(host.name) is not None
+
+
+def require_host(target: Path, host: str | None = None, *, serve: bool = False) -> None:
+    """Refuse a driver somebody asked for whose agents cannot start, before anything runs."""
+    chosen = host_for(target, host)
+    if installed(chosen):
+        return
+    setting = "--serve" if serve else asked_for(target, host) or "auto"
+    retry = "repeat the command without `--serve`" if serve else "repeat the command"
+    raise ValueError(
+        f"the driver ({setting}) runs its agents with `{chosen.name}`, which is not on "
+        f"PATH: nothing was started. Install `{chosen.name}` and log in, or run the ticket in this chat: "
+        f"{retry} with `{MODE_ENV}=llm` before it (for the project: `orchestrator.mode: llm` in "
+        ".ai/android-workflow.json)")
+
+
+def session_loop(target: Path) -> dict[str, str]:
+    """Why `CLI run` leaves the loop to the session, and what an unrecognized chat should do first."""
+    from android_workflow import copilot
+    from android_workflow.cli import agent_host
+
+    chosen = os.environ.get(MODE_ENV) or config(target).get("mode")
+    if copilot.active() or str(chosen or "auto").lower() == "llm":
+        return {"why": "this session loops on `next` itself (orchestrator.mode, or a GitHub Copilot chat)"}
+    answer = {"why": f"this session loops on `next` itself: `{host_for(target).name}` is not on PATH and no setting "
+                     "asks for the driver"}
+    if agent_host() is None:
+        answer["note"] = ("in a GitHub Copilot chat, put `ANDROID_WORKFLOW_HOST=copilot` before every CLI command: "
+                          "this terminal does not say which agent runs it")
+    return answer
 
 
 def permission_mode(target: Path) -> str:
@@ -450,7 +500,7 @@ def host_for(target: Path, name: str | None = None) -> Host:
 
     detected = agent_host()
     detected = detected if detected in {"claude", "codex"} else None
-    chosen = (name or os.environ.get("ANDROID_WORKFLOW_DRIVER_HOST") or config(target).get("host") or detected
+    chosen = (name or os.environ.get(DRIVER_HOST_ENV) or config(target).get("host") or detected
               or "claude").lower()
     if chosen == "codex":
         return CodexHost(target)
@@ -860,8 +910,12 @@ class Driver:
 
     def prompt(self, agent: str, answer: dict[str, Any], role: str, slice_id: str | None = None,
                extra: str = "") -> str:
+        from android_workflow.paths import development_run_id
+
         lines = [f"TARGET={self.target}", f"RUN={self.run}", "CLI=python3 ~/.ai/bin/android-workflow",
                  f"AW_STAGE={role}" + (f"/{slice_id}" if slice_id else ""), "AW_DRIVER=1"]
+        if ident := development_run_id(self.run):
+            lines.append(f"AW_RUN_ID={ident}")
         if slice_id:
             lines.append(f"slice: {slice_id}")
         for key, value in answer.items():
@@ -999,11 +1053,15 @@ class Driver:
     def step(self, answer: dict[str, Any], told: str = "") -> tuple[int, dict[str, Any]]:
         """A step that needs judgment and no developer, done by one short headless call. It may answer
         `ASK: …`: then the developer answers and the step runs once more with that answer."""
+        from android_workflow.paths import development_run_id
+
         model = str(config(self.target).get("step_model") or "sonnet")
+        ident = development_run_id(self.run)
         ticket = self.run / "ticket-source.md"
         prompt = "\n".join([
             "AW_DRIVER=step", f"TARGET={self.target}", f"RUN={self.run}", "CLI=python3 ~/.ai/bin/android-workflow",
             "AW_STAGE=orchestrator",
+            *([f"AW_RUN_ID={ident}"] if ident else []),
             "You do ONE step of an android-workflow run for its driver (a script that runs the loop; nobody reads "
             f"this chat). Read {ORCHESTRATOR} and the part of {EXECUTE} that matches this step.",
             "The step, as the CLI answered it:", json.dumps(answer, ensure_ascii=False, indent=1),
@@ -1040,9 +1098,16 @@ class Driver:
 
     def drive(self) -> dict[str, Any]:
         """From the current state to the end. Returns the outcome."""
+        from android_workflow.codex_usage import bind_thread
+        from android_workflow.retro import checkpoint_cost
+
+        resuming = (self.folder / "state.json").is_file()
         self.load()
         self.take_over()
         self.save()  # the pid, before anything: a second `CLI run` sees this driver and waits on it
+        if resuming:
+            bind_thread(self.run)
+            checkpoint_cost(self.target, self.run)
         stop_pumping = self.pumping()
         try:
             answer = self.next()
@@ -1792,8 +1857,15 @@ def _popen(argv: list[str], out: Path, err: Path, cwd: Path, env: dict[str, str]
 
 def run_codex_agent(target: Path, role: str, prompt: str, resume: str | None) -> tuple[dict[str, Any], int]:
     """A Codex orchestrator can delegate with the same model selection as the driver."""
+    from android_workflow.codex_usage import DRIVER_ID, DRIVER_RUN
+    from android_workflow.paths import development_run_id
+
     if not prompt.strip():
         raise ValueError("the Codex agent prompt is empty")
+    if (match := DRIVER_RUN.search(prompt)) and not DRIVER_ID.search(prompt):
+        folder = Path(match[1].strip())
+        if folder.parent == target / ".ai" / "workflow" and (ident := development_run_id(folder)):
+            prompt += f"\nAW_RUN_ID={ident}"
     host = CodexHost(target)
     argv = host.agent_command(role, "AW_DRIVER=1\n" + prompt, agent_tier(role), resume)
     with tempfile.TemporaryDirectory(prefix="aw-codex-agent-") as temp:

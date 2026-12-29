@@ -566,13 +566,25 @@ def _choose(agent_dir: Path, level: str) -> None:
 def _decide(target: Path, agent_dir: Path, no_device: bool, no_watch: bool = False, record: bool = True) -> dict[str, Any]:
     from android_workflow.cli import (
         implementation_errors,
+        leave_reproduction_gate,
         load_state,
+        read_json,
         recorded_verdict,
+        run_lock,
         source_fingerprint,
     )
 
-    state = load_state(target)
-    spec = _read(agent_dir / "ticket-spec.json")
+    with run_lock(target):
+        state = load_state(target)
+        spec_path = agent_dir / "ticket-spec.json"
+        if state.get("status") == "escalated" and state.get("current_stage") == "T3":
+            try:
+                spec = read_json(spec_path)
+            except (OSError, ValueError) as error:
+                raise ValueError(f"cannot read {spec_path}: {error}") from error
+            leave_reproduction_gate(target, state, spec, record)  # saved after the run stopped for it
+        else:
+            spec = _read(spec_path)
     stages = state.get("stages") or {}
     no_device = no_device or bool(state.get("no_device"))  # `start --no-device`: the developer's flag, recorded
     if state.get("status") == "paused" and state.get("pending_question"):
@@ -582,7 +594,11 @@ def _decide(target: Path, agent_dir: Path, no_device: bool, no_watch: bool = Fal
         return _answer("ask_user", "a business question is open", question=question,
                        then=f'CLI resume --target TARGET --question-id {question.get("id")} --answer "…"')
     if state.get("status") == "escalated" and state.get("current_stage") == "T3":
-        return _answer("ask_user", "a bug needs a reproduction before planning",
+        return _answer("ask_user", "a bug needs a reproduction before planning, and this run has none saved "
+                                   "(`reproduction` in RUN/ticket-spec.json)",
+                       question="Which steps show the bug, and what happens?",
+                       how="when the ticket's text or a device run has them, save those without asking: they do not count "
+                           "until they are saved",
                        then='CLI update-spec --target TARGET --reproduction "…", then next')
 
     missing = missing_artifact_step(target, agent_dir, stages, record)
