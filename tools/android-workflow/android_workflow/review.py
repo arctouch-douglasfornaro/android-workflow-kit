@@ -2223,7 +2223,7 @@ def _before_missing(agent_dir: Path) -> str:
     if replayed.get("reason") or replayed.get("status") not in (None, "replayed", "partial"):
         return str(replayed.get("reason") or f"replay {replayed.get('status')}")
     note = str(_read(agent_dir / "run-state.json").get("device_before") or "")
-    return re.sub(r"^(late:\s*)?(skipped:?\s*)?", "", note).strip()
+    return re.sub(r"^(late:\s*)?(skipped[:,]?\s*)?", "", note).strip()
 
 
 def device_line(agent_dir: Path, status: str, report: str) -> str:

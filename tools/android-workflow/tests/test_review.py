@@ -1195,6 +1195,19 @@ class DeviceTests(unittest.TestCase):
             _, value = self.drafted_with_device(project, "# Status\n\nPARTIAL\n", [{"id": "AC1"}], before=False, after=False)
         self.assertIn("**Device:** PARTIAL — no before or after capture was saved", value["body"])
 
+    def test_the_device_line_gives_the_reason_of_a_skipped_before_without_its_marker(self) -> None:
+        passed = "# Status\n\nPASS\n"
+        with Project({SCREEN: "package com.example\n\n@Composable\nfun ProfileScreen() {}\n"}) as project:
+            drafted, _ = self.drafted_with_device(project, passed, [{"id": "AC1"}], before=False)
+            agent_dir = Path(drafted["show"]).parent
+            path = agent_dir / "run-state.json"
+            for reason in ("no device (the emulator pool is full)", "no base APK after a rebuild (prebuild failed)",
+                           "express builds no base (no base APK in the cache)"):
+                with self.subTest(reason=reason):
+                    path.write_text(json.dumps({**read_json(path), "device_before": f"late: skipped, {reason}"}))
+                    self.assertEqual(review.device_line(agent_dir, "PASS", passed), "PASS — after (this PR) only, on a "
+                                     f"device; base replay missing ({reason}).")
+
     def test_the_reviewer_can_require_the_device_never_remove_it(self) -> None:
         with Project({REPO: "package com.example\n\nclass ProfileRepository\n"}) as project:
             result = project.start()
