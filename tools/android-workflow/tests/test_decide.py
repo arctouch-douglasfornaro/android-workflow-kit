@@ -22,7 +22,7 @@ from pathlib import Path
 from unittest import mock
 
 from android_workflow import decide
-from android_workflow.cli import main, read_json, source_fingerprint
+from android_workflow.cli import load_state, main, read_json, source_fingerprint
 from android_workflow.decide import choose_level
 from android_workflow.paths import run_dir
 from test_workflow import AndroidProject, fake_gradle_project, gradle_calls
@@ -238,6 +238,62 @@ class RunTests(unittest.TestCase):
                 "status": "replayed", "fingerprint": source_fingerprint(self.root),
                 "flows": [{"flow": "screen.yaml", "status": "passed"}]}), encoding="utf-8")
         cli("log", "--target", self.target, "--stage", "Device", "--status", "completed", "--tokens", "1", "--note", verdict)
+
+    def bug(self, *extra: str) -> dict:
+        return cli("start", "--target", self.target, "--id", "D-1", "--title", "ProfileScreen loses its title",
+                   "--type", "bug", *extra)
+
+    def planned_next(self) -> None:
+        """The Planner is next, before any code, and its first round is no rework of the stop."""
+        self.assertEqual(self.next("--dry-run")["agent"], "aw-planner")
+        self.assertEqual(self.next()["agent"], "aw-planner")
+        cli("log", "--target", self.target, "--stage", "Planner", "--status", "completed", "--note", "1 AC")
+        self.assertNotIn("rework", read_json(self.rundir / "stage-metrics.json")["stages"]["T3"]["attempt_reasons"])
+
+    def test_a_bug_with_no_reproduction_says_what_is_missing_and_how_to_save_it(self) -> None:
+        for extra in ((), ("--reproduction", "  ")):
+            self.bug(*extra)
+            answer = self.next()
+            self.assertEqual(answer["next"], "ask_user")
+            self.assertIn("`reproduction` in RUN/ticket-spec.json", answer["why"])
+            self.assertIn('CLI update-spec --target TARGET --reproduction "…"', answer["then"])
+        with contextlib.redirect_stderr(io.StringIO()) as said:
+            self.assertEqual(main(["update-spec", "--target", self.target, "--reproduction", " "]), 2)
+        self.assertIn("--reproduction is empty", said.getvalue())
+        cli("update-spec", "--target", self.target, "--risk", "low")  # another field is no reproduction
+        self.assertEqual(self.next()["next"], "ask_user")
+
+    def test_a_reproduction_saved_by_update_spec_goes_on_to_the_plan(self) -> None:
+        self.bug()
+        self.assertEqual(self.next()["next"], "ask_user")
+        cli("update-spec", "--target", self.target, "--reproduction", "Open the profile: no title")
+        self.assertEqual(load_state(self.root)["status"], "awaiting_host")
+        self.planned_next()
+
+    def test_a_reproduction_saved_by_a_second_start_goes_on_to_the_plan(self) -> None:
+        self.bug()
+        again = self.bug("--reproduction", "Open the profile: no title")
+        self.assertEqual((again["resumed"], again["status"]), (True, "awaiting_host"))
+        self.assertEqual(self.bug("--reproduction", " ")["status"], "awaiting_host")  # a blank one replaces nothing
+        self.assertEqual(read_json(self.rundir / "ticket-spec.json")["reproduction"], "Open the profile: no title")
+        self.planned_next()
+
+    def test_a_run_already_stuck_with_its_reproduction_saved_goes_on(self) -> None:
+        self.bug()
+        path = self.rundir / "ticket-spec.json"  # what `update-spec` used to leave
+        path.write_text(json.dumps({**read_json(path), "reproduction": "Open it", "planner_updated": True}), encoding="utf-8")
+        before = (self.rundir / "run-state.json").read_text()
+        self.assertEqual(self.next("--dry-run")["agent"], "aw-planner")
+        self.assertEqual((self.rundir / "run-state.json").read_text(), before)
+        self.planned_next()
+
+    def test_a_plan_written_before_the_reproduction_was_saved_is_kept(self) -> None:
+        self.bug()
+        cli("update-spec", "--target", self.target, "--acceptance", "the title shows")
+        cli("log", "--target", self.target, "--stage", "Planner", "--status", "completed", "--note", "1 AC")
+        self.assertEqual(self.next()["next"], "ask_user")
+        cli("update-spec", "--target", self.target, "--reproduction", "Open the profile: no title")
+        self.assertEqual(self.next()["agent"], "aw-implementer")
 
     def test_the_level_is_written_at_start_and_a_flag_wins(self) -> None:
         self.assertEqual(self.start()["level"], "express")  # "Change ProfileScreen title": look-only, one file

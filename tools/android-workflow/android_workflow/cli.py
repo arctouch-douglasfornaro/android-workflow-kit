@@ -3076,6 +3076,8 @@ def update_spec(target: Path, args: argparse.Namespace) -> dict[str, Any]:
         spec["acceptance_criteria"] = [item.strip() for item in args.acceptance.split("|") if item.strip()]
     for field in ("type", "complexity", "risk", "reproduction"):
         value = getattr(args, field)
+        if field == "reproduction" and value is not None and not value.strip():
+            raise ValueError("--reproduction is empty: write the steps that show the bug and what happens")
         if value is not None:
             spec[field] = value
     # An AC about audio or events is a runtime behavior: it keeps its device surface whatever the list says
@@ -3149,6 +3151,8 @@ def update_spec(target: Path, args: argparse.Namespace) -> dict[str, Any]:
         raise ValueError("; ".join(errors))
     write_json(agent_dir / "ticket-spec.json", spec)
     append_stage_log(agent_dir, "T1", "completed", "host", "ticket-spec.json updated by Planner")
+    with run_lock(target):
+        leave_reproduction_gate(target, load_state(target), spec)
     if asked:
         pause_for_planner(target, spec)
     return {**spec, "evidence_warnings": evidence_warnings} if evidence_warnings else spec
@@ -4526,7 +4530,7 @@ def execute_pipeline(target: Path, state: dict[str, Any], spec: dict[str, Any]) 
     if "T3" in spec["route"]:
         if not (spec.get("planner_updated") and (agent_dir / "plan.md").is_file()):
             write_plan(agent_dir, spec, change_set)  # a restart keeps the plan the Planner wrote
-        if spec["type"] == "bug" and not spec.get("reproduction"):
+        if reproduction_missing(spec):
             stage_end(state, metrics, "T3", started, "escalated", reason="bug_reproduction_missing")
             state.update({"status": "escalated", "current_stage": "T3"})
             save_state(target, state, metrics)
@@ -4541,6 +4545,39 @@ def execute_pipeline(target: Path, state: dict[str, Any], spec: dict[str, Any]) 
     state.update({"status": "awaiting_host", "current_stage": "T4"})
     save_state(target, state, metrics)
     return state
+
+
+def reproduction_missing(spec: dict[str, Any]) -> bool:
+    return spec.get("type") == "bug" and not str(spec.get("reproduction") or "").strip()
+
+
+def leave_reproduction_gate(target: Path, state: dict[str, Any], spec: dict[str, Any], record: bool = True) -> bool:
+    """A bug stopped for its reproduction goes on to the Planner once the spec has one (or is no bug any more).
+
+    `state` and `spec` change in place, and on disk with `record` (the caller holds `run_lock`)."""
+    if state.get("status") != "escalated" or state.get("current_stage") != "T3" or reproduction_missing(spec):
+        return False
+    agent_dir = run_dir(target)
+    stages = state.setdefault("stages", {})
+    unplanned = (stages.get("T3") or {}).get("status") == "escalated"
+    if unplanned:
+        # `update-spec` marks every spec it writes as the Planner's; the one that only saved the reproduction
+        # is not a plan, and with the mark the run would go to the Implementer with none.
+        spec.pop("planner_updated", None)
+        stages["T3"] = {"status": "completed"}
+    if not stages.get("T4"):
+        stages["T4"] = {"status": "awaiting_host", "reason": "host_must_implement"}
+    state.update({"status": "awaiting_host", "current_stage": "T4"})
+    if not record:
+        return True
+    write_json(agent_dir / "ticket-spec.json", spec)
+    metrics = read_json(agent_dir / "stage-metrics.json")
+    if unplanned:  # the Planner's first round is no rework of this stop
+        metrics.setdefault("stages", {}).setdefault("T3", {}).update(
+            {"status": "completed", "last_close": {"status": "completed", "actor": "cli"}})
+    append_stage_log(agent_dir, "T3", "resumed", "cli", "the bug has its reproduction: the plan is next")
+    save_state(target, state, metrics)
+    return True
 
 
 VERDICT_STAGES = {"review.json": "T6", "device-report.md": "T7"}
@@ -4748,7 +4785,7 @@ def resume_run(target: Path, agent_dir: Path, ticket: dict[str, Any], no_device:
             if (field in explicit or value not in (None, "", default)) and value and value != spec.get(field):
                 spec[field] = str(value)
                 notes.append(f"{field} {value}")
-        if ticket.get("reproduction") and ticket["reproduction"] != spec.get("reproduction"):
+        if str(ticket.get("reproduction") or "").strip() and ticket["reproduction"] != spec.get("reproduction"):
             spec["reproduction"] = ticket["reproduction"]
             notes.append("reproduction")
         more = [item for item in infer_surfaces(ticket) if item not in (spec.get("surfaces") or [])] \
@@ -4767,6 +4804,7 @@ def resume_run(target: Path, agent_dir: Path, ticket: dict[str, Any], no_device:
         if autonomy and state.get("autonomy") != autonomy:
             state["autonomy"] = autonomy
             notes.append("--autonomy " + autonomy)
+        leave_reproduction_gate(target, state, spec)
         released = copilot.release(state, agent_dir, take_over) if copilot.active() else []
         if released:
             notes.append(f"{', '.join(released)} stopped with its session: handed out again")
@@ -4787,7 +4825,7 @@ def keep_planner_decisions(agent_dir: Path, spec: dict[str, Any], ticket: dict[s
         return spec
     explicit = {
         "surfaces": bool(ticket.get("surfaces")), "acceptance_criteria": bool(ticket.get("acceptance_criteria")),
-        "reproduction": bool(ticket.get("reproduction")),
+        "reproduction": bool(str(ticket.get("reproduction") or "").strip()),
         "type": "type" in (ticket.get("explicit") or []) or ticket.get("type") not in (None, "", "feature"),
         "risk": "risk" in (ticket.get("explicit") or []) or ticket.get("risk") not in (None, "", "low"),
         "complexity": "complexity" in (ticket.get("explicit") or []) or ticket.get("complexity") not in (None, "", "low"),

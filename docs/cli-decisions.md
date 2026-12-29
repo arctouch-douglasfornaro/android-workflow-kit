@@ -1375,6 +1375,15 @@ them with adb and answers pass or fail per check:
 - Only one line per check reaches the agent: the full dumps carry other apps' notifications and the
   database carries user data.
 
+## A bug that stopped for its reproduction goes on once the spec has one
+
+`start` stops a bug with no `reproduction` (`run-state.json`: `escalated` at the Planner), and `next` read only that
+state, while `update-spec` and a second `start` wrote only `ticket-spec.json`: the question came back forever. The spec
+is now what decides. `next`, `update-spec` and `start` all leave the stop when the reproduction is there, so a run left
+stuck by an older version goes on too. `update-spec` marks any spec it writes as the Planner's, so leaving the stop
+drops that mark unless a Planner did finish: with it the run went to the Implementer with no plan. The rule itself is
+stricter: a blank reproduction no longer counts, and steps found in the ticket's text are never taken as saved.
+
 ## A driver bug ends the run as `crashed`, and the session takes it over
 
 An exception in the driver (`pr wait` prints `items` as a count; the driver took its `len`) used to kill

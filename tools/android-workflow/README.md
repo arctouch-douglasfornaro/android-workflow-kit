@@ -183,6 +183,9 @@ update-spec --target APP --surfaces ui --acceptance "a|b"
   `device_kind`; `phone` clears it): the run's device steps take a tablet AVD.
 - `--perf-level 0|1|2|none --perf-reason "…"` sets the performance level the CLI computed (`ticket-spec.json` →
   `perf.override`; later refreshes keep it, a reason is required).
+- `--reproduction "…"` saves the steps that show a bug and what happens (`ticket-spec.json` → `reproduction`; an empty
+  one is refused). A bug without it waits: `next` asks for it, and goes on to the Planner once it is saved here or by
+  `start --reproduction "…"`. Steps that are only in the ticket's text do not count.
 - The answer carries `perf`: the level the new surfaces and AC settle, its reason and, at 1+, `read`.
 
 ### base
