@@ -529,8 +529,8 @@ device replay … --scenario N --flow F
   When a build of this repository was seen writing files git tracks, all of it happens in the base checkout and
   the ticket's checkout is not touched.
 - With no arguments it lists them. A patch left applied (`RUN/scenario-applied.json`, a call that died midway)
-  makes `next`, `gate`, `delta`, `device build` (and the install or replay that needs it), `finish`, `deliver` and
-  `pr sync` refuse until `--revert`, for every ticket of that checkout. The checkout keeps its own marker even if
+  makes `next`, `triage next`, `gate`, `delta`, `device build` (and the install or replay that needs it), `finish`,
+  `deliver` and `pr sync` refuse until `--revert`, for every ticket of that checkout. The checkout keeps its own marker even if
   the ticket's marker is deleted or the patch's context changes.
 - `replay --scenario` installs that APK and runs only the named flows, into `RUN/replay-scenario-<name>.json`.
 
@@ -665,6 +665,8 @@ review start|next|ci|draft|edit|post|answer|device|wait|release|status --target 
   once the developer says it is stopped;
 - on new commits `start` writes `RUN/review-delta.diff`: what the author changed since the reviewed head, without
   what a merge or a rebase brought from the base;
+- when only known build files have unstaged changes, `start` saves them to a fresh patch before moving to a
+  new head and returns its path as `build_writes_patch`. It stops if there are staged changes or the backup fails;
 - `next` returns the one thing to do; `ci [--wait]` trusts CI when every required check passed on the head;
 - `draft` writes `RUN/review-draft.md` with the verdict by code and at most `review.max_inline_comments` (10,
   max 15) inline comments;

@@ -3,6 +3,8 @@ chat that died was working on is handed out again. Every other host keeps its an
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import subprocess
 import unittest
@@ -12,7 +14,7 @@ from unittest import mock
 from test_copilot import OTHER_EDITOR, ChatCase, shell  # first: it sets the throwaway folders every import reads
 
 from android_workflow import decide, follow, panel, review, review_follow, triage
-from android_workflow.cli import load_state, log_stage, read_json, run_lock, save_state, write_json
+from android_workflow.cli import load_state, log_stage, main, read_json, run_lock, save_state, write_json
 from android_workflow.paths import current_ticket_id, run_dir
 from test_copilot_reviewers import APPROVED
 from test_decide import cli
@@ -257,6 +259,20 @@ class TriageCase(ChatCase):
 
 class TriageStepTests(TriageCase):
     REPORT = ("--input", "The save button does nothing on the editor")
+
+    def test_no_cause_is_looked_for_in_code_that_holds_another_tickets_forced_scenario(self) -> None:
+        left = run_dir(self.root, "D-9") / "scenario-applied.json"
+        write_json(left, {"name": "empty", "patch": "", "ticket": "D-9"})
+        for host in (self.chat(), shell(**CLAUDE)):
+            with host:
+                self.open(*self.REPORT)
+                said = io.StringIO()
+                with contextlib.redirect_stderr(said):
+                    self.assertEqual(main(["triage", "next", "--target", self.target]), 2)
+                self.assertRegex(said.getvalue(), "forced scenario `empty` of D-9 .*--revert")
+        left.unlink()
+        with self.chat():
+            self.assertEqual(self.ask()["agent"], "aw-device")
 
     def test_the_base_build_is_waited_for_in_short_blocks(self) -> None:
         with self.chat():

@@ -948,6 +948,9 @@ that, the patch goes to the [base checkout](#a-build-that-writes-the-changes-fil
 the device build can warm up. A scenario whose isolated compilation fails reports the error there. The same build
 does not run again in the ticket's checkout.
 
+A bug triage can share the checkout with that ticket, and its Planner reads the code, so `triage next` refuses too.
+A PR review has a worktree of its own: `review start` finds the patch there and says how to take it off.
+
 An AC that no rung of the ladder reached (other data, new data, another account, a forced scenario, a
 render) but that unit tests of this change prove (`ACn: state unreachable: …; unit tests: …`, each named
 test found in the change's test files) counts as proved. The kit's rule: the PR opens ready for review and
@@ -1512,6 +1515,13 @@ after the gate and the review, so its write ended both, and each new build ended
 - **Only for those repositories.** The first build of the base checkout is cold, and it shares the base's lock. A
   build that cannot run there (a file git ignores, edits inside a submodule) runs in the ticket's checkout, with the
   reason. A repository not seen writing files for 30 days goes back to the ticket's checkout.
+- **A review goes on after its own build wrote in its worktree.** That first build left a changed file there, and
+  `review start` answered `dirty_worktree` for good: no new commits could be read, and a new chat could not go on.
+  When every changed file is one the builds write and the index is clean, the review goes on. Before moving to a new
+  head, `review start` saves those changes to a new `RUN/build-writes-*.patch` and returns its path as
+  `build_writes_patch`. If it cannot save the patch, it leaves the files and head in place. Staged changes and
+  changes to other tracked files still stop it. The Reviewer's verdict is for the PR's head, so a build that ends
+  while the Reviewer works no longer makes it stale.
 
 ## `device again` instead of a spawn in an option
 

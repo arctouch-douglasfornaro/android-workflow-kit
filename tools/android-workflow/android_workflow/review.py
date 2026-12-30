@@ -31,6 +31,7 @@ import json
 import os
 import re
 import subprocess
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -913,6 +914,33 @@ def _clean(target: Path) -> bool:
     return not _git(target, "status", "--porcelain", "--untracked-files=no").stdout.strip()
 
 
+def _build_wrote(path: Path) -> list[str]:
+    """The changed tracked files of the review worktree, when builds of this repository write every one of
+    them (`build_writes`); [] when any other file changed too. The first device build of a repository runs in
+    the worktree, before anybody knows what it writes."""
+    from android_workflow import build_writes
+
+    changed = [name for name in _git(path, "diff", "HEAD", "--name-only", "-z").stdout.split("\0") if name]
+    return changed if set(changed) <= set(build_writes.known(path)) else []
+
+
+def _save_build_writes(path: Path, folder: Path, head: str, files: list[str]) -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(dir=folder, prefix=f"build-writes-{head[:12]}-", suffix=".patch")
+    os.close(fd)
+    patch = Path(name)
+    try:
+        result = _git(path, "--literal-pathspecs", "diff", "--binary", "--no-ext-diff", "--no-textconv",
+                      f"--output={patch}", "HEAD", "--", *files)
+        if result.returncode or not patch.stat().st_size:
+            detail = result.stderr.strip() or "git diff produced an empty patch"
+            raise ValueError(f"cannot back up build changes in {folder} ({detail})")
+    except (OSError, ValueError, subprocess.SubprocessError):
+        patch.unlink(missing_ok=True)
+        raise
+    return patch
+
+
 def media_signature(media: list[dict[str, Any]]) -> list[list[Any]]:
     """What the Media analyst saw: each attachment's link, status and content hash."""
     return [[item.get("url"), item.get("status"), item.get("sha256") or item.get("bytes")] for item in media or []]
@@ -1039,9 +1067,12 @@ def start(main_target: Path, pr_ref: str, worktree: Path | None = None, download
                         "with --allow-untrusted"}
 
     bootstrap: dict[str, Any] = {}
+    build_writes_patch: Path | None = None
     if (path / ".git").exists():
         from android_workflow import conductor
+        from android_workflow.cli import worktree_build_lock
         from android_workflow.driver import FOLDER, STATE_FILE as DRIVER_STATE, _pid_alive
+        from android_workflow.scenario import refusal
 
         with contextlib.suppress(FileNotFoundError):
             claim = conductor.status(path).get("conductor") or ""
@@ -1056,12 +1087,26 @@ def start(main_target: Path, pr_ref: str, worktree: Path | None = None, download
         if preview_only and prior.get("head") == head and prior.get("claims") != claims:
             return {"status": "inputs_changed", "worktree_path": str(path),
                     "next": "the PR description changed; start a review in a fresh worktree"}
-        if not _clean(path):
-            return {"status": "dirty_worktree", "worktree_path": str(path),
-                    "next": "the review worktree has local edits to tracked files; it is never reset by the workflow"}
-        moved = _git(path, "checkout", "--quiet", "--detach", head)
+        current = _git(path, "rev-parse", "HEAD").stdout.strip()
+        with worktree_build_lock(path) if current != head else contextlib.nullcontext():
+            if not _clean(path):
+                left = refusal(path)
+                if not left and _git(path, "diff", "--cached", "--quiet", "HEAD", "--").returncode:
+                    left = "the review worktree has staged changes or its index could not be checked. Run git status."
+                wrote = _build_wrote(path) if not left else []
+                if not wrote:
+                    return {"status": "dirty_worktree", "worktree_path": str(path),
+                            "next": left or "the review worktree has local edits to tracked files; it is never reset by the workflow"}
+                if current != head:
+                    build_writes_patch = _save_build_writes(path, run_dir(path, run_id(number)), current, wrote)
+                    restored = _git(path, "--literal-pathspecs", "restore", "--source=HEAD", "--worktree", "--", *wrote)
+                    if restored.returncode:
+                        raise ValueError(f"cannot restore build files ({restored.stderr.strip()[-300:]}). "
+                                         f"Saved changes in {build_writes_patch}")
+            moved = _git(path, "checkout", "--quiet", "--detach", head)
         if moved.returncode != 0:
-            raise ValueError(f"cannot move the review worktree to {head[:12]}: {moved.stderr.strip()[-300:]}")
+            backup = f". Saved changes in {build_writes_patch}" if build_writes_patch else ""
+            raise ValueError(f"cannot move the review worktree to {head[:12]}: {moved.stderr.strip()[-300:]}{backup}")
     else:
         added = _git(main_target, "worktree", "add", "--detach", str(path), head)
         if added.returncode != 0:
@@ -1213,6 +1258,7 @@ def start(main_target: Path, pr_ref: str, worktree: Path | None = None, download
         "media": {"found": len(media), "downloaded": downloaded,
                   **({"review_kept": True} if state.get("media_agent") == "kept" else {})},
         "bootstrap": bootstrap or None,
+        **({"build_writes_patch": str(build_writes_patch)} if build_writes_patch else {}),
         **({"handed_out_again": released} if released else {}),
         "next": f"CLI setup --target {path} --source-repo {main_target}, then CLI review next --target {path}",
     }
