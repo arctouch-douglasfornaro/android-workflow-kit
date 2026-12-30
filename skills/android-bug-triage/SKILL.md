@@ -79,6 +79,7 @@ As in `orchestrator.md`; the CLI also redacts emails and tokens from what it kee
    - `report`: run `command`, then `next`.
    - `write_ticket`: write `RUN/ticket-draft.md` as `how` says (with the `create-ticket` skill when
      `skill` names it), from `RUN/triage-report.md`; then `next`.
+   - Every `ask_user` below: ask as `~/.ai/skills/android-workflow/SKILL.md` → *Asking the developer* says (AskUserQuestion on Claude Code).
    - `ask_user` with `show`: print `RUN/ticket-draft.md` **as is** and ask: post, edit, or stop. Only on
      an explicit OK for that draft: first `CLI triage approve --target TARGET --draft-id <id>`, which
      must answer `approved` (anything else: show the draft again, never post), then post it with the

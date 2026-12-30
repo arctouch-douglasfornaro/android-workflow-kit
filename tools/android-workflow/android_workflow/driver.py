@@ -75,6 +75,7 @@ AGENT_TIMEOUT = 4 * 3600
 STEP_TIMEOUT = 20 * 60
 PR_WAIT_TIMEOUT = 3300
 MAX_SAME_ANSWER = 6  # the same recorded answer this many times in a row with nothing running: the loop is stuck
+STUCK_OPTIONS = {"retry": "try the same step again", "stop": "stop the run"}
 SAME_FEEDBACK_SECONDS = 300  # between looks at a PR whose same comments came back after that many rounds
 EDITING = frozenset({"aw-planner", "aw-tech-lead", "aw-implementer"})  # a note reaches them while they work
 MAX_SAME_RESUME = 3  # an agent resumed this many times in a row for the same reason: it cannot fix it alone
@@ -1081,7 +1082,8 @@ class Driver:
             self.anomaly("stuck", question[:200])
         self.questions += 1
         qid = f"q{int(time.time())}-{self.questions}"
-        body = {"id": qid, "question": question, "options": options or None, "why": why, "asked_at": round(time.time(), 3),
+        body = {"id": qid, "question": question, "options": options or None,
+                "choices": choices(question, options), "why": why, "asked_at": round(time.time(), 3),
                 "answer_with": f"python3 ~/.ai/bin/android-workflow run --target {self.target} --answer \"…\""}
         _write_json(self.folder / QUESTION_FILE, body)
         with contextlib.suppress(Exception):
@@ -1231,7 +1233,7 @@ class Driver:
             self.last_key = key
             if self.repeats >= MAX_SAME_ANSWER:
                 reply = self.ask(f"The run repeats the same step without progress: {answer.get('why')}. "
-                                 "Say how to go on, or `stop`.", why="stuck")
+                                 "Say how to go on, or `stop`.", STUCK_OPTIONS, why="stuck")
                 if (reply or "").strip().lower() in {"stop", "para", "pare"}:
                     raise Stop("stopped", "the developer stopped the run")
                 code, _ = self.step(answer, told=reply or "")
@@ -1290,7 +1292,8 @@ class Driver:
             self.resumes[key] = (why, times)
             if times > MAX_SAME_RESUME:
                 reply = self.ask(f"{ROLES.get(agent, agent)} was resumed {times - 1} times for the same reason and "
-                                 f"did not fix it: {why[:300]}. Say how to go on, or `stop`.", why="stuck")
+                                 f"did not fix it: {why[:300]}. Say how to go on, or `stop`.", STUCK_OPTIONS,
+                                 why="stuck")
                 if (reply or "").strip().lower() in {"stop", "para", "pare"}:
                     raise Stop("stopped", "the developer stopped the run")
                 self.resumes[key] = (why, 0)
@@ -1363,7 +1366,7 @@ class Driver:
         if agent in NOT_LOGGED and agent in self.relaunched and not any(
                 proc.agent == agent and proc.alive() for proc in self.procs.values()):
             reply = self.ask(f"{ROLES.get(agent, agent)} ended twice without writing its file ({why[:200]}). "
-                             "Say how to go on, or `stop`.", why="stuck")
+                             "Say how to go on, or `stop`.", STUCK_OPTIONS, why="stuck")
             if (reply or "").strip().lower() in {"stop", "para", "pare"}:
                 raise Stop("stopped", "the developer stopped the run")
             self.relaunched.discard(agent)
@@ -1481,7 +1484,8 @@ class Driver:
             return self.next()
         if word == "BLOCKED" and proc.agent == "aw-implementer":
             reply = self.ask(f"The Implementer is blocked by the environment: {result.first_line}. Fix it and answer "
-                             "`go` to resume it, or `stop`.", why="blocked")
+                             "`go` to resume it, or `stop`.",
+                             {"go": "it is fixed: resume the Implementer", "stop": "stop the run"}, why="blocked")
             if (reply or "").strip().lower() in {"stop", "para", "pare"}:
                 raise Stop("blocked", result.first_line)
             self.launch(proc.agent, {"stage": proc.role, "why": "the developer fixed the environment"},
@@ -1750,7 +1754,8 @@ class Driver:
             text = str(ask.get("question") or "")
             if ask.get("recommendation"):
                 text += f" (recommended: {ask['recommendation']})"
-            found.append({"question": text, "items": ask.get("items"), "ask": ask})
+            found.append({"question": text, "items": ask.get("items"), "ask": ask,
+                          "options": [str(ask["recommendation"])] if ask.get("recommendation") else None})
         return found
 
     def decided(self, item: dict[str, Any], reply: str) -> None:
@@ -1885,6 +1890,21 @@ class Driver:
         if proc.agent == "aw-pr-watcher":
             self.log("PR Watcher", "completed", result.first_line, tokens=result.tokens)
         return result
+
+
+def choices(question: str, options: dict[str, Any] | list[str] | None) -> list[dict[str, str]]:
+    """What the session offers in the host's question UI: a `label`, the `answer` that `CLI run --answer` takes
+    when it is picked, and what it does when known. A Planner question offers the default it names; the session
+    adds the other alternatives the question states."""
+    from android_workflow.autonomy import take_default
+
+    if isinstance(options, dict):
+        return [{"label": key, "answer": key, **({} if "CLI " in str(value) else {"description": str(value)})}
+                for key, value in options.items()]
+    if options:
+        return [{"label": item, "answer": item} for item in options]
+    default = take_default(question)
+    return [{"label": default, "answer": default, "description": "the default"}] if default else []
 
 
 def choose_option(reply: str, options: dict[str, Any] | None) -> str | None:

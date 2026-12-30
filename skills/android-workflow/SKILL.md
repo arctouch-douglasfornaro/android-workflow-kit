@@ -147,9 +147,10 @@ otherwise the driver reads the tracker itself. Its answer:
     and one line with its `watch` command (to follow the run live in another terminal).
   - `progress` (`orchestrator.progress` is `milestones` or `full`): write its `lines` as they are, one bullet
     each, then `--await` again.
-  - `question`: ask the developer its `question.question` once, word for word, with its `options` as the
-    choices (AskUserQuestion when the host has it). Then run `CLI run --target T --answer "<their reply,
-    verbatim>"` in the background the same way. Never answer for the developer.
+  - `question`: ask the developer its `question.question` once, word for word, as *Asking the developer* below says, with its
+    `question.choices` as the choices. Then run `CLI run --target T --answer "<reply>"` in the background the same way:
+    the `answer` of the choice they picked in the question tool; anything they typed goes verbatim, never
+    turned into a choice's `answer`. Never answer for the developer.
   - `ended`: say its `ended` and `why` in one line (`merged`, `closed`, `done`, `needs_user`,
     `blocked`, `stopped`) with the office link; a `blocked` or `needs_user` says what the developer does.
   - `ended: crashed` (a bug in the driver; `why` names the error and its line): record it with `CLI retro note
@@ -178,6 +179,20 @@ otherwise the driver reads the tracker itself. Its answer:
   the workflow do it.
 - A host with no background notices: run it in the foreground with `--limit 570` (and `--await` once the run
   exists) and again while it answers `event: timeout`.
+
+## Asking the developer
+
+Every question to the developer goes through the host's question tool, so they pick instead of typing: on
+Claude Code, call `AskUserQuestion`. Plain text is only for a host with no such tool, then with the choices
+numbered.
+
+- Each choice given (`choices`, or `options`) is one option: a short label that says what happens (never a bare
+  key such as `again`, or a CLI command) and one line on its effect. The default or recommended one goes first,
+  marked as recommended. Keep which `answer` or command each label stands for.
+- Fewer than two choices given: add the alternatives the question itself states or implies (yes / no, the other
+  behavior it names) until there are 2 to 4. Never one that adds scope. The tool adds the free-text answer
+  itself. A question with nothing to choose from (a link, a number, a reproduction) is plain text.
+- The question keeps its own words, whole: never shortened or reworded. A draft to show is printed in the chat first.
 
 ## Listener (no ticket id and no text)
 

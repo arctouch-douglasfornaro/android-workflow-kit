@@ -130,6 +130,7 @@ CLI review finish --target MAIN --pr N                                   (merged
    - `fetch_design` / `spawn` with `with_agent` / `aw-media` mode `render`: as in android-workflow
      (`~/.ai/skills/android-workflow/execute.md`, step 4); every `then` is `CLI review next --target WT`.
    - `wait` / `wait_device` / `wait_prebuild` / `replay_before`: as in android-workflow.
+   - Every `ask_user`, and every post / edit / stop below: ask as `~/.ai/skills/android-workflow/SKILL.md` → *Asking the developer* says (AskUserQuestion on Claude Code).
    - `ask_user` with `question` list (Planner): ask once, `CLI review answer` each, then `next`.
    - `draft`: run `command`, then `next`.
    - `post`: print `RUN/review-draft.md` **as is**, then run `command` (`CLI review post` with that

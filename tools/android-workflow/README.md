@@ -309,7 +309,8 @@ run --target APP [--id ID --title T [--description-file FILE] [--type bug --repr
   completed` of its own stage becomes the `--returned`, any other `log` gets the agent's first line as its
   note.
 - A question for the developer (`ask_user`, a Planner `NEEDS_INPUT`, an Implementer `NEEDS_DECISION`, skipping
-  the device) goes to `RUN/driver/question.json` with a notification and waits for `--answer`; in the watch the
+  the device) goes to `RUN/driver/question.json` with a notification and waits for `--answer`; its `choices`
+  (`label`, `answer`, `description`) are what the session offers in the host's question UI; in the watch the
   questions wait while `pr wait --stay` goes on.
 - A step that needs judgment and no developer runs once on `orchestrator.step_model` (`AW_DRIVER=step`), and
   asks through the same file when it needs the developer; the same answer six times in a row with nothing

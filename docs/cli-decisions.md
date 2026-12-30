@@ -1218,6 +1218,10 @@ process runs the watch to the merge. Three choices shaped it:
   questions wait while `pr wait --stay` goes on, as the skill already required. The driver takes an answer up
   to a poll later, so `pending` hides a question whose answer is already on disk: a wait started in between
   asked the developer the same thing twice. `--answer` goes on waiting by itself.
+- **A question carries its choices.** The driver's questions came with `options: null` unless `decide.py` had
+  commands to offer, so the session printed them as text. `choices` holds what to offer in the host's question
+  UI: the options, `retry`/`stop` for a stuck run, `go`/`stop` for a blocked one, or the default or
+  recommendation the question names. The session adds the alternatives a question states only in its words.
 - **The end outlives the worktree.** `pr finish` removes a merged PR's worktree with `RUN` in it before the
   driver writes its end there. A wait then failed with "no active workflow run", so `pending` reads the end
   from the live feed, which is outside the worktree.

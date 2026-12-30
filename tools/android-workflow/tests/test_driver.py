@@ -351,6 +351,34 @@ class DriverTest(unittest.TestCase):
         self.drive(cli, Agents())
         self.assertEqual(cli.named("resume")[0][-2:], ["--answer", '"Only paid plans"'.strip('"')])
 
+    def test_a_question_carries_the_choices_the_session_offers(self) -> None:
+        from android_workflow.decide import _partial_options
+
+        self.assertEqual(driver.choices("How long? (default: 7 days)", None),
+                         [{"label": "7 days", "answer": "7 days", "description": "the default"}])
+        self.assertEqual(driver.choices("Which plan sees the badge?", None), [])
+        self.assertEqual(driver.choices("Rename it?", ["Keep the name"]),
+                         [{"label": "Keep the name", "answer": "Keep the name"}])
+        partial = driver.choices("Ship it?", _partial_options())
+        self.assertEqual([choice["answer"] for choice in partial], ["ready", "draft", "again"])
+        self.assertFalse([choice for choice in partial if "description" in choice], "a CLI command is no description")
+
+    def test_a_stuck_loop_offers_retry_and_stop(self) -> None:
+        same = {"next": "update_spec", "why": "the same thing", "command": "CLI update-spec --target TARGET"}
+        cli = Cli([dict(same) for _ in range(driver.MAX_SAME_ANSWER + 1)])
+        self.answers = ["stop"]
+        written = []
+        original = driver._write_json
+
+        def spy(path: Path, value: dict[str, Any]) -> None:
+            if path.name == driver.QUESTION_FILE:
+                written.append(value)
+            original(path, value)
+
+        with mock.patch.object(driver, "_write_json", side_effect=spy):
+            self.drive(cli, Agents({"step": ["DONE: x"] * 10}))
+        self.assertEqual([choice["answer"] for choice in written[0]["choices"]], ["retry", "stop"])
+
     def test_a_business_question_answered_outside_the_driver_is_not_waited_on(self) -> None:
         asked = {"next": "ask_user", "why": "a business question is open",
                  "question": {"id": "Q1", "question": "Which plan sees the badge?"},

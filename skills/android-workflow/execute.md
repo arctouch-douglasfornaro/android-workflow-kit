@@ -173,7 +173,8 @@ CLI cleanup --target T [--all] [--pr N] [--base] [--dry-run]
      surface by navigation (`Unreachable: <why>` in a BLOCKED or PARTIAL device-report.md, nothing under
      Anomalies), `next` answers `finish` (`--skip-device` / `--accept-partial` with that reason) and you run
      it without asking; the PR opens ready for review and says the device did not verify it.
-   - `ask_user`: ask `question` once (batched), then run `then`. With `options` (a PARTIAL device
+   - `ask_user`: ask `question` once (batched), as `SKILL.md` → *Asking the developer* says (AskUserQuestion on
+     Claude Code), then run `then`. With `options` (a PARTIAL device
      check), offer them as the choices and run the one the developer picks. With `create_avd` (a performance
      ticket and no AVD that renders on the GPU): run its `yes` commands only on the developer's explicit yes;
      a no or no answer → its `no` option (the run measures without frame numbers, never waits); never create an AVD otherwise.
