@@ -1517,9 +1517,11 @@ after the gate and the review, so its write ended both, and each new build ended
   reason. A repository not seen writing files for 30 days goes back to the ticket's checkout.
 - **A review goes on after its own build wrote in its worktree.** That first build left a changed file there, and
   `review start` answered `dirty_worktree` for good: no new commits could be read, and a new chat could not go on.
-  When every changed file is one the builds write, the review goes on. New commits put those files back first, with
-  what was in them kept in `RUN/build-writes.patch`. Any other changed file still stops it. The Reviewer's verdict
-  is for the PR's head, so a build that ends while the Reviewer works no longer makes it stale.
+  When every changed file is one the builds write and the index is clean, the review goes on. Before moving to a new
+  head, `review start` saves those changes to a new `RUN/build-writes-*.patch` and returns its path as
+  `build_writes_patch`. If it cannot save the patch, it leaves the files and head in place. Staged changes and
+  changes to other tracked files still stop it. The Reviewer's verdict is for the PR's head, so a build that ends
+  while the Reviewer works no longer makes it stale.
 
 ## `device again` instead of a spawn in an option
 

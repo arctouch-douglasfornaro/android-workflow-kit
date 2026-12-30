@@ -391,7 +391,53 @@ class WorktreeTheKitChangedTests(unittest.TestCase):
         self.assertEqual((again["status"], again["round"]), ("ready", 2))
         self.assertEqual(git(self.worktree, "rev-parse", "HEAD"), head)
         self.assertEqual((self.worktree / self.STAMP).read_text(encoding="utf-8"), "const val BUILT_AT = 1\n")
-        self.assertIn("+" + written, (self.agent_dir / review.BUILD_WRITES_PATCH).read_text(encoding="utf-8"))
+        patch = Path(again["build_writes_patch"])
+        self.assertEqual(patch.parent, self.agent_dir)
+        self.assertIn("+" + written, patch.read_text(encoding="utf-8"))
+
+        (self.worktree / self.STAMP).write_text("const val BUILT_AT = 2\n", encoding="utf-8")
+        newer = push_fix(self.project, self.STAMP, "const val BUILT_AT = 3\n")
+        another = self.project.start(fake_pr(newer))
+        self.assertEqual((another["status"], another["round"]), ("ready", 3))
+        self.assertIn("+" + written, patch.read_text(encoding="utf-8"))
+        self.assertIn("+const val BUILT_AT = 2", Path(another["build_writes_patch"]).read_text(encoding="utf-8"))
+
+    def test_failed_patch_write_keeps_the_worktree_at_the_previous_head(self) -> None:
+        self.built()
+        path = self.worktree / self.STAMP
+        written = path.read_bytes()
+        head = push_fix(self.project, self.STAMP, "const val BUILT_AT = 1\n")
+        run_git = review._git
+
+        def git_with_failed_patch(cwd: Path, *args: str, **kwargs: object) -> subprocess.CompletedProcess[str]:
+            if cwd == self.worktree and any(arg.startswith("--output=") for arg in args):
+                return subprocess.CompletedProcess(args, 1, "", "cannot write patch")
+            return run_git(cwd, *args, **kwargs)
+
+        with mock.patch.object(review, "_git", side_effect=git_with_failed_patch):
+            with self.assertRaisesRegex(ValueError, "cannot write patch"):
+                self.project.start(fake_pr(head))
+        self.assertEqual(git(self.worktree, "rev-parse", "HEAD"), self.project.head)
+        self.assertEqual(path.read_bytes(), written)
+        self.assertEqual(list(self.agent_dir.glob("build-writes*.patch")), [])
+
+    def test_staged_and_unstaged_edits_to_a_build_file_are_left_alone(self) -> None:
+        self.built()
+        path = self.worktree / self.STAMP
+        staged = "const val BUILT_AT = 17"
+        path.write_text(staged + "\n", encoding="utf-8")
+        git(self.worktree, "add", "--", self.STAMP)
+        unstaged = "const val BUILT_AT = 23\n"
+        path.write_text(unstaged, encoding="utf-8")
+        head = push_fix(self.project, self.STAMP, "const val BUILT_AT = 1\n")
+
+        answer = self.project.start(fake_pr(head))
+
+        self.assertEqual(answer["status"], "dirty_worktree")
+        self.assertIn("staged", answer["next"])
+        self.assertEqual(git(self.worktree, "rev-parse", "HEAD"), self.project.head)
+        self.assertEqual(git(self.worktree, "show", f":{self.STAMP}"), staged)
+        self.assertEqual(path.read_text(encoding="utf-8"), unstaged)
 
     def test_an_edit_beside_what_the_build_wrote_is_never_reset(self) -> None:
         self.built()
