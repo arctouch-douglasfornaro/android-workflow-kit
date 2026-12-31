@@ -88,6 +88,26 @@ class CleanupTests(unittest.TestCase):
         self.assertTrue(result["removed"][0]["branch_deleted"])
         self.assertEqual(git(self.main, "branch", "--list", "me/T-1-thing"), "")
 
+    def test_watcher_finishes_a_nested_checkout_when_cleanup_can_remove_it(self) -> None:
+        from android_workflow import review_inbox
+
+        nested = self.ticket / "projects" / "sample"
+        nested.mkdir(parents=True)
+        source = self.ticket / "README.md"
+        source.write_text("edited\n", encoding="utf-8")
+        with mock.patch.object(watch, "_gh", side_effect=fake_gh({"5": "MERGED", "me/T-1-thing": "5:MERGED"})):
+            result = review_inbox.finish(nested, 5, "WATCH", hand_session=False)
+            self.assertEqual(result["status"], "cleanup_pending")
+            self.assertIn("uncommitted", result["reason"])
+            self.assertEqual(source.read_text(encoding="utf-8"), "edited\n")
+
+            source.write_text("app\n", encoding="utf-8")
+            result = review_inbox.finish(nested, 5, "WATCH", hand_session=False)
+        self.assertEqual(result["status"], "finished")
+        self.assertEqual(result["removed"], [str(self.ticket)])
+        self.assertFalse(self.ticket.exists())
+        self.assertTrue(self.main.exists())
+
     def test_all_archives_open_runs_and_a_recreated_worktree_gets_them_back(self) -> None:
         result = self.clean({"7": "OPEN", "me/T-1-thing": "5:OPEN"}, scope="all")
         archived = self.main / ".ai/workflow/_archive/T-1"

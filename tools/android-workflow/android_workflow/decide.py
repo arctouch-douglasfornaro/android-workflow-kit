@@ -627,7 +627,7 @@ def _decide(target: Path, agent_dir: Path, no_device: bool, no_watch: bool = Fal
             return _answer("done", f"the change is committed and pushed, and the PR is not open: {pr['missing']}", pr=pr,
                            then="tell the developer `why` as it is. Once that is fixed, `CLI deliver --target TARGET` "
                                 "opens the PR from the pushed branch, then CLI next --target TARGET", also=stop)
-        if delivery.get("pr") and not no_watch and not _read(agent_dir / "pr-watch.json").get("ended"):
+        if delivery.get("pr") and not no_watch and not _read(agent_dir / "pr-watch.json").get("cleanup_done"):
             return _answer("watch", "the PR is open", command="CLI pr wait --target TARGET", also=stop)
         return _answer("done", "the run is delivered", command="CLI status --target TARGET", also=stop)
 

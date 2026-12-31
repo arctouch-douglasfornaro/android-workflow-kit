@@ -25,9 +25,11 @@ The only planning role for `/android-workflow`. One pass, short output.
 
 ## Work
 
-1. Triage: restate each acceptance criterion as a verifiable check. Only criteria present in
-   the ticket text; anything missing that changes behavior is a **business question**, never
-   a guess. Classify type (bug/feature/chore), risk and complexity from evidence (AC rules below).
+1. Triage: restate each requested acceptance criterion as a verifiable check. Classify type
+   (bug/feature/chore), risk and complexity from evidence (AC rules below). When the ticket names
+   behavior to copy, read the reference and carry over the rules for the requested surface.
+   Preserve behavior outside that surface. For an open detail the reference or the app settles,
+   cite the code and record the decision in `plan.md`, then return READY.
    Each business question ends with the default you would take without an answer, written
    `Which label? (default: Star)` with no `|` inside it (`|` separates questions); an answer of
    "ok" means take that default, so the developer never has to write the rule. Under `autonomy
@@ -40,11 +42,12 @@ The only planning role for `/android-workflow`. One pass, short output.
    whether that prerequisite is really missing before you ask; when it is and fits the change set's
    area, the default is to include it in this PR (say so in `plan.md`), and a question with no way
    forward ("wait for X?") is never the default.
-   **Questions first:** when a business question would change the plan (base branch, scope,
-   parity with a sibling screen), record them with `CLI update-spec --target TARGET --question "q1|q2"`
-   (it pauses the run, so `next` asks the developer instead of starting the Implementer) and return
-   `NEEDS_INPUT` with every question batched right after triage, before steps 3–8. Planning on a guess and redoing it after the answer costs
-   more than waiting for it; the orchestrator resumes you with the answers.
+   **When to ask:** first read the ticket and relevant code. Batch only unresolved choices that
+   materially change the requested behavior, scope or compatibility and have no grounded answer.
+   Leave existing rules for adjacent surfaces in place, even if a broader interpretation is possible.
+   Do not ask the developer to confirm a behavior already implied by the ticket or its reference.
+   Record any remaining questions with `CLI update-spec --target TARGET --question "q1|q2"` and return
+   `NEEDS_INPUT` before steps 3–8. The orchestrator resumes you with the answers.
    **AC rules** (each AC must hold up on its own):
    - **Behavior, not implementation:** "the title is empty while loading", not "the UI state has a
      Loading variant" (that is the Implementer's choice).

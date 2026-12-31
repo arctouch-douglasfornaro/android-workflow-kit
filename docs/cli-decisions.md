@@ -1236,13 +1236,10 @@ process runs the watch to the merge. Three choices shaped it:
   `plan.md` over each other. `MAX_SAME_ANSWER` never fires, because an agent is always running. So the
   driver waits for the running agent's return. After `MAX_SAME_RESUME` (3) resumes in a row for the same
   reason it asks the developer.
-- **The run belongs to the session that started it.** With the orchestrator gone, nothing visible was left of
-  a run once its tab closed: the driver and its headless agents went on, opened a PR, and the developer had no
-  session to iterate in. `CLI run` now finds the interactive Claude Code or Codex process among its parents and
-  hands its pid to the driver (`--owner`); every wait checks it, and a closed session cancels the run: its
-  agents' process groups are killed, the device goes back, and `CLI run --target T` resumes it. A headless
-  `claude -p` or `codex exec` exits between turns (an eval answers a question by resuming it), so it owns
-  nothing, and neither does `--detach`.
+- **The session owns the run until delivery opens a PR.** `CLI run` passes the interactive session's pid to
+  the driver. Before PR creation, a closed session cancels the agents and releases the device.
+  `CLI run --target T` resumes that run. Once the PR exists, the driver follows it through merge or
+  closure and cleanup even if the starting session exits. Headless sessions and `--detach` have no owner.
 - **A note from the developer reaches the agent that can act on it.** `CLI run --tell` appends to
   `RUN/driver/notes.jsonl`. A headless agent cannot read a message mid-turn, so a Planner, Tech Lead or
   Implementer at work is stopped and resumed (same session) with the note. Once the code is written, the
@@ -1307,13 +1304,11 @@ codex-cli 0.179 dropped `--full-auto`, which made the driver fall back to the se
 A description pasted after the command, with no id, had no path: the skill read "no ticket id" as the listener,
 and `run` needed an id. So a model had to improvise, and the easy improvisation is to change the code directly.
 
-- **`run` settles it, for every host**, before it chooses between the driver and the chat: the same command, the
-  same question. Only a key the text **starts** with is taken as its id. One further on is often another ticket
-  ("like ABC-12 did"), so it is only an option of the question. So is a first word such as `API-34` or `SDK-35`
-  (`MAYBE_KEYS`), usually a version; `NOT_TICKETS` does not list them, because a tracker can have a project `API`.
-- **One question, and it can be skipped.** The run needs an id for its folder and branch, not a ticket number.
-  `--no-id` makes one from the clock, so nothing has to be counted across worktrees. Two in the same minute take
-  the next free number.
+- `run` chooses the id before selecting a host. It uses `--id` or a ticket key at the start of the text.
+  A key mentioned later or in the checked-out branch can belong to unrelated work. A leading version
+  such as `API-34` also stays part of the text.
+- Without a key, the CLI makes a local id from the clock and continues. Two in the same minute take
+  the next free number. `--no-id` also selects a local id when the text starts with a key.
 - **The text goes by file.** Inside double quotes a shell drops `$name` and runs what is between backticks, and the
   text also passes from `run` to the driver to `start`. The driver cut it at 4000 characters; it no longer does.
 - **A direct change is never the fallback.** The skill now says so, also for a chat with another workflow's
@@ -1381,6 +1376,9 @@ a session parked in `run --await` has none, so it showed "Planner" while the Rev
   line show an owned run only in that session: the autopilot starts every tab in the main checkout, and
   matching by folder alone drew the newest run of the checkout in every tab. A run with no owner (detached,
   headless) still shows by folder; `CLI watch` ignores the owner.
+- Owner liveness cancels work before the PR opens. The watcher keeps the same identity for display
+  and continues after that session closes. PR state and cleanup are separate: a terminal PR can still
+  need cleanup on resume. When the checkout goes away, only the external live feed records the end.
 - `orchestrator.progress` (`silent` default, `milestones`, `full`) replaces the choice between `--since`
   and no `--since` in SKILL.md: the CLI reads it in `--await`, so the instructions do not branch. A
   cursor in `RUN/driver/await-cursor.json` keeps a resumed session or a new wait from relaying a line
@@ -1402,6 +1400,10 @@ a session parked in `run --await` has none, so it showed "Planner" while the Rev
   the ids used to skip) and drops one whose text is already recorded. When the Planner returns
   NEEDS_INPUT after recording its questions and the CLI took their defaults, the driver no longer starts
   a step to record them: that step wrote each one again, reworded.
+- The Planner plans from the relevant reference or existing behavior when it settles a detail.
+  An Implementer that reports a blocker gets one recovery attempt, then the normal draft check
+  decides whether there is a change to deliver. Delivery's approval comes from the configured
+  policy and the host, so an agent's failure report does not create a second approval.
 
 ## The Device stage reads what the app leaves in the system
 

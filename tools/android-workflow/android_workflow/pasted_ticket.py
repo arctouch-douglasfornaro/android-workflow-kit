@@ -8,7 +8,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import subprocess
 import time
 from pathlib import Path
 from typing import Any
@@ -16,7 +15,7 @@ from typing import Any
 from android_workflow.paths import is_local_ticket, ticket_slug, workflow_root
 
 KEY_FIRST = re.compile(r"[\s#*\[(]*([A-Z][A-Z0-9]{1,9}-\d{1,6})\b[\])*:.\s\-–—]*")
-# Written like a key, but in an Android text usually a version or an algorithm ("API-34 devices crash"): asked, never taken.
+# Written like a key, but usually a version or an algorithm ("API-34 devices crash").
 MAYBE_KEYS = ("API-", "SDK-", "ANDROID-", "AGP-", "JDK-", "JAVA-", "AES-", "SHA-", "RSA-", "RFC-", "WCAG-")
 TITLE_LIMIT = 72
 SOURCE = {"tracker": None, "how": "the developer gave the ticket's text (RUN/ticket-source.md, whole in ticket-spec.json "
@@ -53,24 +52,6 @@ def title_of(text: str, ticket: str | None) -> str:
     return title if len(title) <= TITLE_LIMIT else title[:TITLE_LIMIT + 1].rsplit(" ", 1)[0][:TITLE_LIMIT].rstrip(" ,;:")
 
 
-def number_question(target: Path, text: str) -> dict[str, Any]:
-    """What `run` answers to a text with no id: the one question about its number."""
-    from android_workflow.review import jira_keys
-
-    head = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=target, text=True, capture_output=True,
-                          check=False).stdout.strip()
-    named = jira_keys(text)
-    options = [f"{key} (named in the text)" for key in named]
-    options += [f"{key} (this checkout's branch)" for key in jira_keys(head.upper()) if key not in named]
-    return {
-        "status": "ask_ticket_number",
-        "question": {"question": "What is the ticket's number? The run can go on without one.",
-                     "options": [*options, "No number"]},
-        "then": "ask it once, then run the same command again with `--id <number>`, or with `--no-id` when there is "
-                "none, the developer already said so, or nobody can answer here",
-    }
-
-
 def keep(target: Path, ticket: str, text: str, source: Path | None = None) -> Path:
     """The text under the ticket's own name, so the next pasted ticket does not replace it."""
     path = workflow_root(target) / f"pasted-{ticket_slug(ticket)}.md"
@@ -98,25 +79,21 @@ def new_id(target: Path, now: float | None = None) -> str:
         number += 1
 
 
-def settle(target: Path, args: Any) -> dict[str, Any] | None:
-    """Fill `args` (id, title, description_file) for a `run` that brings the ticket's text; the question to
-    ask instead when the text has no id yet."""
+def settle(target: Path, args: Any) -> None:
+    """Fill the id, title and description file for a run that brings the ticket's text."""
     from android_workflow.driver import main_of
 
     text = read(args.description_file) if args.description_file else str(args.description or "").strip()
     if not text:
         if args.no_id:
             raise ValueError("--no-id needs the ticket's text: --description-file FILE")
-        return None
+        return
     if not args.id and not args.no_id:
         args.id = key_first(text)
-        if not args.id:
-            return number_question(target, text)
     main = main_of(target)
     args.id = args.id or new_id(main)
     args.title = args.title or title_of(text, args.id)
     args.description_file, args.description = keep(main, args.id, text, args.description_file), ""
-    return None
 
 
 def complete(run_folder: Path, args: Any) -> None:

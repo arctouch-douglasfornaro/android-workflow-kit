@@ -866,7 +866,7 @@ def finish(target: Path, number: int, kind: str = "PR", hand_session: bool = Tru
     lives in the main checkout). `kind` WATCH: the PR Watcher of `/android-workflow` (`target` is the
     run's worktree, where its PID lives). An open PR keeps both; a session started by hand has no PID
     file and is found by its working folder (`hand_session`)."""
-    from android_workflow.cleanup import cleanup, main_checkout
+    from android_workflow.cleanup import cleanup, main_checkout, worktrees
 
     target = target.resolve()
     main = main_checkout(target)
@@ -892,8 +892,16 @@ def finish(target: Path, number: int, kind: str = "PR", hand_session: bool = Tru
 
         auto_capture(target, outcome=state.lower(), workflow="development")
     # An approval leaves the PR open: its worktree goes too (its run is archived in the main checkout).
+    checkout = next((item["path"] for item in worktrees(main) if target.is_relative_to(item["path"])), None) \
+        if kind == "WATCH" else None
     removed = cleanup(main, scope="all", pr=number, force=True) if state == "APPROVED" else \
         cleanup(main, pr=number, force=True)
+    if kind == "WATCH" and (removed["kept"] or removed["failed"] or (checkout and checkout.exists())):
+        problem = next(iter(removed["kept"] or removed["failed"]), {})
+        reason = problem.get("reason") or problem.get("error") or "the checkout still exists after cleanup"
+        return {"status": "cleanup_pending", "pr": number, "state": state.lower(), "reason": reason,
+                "kept": removed["kept"], "failed": removed["failed"],
+                "next": "retry pr finish after the cleanup issue is resolved"}
     for name in (f"{kind}-{number}.sh", f"{kind}-{number}.pid"):
         (launch_dir(home) / name).unlink(missing_ok=True)
     (launch_dir(main) / f"{kind}-{number}.sh").unlink(missing_ok=True)  # write_script keeps it in the main checkout
@@ -901,15 +909,18 @@ def finish(target: Path, number: int, kind: str = "PR", hand_session: bool = Tru
                               **({"precision": measured} if measured else {}),
                               "removed": [item["path"] for item in removed["removed"]],
                               "kept": removed["kept"], "failed": removed["failed"]}
+    summary = f"PR #{number} is {state.lower()}"
+    if result["removed"]:
+        summary += ": its worktree is removed"
     if pid is None:
         result["session"] = {"stopped": False, "why": "no launched session runs for this PR"}
-        result["tell"] = f"PR #{number} is {state.lower()}: its worktree is removed"
+        result["tell"] = summary
         return result
     itself = pid in _ancestors()
     delay = config["close_delay"] if itself else 0
     stop_session(pid, delay)
     result["session"] = {"stopped": True, "pid": pid, "itself": itself, "launched": launched, "in_seconds": delay}
-    result["tell"] = (f"PR #{number} is {state.lower()}: its worktree is removed and "
+    result["tell"] = (summary + ". "
                       + (f"this session closes in {int(delay)} s" if itself else "its session in the other tab is closed"))
     if itself:
         result["next"] = "end with the Done summary now, in one short message: this session stops in " \

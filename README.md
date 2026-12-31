@@ -227,10 +227,11 @@ Open the **Android app's folder** in your coding tool and type:
 /android-workflow APP-123 Show empty state on the profile screen
 ```
 
-On Codex use `$android-workflow`. The first argument is the ticket id (a Jira key works); the rest
-is the task. No ticket number, or no access to the tracker? Paste the whole description after the command: it asks
-for the number once and goes on without one. That's all: the workflow creates the branch, writes the code and tests, checks
-everything and opens the PR.
+On Codex use `$android-workflow`. Give it a ticket key or paste the whole task after the command.
+Without a ticket number the workflow assigns a local id and starts. The Planner follows behavior
+already defined in the ticket or its references and asks about unresolved decisions that affect the change.
+The workflow checks the change, opens the PR, and watches until merge or closure. A driver already
+watching the PR continues after the chat closes and removes the worktree when the PR ends.
 
 **Without any flag**, this is what the workflow decides for you. Add a flag at the end of the
 command only to change one of them:
@@ -304,8 +305,8 @@ Once the PR is open the workflow keeps following it:
   old UI is rewritten; images and rows you added stay.
 - Merge: once approved, nobody still asking for changes and the required checks green, it merges with
   the repository's method, inside branch protection. A draft or a stacked PR never merges. With
-  `watch.auto_merge: false` you merge: the driver says the PR is ready and keeps watching it; a session that
-  watches without the driver (`--watch`, `orchestrator.mode: llm`) says so and stops.
+  `watch.auto_merge: false`, the workflow announces when the PR is ready and keeps watching through the
+  manual merge. After a merge or closure, it removes the worktree when there are no local tracked edits.
 
 To watch a PR that is already open: `/android-workflow APP-123 --watch` (add `--pr 123` when the
 branch is not checked out). The `watch` keys in `.ai/android-workflow.json` (`auto_merge`,

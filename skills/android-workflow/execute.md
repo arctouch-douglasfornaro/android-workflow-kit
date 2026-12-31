@@ -191,7 +191,7 @@ CLI cleanup --target T [--all] [--pr N] [--base] [--dry-run]
    | `NEEDS_INPUT` | Planner | unless `next` already says `ask_user`: `CLI update-spec --target TARGET --question "q1\|q2"`; ask, `CLI resume` each answer, `next` (it re-runs the Planner) |
    | `NEEDS_DECISION` | Implementer | ask the developer that one question; resume it with the answer (an AC change: `CLI update-spec --acceptance … --proofs …` first); never a redesign round on your own |
    | `NEEDS_OTHER_SLICE` | Implementer (slice) | resume the Tech Lead with it |
-   | `BLOCKED` | Implementer | an environment error: tell the developer and stop |
+   | `BLOCKED` | Implementer | resume it once to diagnose and recover. If the prerequisite still blocks it, try `finish --draft` with the exact blocker and follow Delivery if accepted. Otherwise report the action needed to resume. |
    | `TOOLKIT_DEFECT` | Implementer | `finish --draft "<the defect>"`, then Delivery |
    | `NEEDS_APPROVAL` | Delivery | see `SKILL.md`, *Invocation* |
 
@@ -276,16 +276,17 @@ CLI cleanup --target T [--all] [--pr N] [--base] [--dry-run]
       passed on the code as it is now; `resolved` → only the gate and `--continue` are left.
       Never rebase or force-push. A merged or closed PR is never pushed to again (`deliver` refuses).
     - `merge`: with `auto_merge` (the default) → `CLI pr merge --target TARGET` (it reads the PR again
-      and merges only if still ready, never past branch protection); `not_ready` → wait again. Without
-      `auto_merge` → tell the developer it is ready and stop (only the driver keeps watching then).
+      and merges only if still ready, never past branch protection), then wait again. Without
+      `auto_merge`, announce readiness once and check again after one minute while it stays ready.
     - `wait` (`waiting_for`: running checks, reviewers who have not approved, a draft, branch rules):
       nothing to do; wait again. Say what it waits for once, not on every poll.
     Failing checks the CLI can classify never reach the agent: a runner or network failure (or a
     cancelled/timed-out job) is re-run once by `pr wait` itself (`wait` for `re-run of …`, logged).
     The rest reach `aw-pr-watcher` with a `hint` (`ours` when the log names a file this PR changed).
     - `merged` / `closed` → `CLI log --stage "PR Watcher" --status completed --note "<merged|closed>"`,
-      then, last, `CLI pr finish --target TARGET` (removes this PR's worktree and ends this session,
-      launched or started by hand in the run's checkout; `session.itself` → the summary in one message, nothing else runs), stop. Asked to
+      then `CLI pr finish --target TARGET` to remove the worktree. If the PR is open again, resume the
+      wait. If cleanup is unavailable, retry it and report any remaining blocker. Once it finishes
+      (`session.itself` when the watch tab will close), give the summary and stop. Asked to
       delete worktrees → `CLI cleanup` (never `git worktree remove` or `rm -rf` by hand: an open PR's
       run is archived by it and `start` in a recreated worktree resumes it). `needs_user` (only when the project sets `watch.max_rounds` or `watch.max_hours`; both default to no limit) → tell the developer and stop.
     When a PR is ready to merge is the CLI's (approved and nobody asking for changes, required checks

@@ -5221,10 +5221,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     run_parser.add_argument("--title", default="")
     run_parser.add_argument("--description", default="")
     run_parser.add_argument("--description-file", type=Path,
-                            help="the ticket's whole text, in a file (a shell changes `$` and backticks); with no --id "
-                                 "it answers with the one question about the ticket's number")
+                            help="the ticket's whole text, in a file (a shell changes `$` and backticks); "
+                                 "uses a LOCAL- id when the text has no leading ticket key and --id is omitted")
     run_parser.add_argument("--no-id", action="store_true", dest="no_id",
-                            help="the text has no ticket number, or nobody can be asked: the run gets a LOCAL- id")
+                            help="force a LOCAL- id for pasted text even when it starts with a key")
     run_parser.add_argument("--type", choices=("bug", "feature"), dest="ticket_type")
     run_parser.add_argument("--reproduction")
     run_parser.add_argument("--level", choices=("express", "standard", "full"))
@@ -6115,9 +6115,7 @@ def run_command(args: Any) -> dict[str, Any]:
     if not args.serve:
         from android_workflow import pasted_ticket
 
-        ask = pasted_ticket.settle(target, args)
-        if ask:
-            return ask
+        pasted_ticket.settle(target, args)
     existing = run_dir(target, args.id) if args.id else None
     if existing and (existing / "run-state.json").is_file() and current_ticket_id(target) != existing.name:
         if driver.alive(target):

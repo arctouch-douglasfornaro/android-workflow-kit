@@ -1,4 +1,4 @@
-"""A ticket given as text: the question about its number, the id it gets, and the whole text reaching the run."""
+"""A ticket given as text: the id it gets and the whole text reaching the run."""
 
 from __future__ import annotations
 
@@ -50,30 +50,27 @@ class PastedCase(unittest.TestCase):
 
 
 class NumberTests(PastedCase):
-    def test_a_text_with_no_number_gets_one_question_on_every_host_and_starts_nothing(self) -> None:
+    def test_a_text_with_no_number_uses_a_local_id_on_every_host(self) -> None:
         for env in (VSCODE, {"CLAUDECODE": "1"}, {"CODEX_THREAD_ID": "t"}):
-            with mock.patch.object(driver, "alive", side_effect=AssertionError("went on to the driver")):
+            with mock.patch.object(driver, "mode", return_value="llm"):
                 answer = self.paste(env=env)
-            self.assertEqual(answer["status"], "ask_ticket_number", env)
-            self.assertIn("can go on without one", answer["question"]["question"])
-            self.assertEqual(answer["question"]["options"], ["No number"])
-            self.assertIn("--no-id", answer["then"])
-            self.assertTrue(self.file.is_file(), "the same command runs again with the answer")
-        self.assertEqual(self.runs(), [])
+            self.assertEqual(answer["status"], "llm", env)
+            self.assertRegex(answer["id"], r"^LOCAL-\d{8}$")
 
-    def test_a_key_further_on_in_the_text_or_in_the_branch_is_offered_never_taken(self) -> None:
+    def test_a_key_further_on_in_the_text_or_in_the_branch_is_ignored(self) -> None:
         subprocess.run(["git", "checkout", "-qb", "me/XYZ-7-other"], cwd=self.root, check=True)
         answer = self.paste(text="Sort the archive\n\nLike ABC-12 did for the list. UTF-8 text.")
-        self.assertEqual(answer["question"]["options"],
-                         ["ABC-12 (named in the text)", "XYZ-7 (this checkout's branch)", "No number"])
+        self.assertRegex(answer["id"], r"^LOCAL-\d{8}$")
 
     def test_the_key_the_text_starts_with_is_its_number(self) -> None:
         answer = self.paste(text="## [ABC-12] Sort the archive\n\nNewest first, unlike XYZ-7.")
         self.assertEqual((answer["status"], answer["id"], answer["title"]), ("llm", "ABC-12", "Sort the archive"))
 
-    def test_a_version_written_like_a_key_is_asked_and_stays_in_the_title(self) -> None:
+    def test_a_version_written_like_a_key_stays_in_the_title(self) -> None:
         text = "API-34 devices crash when the archive opens"
-        self.assertEqual(self.paste(text=text)["question"]["options"], ["API-34 (named in the text)", "No number"])
+        answer = self.paste(text=text)
+        self.assertRegex(answer["id"], r"^LOCAL-\d{8}$")
+        self.assertEqual(answer["title"], text)
         self.assertEqual(self.paste("--no-id", text=text)["title"], text)
         self.assertEqual(self.paste("--id", "ABC-1", text=text)["title"], text)
         self.assertEqual(self.paste("--id", "API-34", text=text)["title"], "devices crash when the archive opens")

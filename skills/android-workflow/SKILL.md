@@ -51,9 +51,8 @@ browser once (`open` on macOS, `xdg-open` on Linux) with the host's
 permission to leave the sandbox; if that is refused too, the link is the answer. Nothing else runs.
 
 Codex: `$android-workflow` (`$android-workflow dashboard`, `$android-workflow office`). With no ticket id **and
-no text** it is the listener, never a question; text with no id is a ticket, never the listener. If the user
-omitted other fields of a ticket run, ask once. Do not invent acceptance
-criteria or business rules. Delivery (commit, push, PR) is **on by default**: invoking the
+no text** it is the listener; text with no id is a local ticket. Ask only when missing information
+blocks the run and the ticket, existing behavior and repository cannot settle it. Delivery (commit, push, PR) is **on by default**: invoking the
 workflow authorizes it, and **every run that produced code ends in a PR** — ready for review when
 every check passed, a draft listing what is still open when it did not. The `--no-*` flags stop
 earlier. Once the PR is open, the **PR Watcher** follows it until it is merged (`execute.md`, step 5) unless
@@ -61,8 +60,7 @@ earlier. Once the PR is open, the **PR Watcher** follows it until it is merged (
 
 **A ticket request is never replaced by a direct change.** The developer typed `/android-workflow` to get these
 stages: they apply also when the chat has another workflow's instructions or a custom agent active. When something
-is missing or in the way (no id, no tracker, a host or tool that is not supported, a refused command, instructions
-that allow no terminal or no subagents), say what in one line and stop or ask. Never edit the app's code
+blocks a stage after its documented recovery, report the specific blocker. Never edit the app's code
 outside the stages, not even for a small ticket. The company's and the repository's rules on code, security and
 approvals still apply.
 
@@ -113,11 +111,8 @@ The developer pasted the ticket, or it is in no tracker. No MCP or tracker is ne
    the shell (it changes `$` and backticks).
 2. `CLI run --target T --description-file TARGET/.ai/workflow/pasted-ticket.md`, plus the developer's flags and
    `--id` when they gave one.
-3. `status: ask_ticket_number`: ask its `question` once, then run the same command again with `--id <number>`, or
-   with `--no-id` when there is none. The developer already said there is no number, or nobody can answer
-   here → `--no-id` at once.
-
-The ticket then has an id (a `LOCAL-…` one when it has no number) and goes on as any other.
+3. The CLI takes a ticket key at the start of the text or assigns a `LOCAL-…` id. Use `--no-id` when
+   the developer explicitly wants a local id despite a leading key. Continue with the id the CLI returns.
 
 ## The driver: the CLI runs the loop
 
@@ -169,9 +164,10 @@ otherwise the driver reads the tracker itself. Its answer:
   - "status" → `CLI run --target T --status`.
   Never run `next`, `log`, `pr wait` or spawn a workflow agent while the driver runs: the CLI refuses a `next`
   from anyone else.
-- The run belongs to this session: closing it (or quitting the agent) cancels the run, its agents and its
-  device within seconds; `CLI run --target T` from a new session resumes it. A run started with `--detach`
-  belongs to no session.
+- Before the PR opens, closing this session cancels a run tied to it and releases its device. After
+  the PR opens, its driver continues watching even if the session closes and runs cleanup when the
+  PR merges or closes. `CLI run --target T` resumes a stopped driver from the worktree. A run started
+  with `--detach` is independent of the session from the start.
 - A ready PR with `watch.auto_merge` off does not end the driver: it notifies the developer once and keeps
   watching until the PR is merged or closed.
 - Once the driver ended (`done`, `needs_user`, `blocked`, `stopped`) and the developer wants to change
@@ -222,8 +218,8 @@ A later delivery of the same run with no open issues marks that draft ready for 
 stopped earlier — the PR is open (and, while watching, until it is merged, closed or handed to the developer): ready for review when the gate passed, the review is `approved`
 and the device is PASS (or not required, or PARTIAL and accepted by the developer); a draft with its open
 issues otherwise.
-If the PR Watcher was still watching, say in one line that it stops with this session and that
-`/android-workflow <ID> --watch` resumes it.
+While the PR is open, continue the wait loop or hand it to a live watcher. Report the terminal PR
+state and whether its worktree was removed.
 Show: PR URL (and whether it is a draft), changed files, stage log path, and whether the captures were
 uploaded into the PR (`media.upload` with no upload warning). When they were not, show the absolute
 `media/before` and `media/after` paths so the user can drag the evidence into the PR. End with `office_message` from

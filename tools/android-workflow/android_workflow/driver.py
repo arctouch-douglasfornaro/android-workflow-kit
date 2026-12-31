@@ -568,8 +568,9 @@ class Driver:
         self._cli = cli
         self._spawn_process = spawn_process or _popen
         self._sleep = sleep
-        # The developer's session that started this driver: when it closes, the run is cancelled.
+        # The developer's session owns the run until it opens a PR.
         self.owner = owner
+        self.watching = False
         self._notify = notify
         self.ticket = ticket
         self.id = f"driver-{os.getpid()}"
@@ -579,6 +580,7 @@ class Driver:
         self.last_key = ""
         self.spawned: dict[str, dict[str, Any]] = {}  # agent → its last spawn, to start it again if it vanished
         self.relaunched: set[str] = set()
+        self.blocked_implementers: set[str] = set()
         self.resumes: dict[str, tuple[str, int]] = {}  # agent key → (why of its last resume, times in a row)
         self.notes_seen = 0  # lines of RUN/driver/notes.jsonl already acted on
         self.interrupted: dict[str, str] = {}  # agent key → the note it was stopped for, resumed with it
@@ -602,7 +604,8 @@ class Driver:
     @property
     def folder(self) -> Path:
         path = self.run / FOLDER
-        path.mkdir(parents=True, exist_ok=True)
+        if self.target.is_dir():
+            path.mkdir(parents=True, exist_ok=True)
         return path
 
     def anomaly(self, kind: str, detail: str) -> None:
@@ -672,6 +675,8 @@ class Driver:
         return done.set
 
     def save(self, **extra: Any) -> None:
+        if not self.target.is_dir():
+            return  # keep the terminal outcome in the live feed after cleanup
         with contextlib.suppress(OSError, FileNotFoundError):
             state = {"pid": os.getpid(), "id": self.id, "host": self.host.name, "asked": self.asked,
                      "at": round(time.time(), 3),
@@ -714,8 +719,13 @@ class Driver:
         self._sleep(seconds)
 
     def check_owner(self) -> None:
-        if self.owner and not _pid_alive(self.owner):
-            self.cancel("the developer's session that started the run was closed")
+        if not self.owner or self.watching or _pid_alive(self.owner):
+            return
+        if not self.no_watch:
+            pr = _read_json(self.run / "delivery.json").get("pr") or {}
+            if pr.get("url") and not pr.get("missing"):
+                return  # the PR opened while Delivery was returning
+        self.cancel("the developer's session that started the run was closed")
 
     def reload_args(self) -> list[str]:
         """The command that continues this run in a new driver process."""
@@ -1177,6 +1187,7 @@ class Driver:
         from android_workflow.codex_usage import bind_thread
         from android_workflow.retro import checkpoint_cost
 
+        self.ticket = self.run.name  # final status still needs it after the worktree and current.json are gone
         resuming = (self.folder / "state.json").is_file()
         self.load()
         self.take_over()
@@ -1482,20 +1493,27 @@ class Driver:
             defect = result.first_line.replace('"', "'")
             self.cli("finish", "--target", str(self.target), "--draft", f"toolkit defect: {defect}", timeout=1800)
             return self.next()
-        if word == "BLOCKED" and proc.agent == "aw-implementer":
-            reply = self.ask(f"The Implementer is blocked by the environment: {result.first_line}. Fix it and answer "
-                             "`go` to resume it, or `stop`.",
-                             {"go": "it is fixed: resume the Implementer", "stop": "stop the run"}, why="blocked")
-            if (reply or "").strip().lower() in {"stop", "para", "pare"}:
-                raise Stop("blocked", result.first_line)
-            self.launch(proc.agent, {"stage": proc.role, "why": "the developer fixed the environment"},
-                        slice_id=proc.slice_id, resume=True, extra=f"The developer said: {reply}")
-            return self.next()
-        if word == "NEEDS_APPROVAL" and proc.agent == "aw-delivery":
-            reply = self.ask("Delivery needs your approval to commit, push and open the PR "
-                             f"({result.first_line}). Approve?", {"yes": "approve", "no": "stop"})
+        if proc.agent == "aw-implementer":
+            if word != "BLOCKED":
+                self.blocked_implementers.discard(proc.key)
+            elif proc.key not in self.blocked_implementers:
+                self.blocked_implementers.add(proc.key)
+                self.launch(proc.agent, {"stage": proc.role, "why": "diagnose and recover from the reported blocker"},
+                            slice_id=proc.slice_id, resume=True, logged=proc.logged,
+                            extra=f"Your return was {result.first_line}. Finish any remaining implementation or local "
+                                  "checks within scope. Device captures belong to the Device stage. If a prerequisite "
+                                  "still needs the developer, name the exact action and record the work and checks so far.")
+                return self.next()
+            else:
+                code, _ = self.cli("finish", "--target", str(self.target), "--draft", result.first_line, timeout=1800)
+                if code != 0:
+                    raise Stop("blocked", result.first_line)
+                return self.next()
+        if proc.agent == "aw-delivery" and result.first_line.strip() == "NEEDS_APPROVAL: CLI deliver":
+            reply = self.ask("The host needs your approval to run CLI deliver. Approve it?",
+                             {"yes": "approve", "no": "stop"})
             if not _yes(reply):
-                raise Stop("stopped", "the developer did not approve the delivery")
+                raise Stop("stopped", "the developer did not approve the delivery command")
             self.launch(proc.agent, {"stage": proc.role, "why": "approved"}, resume=True,
                         extra="The developer approved: run `CLI deliver` again.")
             return self.next()
@@ -1614,6 +1632,7 @@ class Driver:
 
     def watch(self) -> None:
         """`pr wait` → the PR Watcher → the fix round → deliver → replies → `pr wait`, until merged or closed."""
+        self.watching = True
         self.say("PR open: watching it until it is merged")
         # The watcher's questions; one is asked at a time, the watch goes on. A restarted driver takes back
         # the ones still open: `pr wait` no longer returns their comments.
@@ -1688,9 +1707,8 @@ class Driver:
                     self.sleep(60)
                 continue
             if action in {"merged", "closed"}:
-                self.log("PR Watcher", "completed", action)
-                self.cli("pr", "finish", "--target", str(self.target), "--keep-session", timeout=600)
-                raise Stop(action, f"the PR is {action}")
+                self.finish_watch(action)
+                continue
             if action == "handoff":
                 self.cli("pr", "release", "--target", str(self.target), timeout=120)
                 raise Stop("handed_over", "the autopilot follows the PR from now on")
@@ -1700,6 +1718,24 @@ class Driver:
             self.say(f"pr wait answered `{action}`: one step of the cheap model")
             self.anomaly("no_handler", f"pr wait {action}")
             self.step({"next": "pr_" + action, **decision})
+
+    def finish_watch(self, action: str) -> None:
+        self.log("PR Watcher", "completed", action)
+        for attempt in range(3):
+            code, cleanup = self.cli("pr", "finish", "--target", str(self.target), "--keep-session", timeout=600)
+            if cleanup.get("status") == "open":
+                return  # a closed PR can be reopened while finishing it
+            if code == 0 and cleanup.get("status") == "finished":
+                detail = "; its worktree was removed" if cleanup.get("removed") else ""
+                raise Stop(action, f"the PR is {action}{detail}")
+            if not self.target.is_dir():
+                raise Stop(action, f"the PR is {action}; its worktree was removed")
+            if cleanup.get("kept"):
+                break  # retrying cannot remove local changes safely
+            if attempt < 2:
+                self.sleep(30)
+        detail = cleanup.get("reason") or cleanup.get("error") or cleanup.get("next") or "try pr finish again"
+        raise Stop(action, f"the PR is {action}; worktree cleanup is pending: {detail}")
 
     def pause_for_answer(self, qid: str | None) -> None:
         """`SAME_FEEDBACK_SECONDS` between looks at a stuck PR, cut short by the answer to `qid` or a note."""

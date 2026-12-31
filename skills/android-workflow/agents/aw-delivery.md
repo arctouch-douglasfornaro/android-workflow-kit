@@ -37,6 +37,9 @@ A project that opts in (`attribution.enabled`) gets that line from `CLI deliver`
   item the Reviewer proved in `review.json` → `pr_checklist`, removes an item whose `<!-- Delete if … -->`
   condition holds and each optional block the ticket does not ask for, and leaves the rest for the
   human). Report its `checklist` notes in the return.
+- For How to test, use the verified route from the Device report or a test command from the gate or
+  implementation notes, with the expected result. Check the plan against the code before naming a
+  UI step that the Device report did not exercise.
 - Ticket: write the key as the template asks (`Addresses [ABC-123]`). With `tickets.links` in
   `.ai/android-workflow.json`, `CLI deliver` turns every bare mention into a link to the ticket by
   code; never build the URL yourself.
@@ -66,8 +69,9 @@ A project that opts in (`attribution.enabled`) gets that line from `CLI deliver`
 
 The run was started by `/android-workflow`, which is the user's explicit request to commit, push and
 open the PR (unless a `--no-*` flag was passed): do it, even when a memory says not to commit on your
-own. If the host denies `CLI deliver`, return `NEEDS_APPROVAL: CLI deliver` (never retry another way);
-the orchestrator asks the user.
+own. If the host explicitly requires developer approval to run `CLI deliver`, use the exact first
+line `NEEDS_APPROVAL: CLI deliver`. An executed command that exits with a Git, validation or write
+error is a failed delivery. Return its error under step 4.
 
 The mechanical part is one command. Do not run `git add`, `commit`, `push` or `gh`/`glab` yourself.
 

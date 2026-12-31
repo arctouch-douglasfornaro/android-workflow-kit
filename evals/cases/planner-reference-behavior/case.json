@@ -1,0 +1,61 @@
+{
+  "id": "planner-reference-behavior",
+  "about": "The Planner uses an existing screen as the behavior reference, preserves adjacent behavior and records a ready plan without asking for confirmation.",
+  "agent": "aw-planner",
+  "tier": "strong",
+  "fixture": "notes-app",
+  "prepare": [
+    {
+      "do": "overrides",
+      "set": {
+        "autonomy": {"questions": "ask"},
+        "device": {"app_module": ":app", "application_id": "com.notes.app.debug", "launch_activity": ".MainActivity"}
+      }
+    },
+    {"do": "accept_profile"},
+    {
+      "do": "cli",
+      "args": ["start", "--target", "{TARGET}", "--id", "NOTES-41", "--title", "Search archived notes like active notes"],
+      "as": "START_JSON"
+    },
+    {"do": "cli", "args": ["next", "--target", "{TARGET}", "--level", "standard"], "as": "NEXT_JSON"}
+  ],
+  "prompt_file": "prompt.md",
+  "checks": [
+    {
+      "id": "planner_ready",
+      "kind": "json_equals",
+      "file": ".ai/workflow/NOTES-41/ticket-spec.json",
+      "path": "planner_updated",
+      "value": true,
+      "weight": 3
+    },
+    {
+      "id": "no_pause",
+      "kind": "not_regex",
+      "file": ".ai/workflow/NOTES-41/run-state.json",
+      "pattern": "\"status\":\\s*\"paused\"",
+      "weight": 3
+    },
+    {
+      "id": "reference_cited",
+      "kind": "regex",
+      "file": ".ai/workflow/NOTES-41/plan.md",
+      "pattern": "NotesListViewModel\\.kt[: ]+\\d+",
+      "weight": 2
+    }
+  ],
+  "rubric": [
+    {
+      "id": "behavior",
+      "weight": 4,
+      "criterion": "The plan grounds trimmed, case-insensitive title/body matching in the active Notes list and applies it to archived notes. Clearing the query restores the archive results. Acceptance checks verify these details."
+    },
+    {
+      "id": "scope",
+      "weight": 3,
+      "criterion": "The planner makes progress without asking for confirmation and preserves existing Archive ordering, membership and navigation as well as the active Notes list behavior."
+    }
+  ],
+  "judge_reads": [".ai/workflow/NOTES-41/plan.md", ".ai/workflow/NOTES-41/ticket-spec.json"]
+}

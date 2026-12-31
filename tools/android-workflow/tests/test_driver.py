@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import time
@@ -91,6 +92,11 @@ class Cli:
         if args[:2] == ["pr", "wait"]:
             item = self.pr_waits.pop(0) if self.pr_waits else {"action": "closed"}
             return 0, item() if callable(item) else item
+        if args[:2] == ["pr", "finish"]:
+            result = self.others.get("pr finish", {"status": "finished"})
+            result = result.pop(0) if isinstance(result, list) else result
+            result = result() if callable(result) else result
+            return (0 if result["status"] in {"finished", "open"} else 1), result
         key = " ".join(args[:2]) if args[0] == "pr" else args[0]
         if key == "deliver" and "--from-artifacts" in args:
             return 0, self.others.get("artifact delivery", {"status": "needs_agent"})
@@ -509,6 +515,39 @@ class DriverTest(unittest.TestCase):
         self.assertTrue(cli.named("emulator"))  # the device goes back
         state = json.loads((self.run_dir / driver.FOLDER / driver.STATE_FILE).read_text(encoding="utf-8"))
         self.assertEqual(state["procs"], {})
+
+    def test_closing_the_session_after_delivery_keeps_watching_until_cleanup(self) -> None:
+        checkout = self.target / "worktree"
+        checkout.mkdir()
+        set_current(checkout, TICKET)
+        run = workflow_root(checkout) / TICKET
+        run.mkdir()
+        (run / "delivery.json").write_text(json.dumps({"pr": {"url": "https://example.invalid/pull/1"}}))
+
+        def remove_worktree() -> dict:
+            shutil.rmtree(checkout)
+            return {"status": "finished", "removed": [str(checkout)]}
+
+        cli = Cli([{"next": "watch"}], pr_waits=[{"action": "merged"}],
+                  others={"pr finish": [{"status": "unknown"}, remove_worktree]})
+        with mock.patch.object(driver, "_pid_alive", side_effect=lambda pid: pid != 4242):
+            made = driver.Driver(checkout, host=driver.Host(checkout), cli=cli, owner=4242, sleep=self.sleep)
+            made.check_owner()  # Delivery has written the PR, but the watch has not started yet.
+            result = made.drive()
+        self.assertEqual(result["status"], "merged")
+        self.assertIn("worktree was removed", result["why"])
+        self.assertEqual(len(cli.named("pr", "finish")), 2)
+        self.assertFalse(checkout.exists(), "the driver must not recreate the deleted worktree for its final log")
+        self.assertEqual(driver.pending(checkout)["ended"], "merged")
+
+    def test_implementer_blocked_on_its_own_checks_gets_one_autonomous_retry(self) -> None:
+        implement = {"next": "spawn", "agent": "aw-implementer", "stage": "Implementer"}
+        wait = {"next": "wait", "agent": "aw-implementer"}
+        cli = Cli([implement, wait, wait, {"next": "done", "why": "complete"}])
+        agents = Agents({"aw-implementer": ["BLOCKED: device video pending", "COMPLETED: ready for Device"]})
+        self.assertEqual(self.drive(cli, agents)["status"], "done")
+        self.assertEqual(agents.launched[1]["resume"], "s-aw-implementer")
+        self.assertFalse(self.notices)
 
     def test_a_note_while_the_implementer_works_resumes_it_with_the_note(self) -> None:
         cli = Cli([{"next": "spawn", "agent": "aw-implementer", "stage": "Implementer", "logged": True},

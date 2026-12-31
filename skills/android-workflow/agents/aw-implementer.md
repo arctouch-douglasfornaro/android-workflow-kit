@@ -57,9 +57,12 @@ conflict) when resumed.
    Express level with a look-only change (a color, text, size, icon: resources, theme tokens or a
    modifier value, no logic): no new test; the render or the device capture proves it.
    Do not delete/weaken tests, suppress lint, swallow exceptions, or invent a rule.
-4. The workspace is already set up; never run the repository's own worktree/setup scripts. If
-   the local compile cannot run for an environment reason, return BLOCKED with the error, never
-   skip the loop. Local loop, affected modules only, with the tasks from `CLI setup` / the profile (flavored
+4. The workspace is already set up; never run the repository's own worktree/setup scripts. Return
+   BLOCKED only when an external prerequisite prevents required local checks after recovery. Give
+   the failing command and the action needed. Finish routine code choices and tests yourself.
+   When the plan uses device or render proof, write the implementation notes and let that stage
+   capture it. For a visual adjustment with no logic and no suitable existing automated assertion,
+   record why its visual proof is the regression check. Local loop, affected modules only, with the tasks from `CLI setup` / the profile (flavored
    variants included): compile, then the narrow test class (`--tests '*FooTest'`). No full-project builds. At most two correction rounds;
    on the second, diagnose before editing.
 5. The gate runs the recorded `format_apply` itself before its check (see `auto_format` in the

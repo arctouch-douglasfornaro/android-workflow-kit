@@ -278,9 +278,9 @@ run --target APP [--id ID --title T [--description-file FILE] [--type bug --repr
   `RUN/ticket-source.md` (with `--description-file`, that text is the source and no tracker is read) and runs
   `start`.
 - **A ticket given as text**: `run --description-file FILE` works on every host. `--id` is optional: a key the
-  text starts with is its id, unless it reads as a version or an algorithm (`API-34`, `SHA-256`). With none it answers `status: ask_ticket_number`, the one question for the
-  developer; the same command again with `--id <number>` or `--no-id` goes on. `--no-id` makes a local id
-  (`LOCAL-<month, day, hour, minute>`). The text is kept whole in `.ai/workflow/pasted-<id>.md` of the main
+  text starts with is its id, unless it reads as a version or an algorithm (`API-34`, `SHA-256`).
+  Without a key the CLI assigns `LOCAL-<month, day, hour, minute>` immediately. `--no-id` forces a local id
+  even when the text starts with a key. The text is kept whole in `.ai/workflow/pasted-<id>.md` of the main
   checkout, and a start that ends early answers with the `id` and `description_file` to run again with. In a
   GitHub Copilot chat the `llm` answer carries `id`, `title` and `description_file` for
   `start`. (`--description TEXT` still works; a shell changes `$` and backticks in it.)
@@ -294,7 +294,8 @@ run --target APP [--id ID --title T [--description-file FILE] [--type bug --repr
 - After the PR opens it runs the watch itself: `pr wait`, the PR Watcher's triage, the fix round, `deliver
   --keep-body`, the watcher's replies, `pr sync` (a conflict: the Implementer, the gate, `--continue`), `pr
   merge` and `pr finish --keep-session`; it ends on merged, closed, `needs_user` or the autopilot's `handoff`
-  (a ready PR with `watch.auto_merge` off is announced once and stays watched); an unexpected error in the
+  (a ready PR with `watch.auto_merge` off is announced once and stays watched). A failed cleanup is retried.
+  Tracked local edits keep the worktree in place and the final status explains any pending cleanup. An unexpected error in the
   driver ends it `crashed` (the error and its line in `why`, the traceback in `driver.log`, its agents stopped
   and its claim released) so the session takes the run over with `next`; a zombie pid counts as no driver.
 - When `pr feedback` validates changes, the driver starts the Implementer with those change IDs. Once the
@@ -323,10 +324,11 @@ run --target APP [--id ID --title T [--description-file FILE] [--type bug --repr
 - `--since N` starts after line N instead; `--await` alone does that wait (`--limit` answers `timeout`),
   `--answer` answers and waits again, `--status` reads (both waits and `--status` also report the end of a run
   whose merged worktree is gone), `--stop` stops it and every agent it started.
-- The driver belongs to the interactive agent session that started it (Claude Code or Codex, found among the
+- Before the PR opens, the driver belongs to the interactive agent session that started it (Claude Code or Codex, found among the
   command's parents; a headless `claude -p`/`codex exec` and `--detach` tie it to none): when that session
   closes, the driver stops its agents, gives the device back and ends `cancelled`, resumable with `CLI run
-  --target T`.
+  --target T`. Once the PR opens, the driver keeps watching through merge or closure even if the
+  session exits.
 - `--tell TEXT` is a note from the developer (`RUN/driver/notes.jsonl`): a Planner, Tech Lead or Implementer at
   work is stopped and resumed with it; once the code is written it becomes one more Implementer round (logged
   as the Implementer's, then a new gate and review; after the PR, pushed with `deliver --keep-body`, together

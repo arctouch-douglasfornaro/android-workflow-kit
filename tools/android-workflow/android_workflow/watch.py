@@ -1551,7 +1551,8 @@ def next_step(decision: dict[str, Any], target: Path) -> str:
     if action == "sync":
         return f"`{cli.format('sync')}`, then {again}"
     if action == "merge":
-        return f"`{cli.format('merge')}`" if decision.get("auto_merge") else "tell the developer the PR is ready; stop"
+        return (f"`{cli.format('merge')}`, then {again}" if decision.get("auto_merge")
+                else f"tell the developer once the PR is ready for manual merge, then after a minute run {again}")
     if action == "needs_user":
         return "tell the developer why; stop"
     if action == "handoff":
@@ -1628,6 +1629,16 @@ def dispatch(target: Path, args: Any) -> tuple[dict[str, Any], int]:
         if not number:
             raise ValueError("finish needs --pr: this run has no PR on record")
         result = finish(target, int(number), "WATCH", hand_session=not getattr(args, "keep_session", False))
+        if result["status"] == "finished" and target.is_dir():
+            try:
+                agent_dir = run_dir(target)
+            except FileNotFoundError:
+                pass  # a standalone watch may specify --pr without a workflow run
+            else:
+                watch = load_watch(agent_dir)
+                if watch.get("pr", {}).get("number") == int(number):
+                    watch["cleanup_done"] = True
+                    _write(agent_dir / WATCH_FILE, watch)
         return result, 0 if result["status"] in {"finished", "open"} else 1
     if args.action == "base":
         if not getattr(args, "set_base", None):

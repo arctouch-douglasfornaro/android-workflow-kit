@@ -1109,6 +1109,11 @@ class RunTests(unittest.TestCase):
         (self.rundir / "delivery.json").write_text(json.dumps({"pr": {"url": "u"}}), encoding="utf-8")
         self.assertEqual(self.next()["next"], "watch")
         self.assertEqual(self.next("--no-watch")["next"], "done")
+        watch_path = self.rundir / "pr-watch.json"
+        watch_path.write_text(json.dumps({"ended": "merged"}), encoding="utf-8")
+        self.assertEqual(self.next()["next"], "watch")  # a restarted driver still needs to clean up
+        watch_path.write_text(json.dumps({"ended": "merged", "cleanup_done": True}), encoding="utf-8")
+        self.assertEqual(self.next()["next"], "done")
         missing = "`gh` is not logged in there: run `gh auth login --hostname scm.example.test`"
         (self.rundir / "delivery.json").write_text(json.dumps({"pr": {"status": "manual", "missing": missing}}), encoding="utf-8")
         answer = self.next()
